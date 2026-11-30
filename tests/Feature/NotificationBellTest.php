@@ -73,6 +73,30 @@ class NotificationBellTest extends TestCase
             ->assertJsonPath('items.0.payload.workorder_user_name', 'Bilinoy leonid');
     }
 
+    public function test_existing_sales_file_notifications_link_to_the_specific_file(): void
+    {
+        $recipient = $this->createUserWithRole('Admin');
+        $workorder = $this->createWorkorder();
+        $legacyUrl = route('marketing.index', ['wo' => 'W' . $workorder->number, 'files' => 1, 'file_category' => 'estimate']);
+        $fileUrl = route('marketing.workorders.files.open', [$workorder, 27]);
+
+        $recipient->notify(new NewMessageNotification(
+            fromUserId: 0,
+            fromName: 'System',
+            text: 'An estimate was uploaded.',
+            url: $legacyUrl,
+            type: 'marketing_file',
+            event: 'uploaded',
+            ui: ['workorder_id' => $workorder->id, 'marketing_wo_file_id' => 27],
+        ));
+
+        $this->actingAs($recipient)->getJson(route('notifications.latest'))
+            ->assertOk()->assertJsonPath('items.0.url', $fileUrl);
+        $this->get(route('notifications.index'))->assertOk()
+            ->assertSee('href="' . $fileUrl . '" class="text-info text-decoration-none" target="_blank" rel="noopener"', false);
+        $this->assertSame($legacyUrl, $recipient->notifications()->firstOrFail()->data['url']);
+    }
+
     public function test_notifications_page_links_draft_created_text_to_main_draft(): void
     {
         $recipient = $this->createUserWithRole('Admin');

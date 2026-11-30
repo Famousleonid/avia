@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\{GeneralTask, Main, Task};
 use App\Services\WorkorderEfficiency;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Tests\{BuildsDomainData, TestCase};
 
 class WorkorderEfficiencyTest extends TestCase
@@ -19,7 +20,7 @@ class WorkorderEfficiencyTest extends TestCase
         $tech = $this->createUserWithRole('Technician');
         $repairTech = $this->createUserWithRole('Technician');
         $general = GeneralTask::firstOrCreate(['name' => 'Disassembly']);
-        $task = Task::firstOrCreate(['name' => '2. Disassembly'], ['general_task_id' => $general->id, 'task_has_start_date' => true]);
+        $task = Task::firstOrCreate(['name' => 'WO Submitted to inspection'], ['general_task_id' => $general->id]);
         $included = [];
         $excluded = [];
         foreach ([
@@ -33,10 +34,10 @@ class WorkorderEfficiencyTest extends TestCase
         ] as [$instruction, $part, $user, $finish, $include]) {
             $wo = $this->createWorkorder([
                 'instruction_id' => $this->createInstruction(['name' => $instruction])->id,
-                'unit_id' => $part->id, 'user_id' => $user->id,
+                'unit_id' => $part->id, 'user_id' => $user->id, 'open_at' => '2026-01-05',
             ]);
             Main::create(['workorder_id' => $wo->id, 'task_id' => $task->id,
-                'general_task_id' => $general->id, 'date_start' => '2026-01-05', 'date_finish' => $finish]);
+                'general_task_id' => $general->id, 'date_finish' => $finish]);
             if ($include) {
                 $included[] = $wo->id;
             } else {
@@ -110,18 +111,19 @@ class WorkorderEfficiencyTest extends TestCase
             ->assertViewHas('workorders', fn ($workorders) => $workorders->modelKeys() === $ids);
     }
 
-    public function test_disassembly_uses_header_number_and_working_days_excluding_unfinished_and_skipped(): void
+    public function test_disassembly_uses_header_technician_and_working_days_excluding_unfinished_and_ignored_submissions(): void
     {
         $unit = $this->createUnit(['part_number' => 'EFF-'.uniqid()]);
         $unused = $this->createUnit(['part_number' => 'UNUSED-'.uniqid()]);
         $tech = $this->createUserWithRole('Technician');
         $other = $this->createUserWithRole('Technician');
         $general = GeneralTask::firstOrCreate(['name' => 'Disassembly']);
-        $task = Task::firstOrCreate(['name' => '2. Disassembly'], ['general_task_id' => $general->id, 'task_has_start_date' => true]);
+        $task = Task::firstOrCreate(['name' => 'WO Submitted to inspection'], ['general_task_id' => $general->id]);
         foreach ([[0, false, $tech], [4, false, $tech], [20, true, $tech], [null, false, $tech], [8, false, $other]] as [$days, $skip, $user]) {
-            $wo = $this->createWorkorder(['instruction_id' => $this->createOverhaulInstruction()->id, 'unit_id' => $unit->id, 'user_id' => $user->id]);
+            $wo = $this->createWorkorder(['instruction_id' => $this->createOverhaulInstruction()->id, 'unit_id' => $unit->id,
+                'user_id' => $user->id, 'open_at' => '2026-01-01']);
             Main::create(['workorder_id' => $wo->id, 'task_id' => $task->id, 'general_task_id' => $general->id,
-                'user_id' => $other->id, 'date_start' => '2026-01-01',
+                'user_id' => $other->id,
                 'date_finish' => $days === null ? null : now()->parse('2026-01-01')->addDays($days)->toDateString(), 'ignore_row' => $skip]);
         }
         $unit->delete(); // Retired catalog entries still belong to historical workorders.
@@ -136,29 +138,40 @@ class WorkorderEfficiencyTest extends TestCase
             ->assertOk()->assertSee('Average, days')->assertSee('efficiency-scroll');
     }
 
-    public function test_missing_disassembly_dates_use_open_date_and_submission_then_inspection(): void
+    public function test_disassembly_starts_at_first_photo_or_open_date_and_finishes_at_submission_or_inspection(): void
     {
         $unit = $this->createUnit(['part_number' => 'EFF-FALLBACK-001']);
         $general = GeneralTask::firstOrCreate(['name' => 'Disassembly']);
         $tasks = [];
-        foreach (['2. Disassembly', '3. WO Submitted to inspection', 'Post Disassembly inspection'] as $name) {
+        foreach (['2. Disassembly', '3. WO Submitted to inspection', 'WO Submitted to inspection', 'Post Disassembly inspection'] as $name) {
             $tasks[$name] = Task::firstOrCreate(['name' => $name], ['general_task_id' => $general->id, 'task_has_start_date' => $name === '2. Disassembly']);
         }
-        // Disassembly start/finish, submission, inspection, ignored inspection, expected days, source.
+        $tasks['3. WO Submitted to inspection']->forceFill(['archived_at' => now()])->save();
+
+        // Gallery items are in insertion order so the report has to select the earliest dated photo.
         $cases = [
-            [null, null, '2026-01-06', '2026-01-08', false, 2, 'WO Submitted to inspection'],
-            [null, null, null, '2026-01-08', false, 4, 'Post Disassembly inspection'],
-            ['2026-01-05', null, '2026-01-06', null, false, 2, 'WO Open date'],
-            [null, '2026-01-07', '2026-01-06', null, false, 2, 'WO Open date'],
-            ['2026-01-05', '2026-01-06', '2026-01-08', null, false, 1, 'Disassembly:'],
-            [null, null, null, null, false, null, 'Dates not completed'],
-            [null, null, null, '2026-01-08', true, null, 'Dates not completed'],
-            [null, null, '2026-01-01', null, false, null, 'invalid date range'],
+            [[['received', '2026-01-02'], ['repair', '2026-01-06'], ['damages', '2026-01-05'], ['logs', '2026-01-02', 'application/pdf']],
+                'WO Submitted to inspection', '2026-01-08', '2026-01-07', false, 3, 'First photo → WO Submitted to inspection: 05/Jan/2026 → 08/Jan/2026'],
+            [[['received', '2026-01-05']], '3. WO Submitted to inspection', '2026-01-06', '2026-01-08', false, 2,
+                'WO Open date → 3. WO Submitted to inspection: 02/Jan/2026 → 06/Jan/2026'],
+            [[['quality', '2026-01-07'], ['logs', '2026-01-05', 'application/pdf']], null, null, '2026-01-08', false, 4,
+                'WO Open date → Post Disassembly inspection: 02/Jan/2026 → 08/Jan/2026'],
+            [[['Machining', '2026-01-06']], null, null, '2026-01-08', false, 2,
+                'First photo → Post Disassembly inspection: 06/Jan/2026 → 08/Jan/2026'],
+            [[], null, null, null, false, null, 'Dates not completed'],
+            [[], null, null, '2026-01-08', true, null, 'Dates not completed'],
+            [[['final', '2026-01-09']], 'WO Submitted to inspection', '2026-01-08', '2026-01-12', false, null, 'invalid date range'],
         ];
         $expected = [];
-        foreach ($cases as [$start, $finish, $submitted, $inspected, $ignoreInspection, $days, $source]) {
+        foreach ($cases as [$media, $submissionTask, $submitted, $inspected, $ignoreInspection, $days, $source]) {
             $wo = $this->createWorkorder(['instruction_id' => $this->createOverhaulInstruction()->id, 'unit_id' => $unit->id, 'open_at' => '2026-01-02 15:00:00']);
-            foreach ([['2. Disassembly', $start, $finish, false], ['3. WO Submitted to inspection', null, $submitted, false], ['Post Disassembly inspection', null, $inspected, $ignoreInspection]] as [$name, $from, $to, $ignored]) {
+            foreach ($media as $file) {
+                $this->insertGalleryItem($wo->getMorphClass(), $wo->id, ...$file);
+            }
+            foreach ([['2. Disassembly', '2026-01-06', '2026-01-06', false], [$submissionTask, null, $submitted, false], ['Post Disassembly inspection', null, $inspected, $ignoreInspection]] as [$name, $from, $to, $ignored]) {
+                if ($name === null) {
+                    continue;
+                }
                 Main::create(['workorder_id' => $wo->id, 'task_id' => $tasks[$name]->id,
                     'general_task_id' => $general->id, 'date_start' => $from, 'date_finish' => $to, 'ignore_row' => $ignored]);
             }
@@ -176,9 +189,20 @@ class WorkorderEfficiencyTest extends TestCase
             $this->assertSame($days, $cells[$id]['days']);
             $this->assertStringContainsString($source, $cells[$id]['note']);
         }
-        $this->assertEquals(2.2, $report['average']);
+        $this->assertEquals(2.75, $report['average']);
         $this->actingAs($this->createUserWithRole('Admin'))
             ->get(route('workorders.status.efficiency', ['part_number' => 'EFF-FALLBACK']))
-            ->assertOk()->assertSee('WO Open date')->assertSee('02/Jan/2026')->assertSee('Post Disassembly inspection');
+            ->assertOk()->assertSee('first photo outside As received')->assertSee('WO Open date')
+            ->assertSee('02/Jan/2026')->assertSee('Post Disassembly inspection');
+    }
+
+    private function insertGalleryItem(string $modelType, int $workorderId, string $collection, string $createdAt, string $mimeType = 'image/jpeg'): void
+    {
+        DB::table('media')->insert([
+            'model_type' => $modelType, 'model_id' => $workorderId, 'collection_name' => $collection,
+            'name' => 'Report fixture', 'file_name' => 'report-fixture', 'mime_type' => $mimeType,
+            'disk' => 'public', 'size' => 1, 'manipulations' => '[]', 'custom_properties' => '[]',
+            'generated_conversions' => '[]', 'responsive_images' => '[]', 'created_at' => $createdAt.' 14:30:00',
+        ]);
     }
 }

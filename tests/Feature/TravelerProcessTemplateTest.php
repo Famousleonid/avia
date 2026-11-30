@@ -396,10 +396,13 @@ class TravelerProcessTemplateTest extends TestCase
         $ids = $this->postJson($url, $payload)->assertOk()->json('process_ids');
         $blockedPicker = view('admin.tdr-processes.partials.traveler-template-picker', ['current_tdr' => $f['tdr']])->render();
         $this->assertStringContainsString('data-blocked-reason="Processes from the previous template application still remain.', $blockedPicker);
+        $this->assertStringContainsString('data-blocking-process-ids="'.implode(',', $ids).'"', $blockedPicker);
         $this->assertStringNotContainsString('data-template-apply disabled', $blockedPicker);
         $this->assertStringContainsString('aria-disabled="true"', $blockedPicker);
         TdrProcess::whereIn('id', array_slice($ids, 1))->delete();
-        $this->postJson($url, $payload)->assertStatus(409);
+        $lastProcessName = TdrProcess::findOrFail($ids[0])->processName->name;
+        $this->postJson($url, $payload)->assertStatus(409)
+            ->assertJsonPath('message', 'Processes from the previous template application still remain. Remove these processes before applying again: '.$lastProcessName.'.');
         TdrProcess::where('id', $ids[0])->delete();
         $picker = view('admin.tdr-processes.partials.traveler-template-picker', ['current_tdr' => $f['tdr']])->render();
         $this->assertStringNotContainsString('disabled', $picker);

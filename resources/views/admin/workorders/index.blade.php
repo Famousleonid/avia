@@ -73,11 +73,7 @@
             vertical-align: middle;
         }
 
-        #show-workorder .wo-matched-parts > td {
-            white-space: normal;
-            overflow-wrap: anywhere;
-            padding: 8px 12px;
-        }
+
 
         .col-number {
             width: 90px;
@@ -259,6 +255,7 @@
 
         #currentUserCheckbox,
         #woDone,
+        #woComplete,
         #approvedCheckbox {
             cursor: pointer;
         }
@@ -401,22 +398,6 @@
             color: var(--work-stage-display-color, var(--wo-table-text-color));
         }
 
-        .approve-inline {
-            position: fixed; /* привязываем к экрану по координатам клика */
-            z-index: 3000;
-            width: 155px;
-            padding: 4px;
-            background: rgba(33, 37, 41, 0.95);
-            border: 1px solid rgba(13, 110, 253, 0.45);
-            border-radius: 8px;
-            box-shadow: 0 10px 25px rgba(0,0,0,.35);
-        }
-
-        .approve-inline input[type="date"]{
-            height: 32px;
-            font-size: .8rem;
-        }
-
         .load-status {
             font-size: .85rem;
             min-height: 38px;
@@ -496,15 +477,6 @@
                 </button>
             </div>
 
-            <div class="clearable-input" style="flex: 1 1 230px; min-width: 0;">
-                <input id="tdrSearchInput" type="text" class="form-control" placeholder="TDR part: P/N or S/N..."
-                       aria-label="Search TDR parts by part or serial number"
-                       title="Search stored TDR parts, including assembly P/N and S/N. Other filters still apply.">
-                <button id="clearTdrSearch" type="button" class="btn-clear" aria-label="Clear TDR part search">
-                    <i class="bi bi-x-circle"></i>
-                </button>
-            </div>
-
             <div class="d-flex flex-wrap align-items-center gap-5">
 
                 @roles("Admin|Manager")
@@ -545,10 +517,16 @@
                     <input type="checkbox" id="woDone">
                     <span>WO active</span>
                 </label>
+                @if(auth()->user()->roleIs('Admin'))
+                <label class="checkbox-group">
+                    <input type="checkbox" id="woComplete" @checked(request()->boolean('only_complete'))>
+                    <span>Complete</span>
+                </label>
+                @endif
 
                 <label class="checkbox-group">
                     <input type="checkbox" id="currentUserCheckbox">
-                    <span>My workorders</span>
+                    <span>My workorder</span>
                 </label>
 
                 <label class="checkbox-group">
@@ -581,9 +559,9 @@
             data-initial-q="{{ request('q', '') }}"
             data-initial-number-only="{{ request()->boolean('number_only', false) ? '1' : '0' }}"
             data-initial-customer="{{ request('customer_id', '') }}"
-            data-initial-technik="{{ request('technik_id', '') }}"
+            data-initial-technik="{{ $filters['technik_id'] }}"
             data-initial-only-my="{{ request()->boolean('only_my', false) ? '1' : '0' }}"
-            data-initial-only-active="{{ request()->boolean('only_active', false) ? '1' : '0' }}"
+            data-initial-only-active="{{ request()->boolean('only_active', false) && !(auth()->user()->roleIs('Admin') && request()->boolean('only_complete')) ? '1' : '0' }}"
             data-initial-only-approved="{{ request()->boolean('only_approved', false) ? '1' : '0' }}"
             data-initial-stages="{{ $selectedStages->implode(',') }}"
             data-initial-show-drafts="{{ request()->boolean('show_drafts', false) ? '1' : '0' }}"
@@ -680,7 +658,6 @@
 @section('scripts')
     <script>
         const workordersIndexUrl = @json(route('workorders.index'));
-        const workordersApproveBaseUrl = @json(url('/workorders'));
         const workordersPdfUrl = @json(route('reports.table.pdf'));
         const workordersCsrfToken = @json(csrf_token());
         const workordersUiSettingsUrl = @json(route('user-ui-settings.store'));
@@ -719,15 +696,13 @@
             const totalCounter = document.getElementById('woTotal');
 
             const searchInput = document.getElementById('searchInput');
-            const tdrSearchInput = document.getElementById('tdrSearchInput');
-            const clearTdrSearch = document.getElementById('clearTdrSearch');
-            let tdrSearchDebounce = null;
             const clearSearchBtn = document.getElementById('clearSearch');
             const quickOpenSearchInput = document.getElementById('quickOpenSearchInput');
             const clearQuickOpenSearchBtn = document.getElementById('clearQuickOpenSearch');
 
             const checkboxMy = document.getElementById('currentUserCheckbox');
             const checkboxDone = document.getElementById('woDone');
+            const checkboxComplete = document.getElementById('woComplete');
             const checkboxApproved = document.getElementById('approvedCheckbox');
             const checkboxDraft = document.getElementById('draftCheckbox');
             const stageFilterTrigger = document.getElementById('woStageFilterTrigger');
@@ -747,19 +722,17 @@
 
             let currentFormId = null;
             let searchDebounce = null;
-            let approvePopover = null;
-            let approveInput = null;
             let workordersRequestController = null;
             let quickOpenRequestController = null;
 
             const state = {
                 q: '',
-                tdrQ: '',
                 numberOnly: false,
                 customerId: '',
                 technikId: '',
                 onlyMy: true,
                 onlyActive: false,
+                onlyComplete: false,
                 onlyApproved: false,
                 stages: '',
                 showDrafts: false,
@@ -776,12 +749,12 @@
 
             const serverState = {
                 q: tableWrapper.dataset.initialQ || '',
-                tdrQ: @json(trim((string) request()->get('tdr_q', ''))),
                 numberOnly: tableWrapper.dataset.initialNumberOnly === '1',
                 customerId: tableWrapper.dataset.initialCustomer || '',
                 technikId: tableWrapper.dataset.initialTechnik || '',
                 onlyMy: tableWrapper.dataset.initialOnlyMy === '1',
                 onlyActive: tableWrapper.dataset.initialOnlyActive === '1',
+                onlyComplete: @json(auth()->user()->roleIs('Admin') && request()->boolean('only_complete')),
                 onlyApproved: tableWrapper.dataset.initialOnlyApproved === '1',
                 stages: tableWrapper.dataset.initialStages || '',
                 showDrafts: tableWrapper.dataset.initialShowDrafts === '1',
@@ -812,11 +785,13 @@
                     const existing = bootstrap.Tooltip.getInstance(el);
                     if (existing) existing.dispose();
 
-                    bootstrap.Tooltip.getOrCreateInstance(el, {
+                    const options = {
                         container: 'body',
                         boundary: 'viewport',
                         delay: { show: 700, hide: 100 },
-                    });
+                    };
+                    if (el.hasAttribute('data-approval-tooltip')) options.delay = { show: 500, hide: 0 };
+                    bootstrap.Tooltip.getOrCreateInstance(el, options);
                 });
             }
 
@@ -1039,12 +1014,16 @@
                 const params = new URLSearchParams(window.location.search);
 
                 state.q = getUrlValue(params, 'q', getSavedValue('q', serverState.q));
-                state.tdrQ = getUrlValue(params, 'tdr_q', getSavedValue('tdrQ', serverState.tdrQ));
                 state.numberOnly = getUrlBool(params, 'number_only', getSavedBool('numberOnly', serverState.numberOnly));
                 state.customerId = getUrlValue(params, 'customer_id', getSavedValue('customerId', serverState.customerId));
-                state.technikId = getUrlValue(params, 'technik_id', getSavedValue('technikId', serverState.technikId));
+                state.technikId = technikFilter
+                    ? getUrlValue(params, 'technik_id', getSavedValue('technikId', serverState.technikId))
+                    : '';
                 state.onlyMy = getUrlBool(params, 'only_my', getSavedBool('onlyMy', serverState.onlyMy));
                 state.onlyActive = getUrlBool(params, 'only_active', getSavedBool('onlyActive', serverState.onlyActive));
+                state.onlyComplete = !!checkboxComplete && getUrlBool(params, 'only_complete', getSavedBool('onlyComplete', serverState.onlyComplete));
+                if (!params.has('only_complete') && params.has('only_active') && state.onlyActive) state.onlyComplete = false;
+                if (state.onlyComplete) state.onlyActive = false;
                 state.onlyApproved = getUrlBool(params, 'only_approved', getSavedBool('onlyApproved', serverState.onlyApproved));
                 const stages = getUrlValue(params, 'stages', getSavedValue('stages', serverState.stages)).split(',');
                 state.stages = stageChecks.map(input => input.value).filter(key => stages.includes(key)).join(',');
@@ -1053,10 +1032,9 @@
 
             function applyStateToControls() {
                 syncSearchInputs(state.q);
-                tdrSearchInput.value = state.tdrQ;
-                clearTdrSearch.hidden = !state.tdrQ;
                 checkboxMy.checked = state.onlyMy;
                 checkboxDone.checked = state.onlyActive;
+                if (checkboxComplete) checkboxComplete.checked = state.onlyComplete;
                 checkboxApproved.checked = state.onlyApproved;
                 updateStageControls();
 
@@ -1093,12 +1071,12 @@
                         key: 'filters',
                         value: {
                             q: state.q,
-                            tdrQ: state.tdrQ,
                             numberOnly: state.numberOnly,
                             customerId: state.customerId,
                             technikId: state.technikId,
                             onlyMy: state.onlyMy,
                             onlyActive: state.onlyActive,
+                            onlyComplete: state.onlyComplete,
                             onlyApproved: state.onlyApproved,
                             stages: state.stages,
                             showDrafts: state.showDrafts,
@@ -1113,12 +1091,12 @@
                 const params = new URLSearchParams();
 
                 if (state.q) params.set('q', state.q);
-                if (state.tdrQ) params.set('tdr_q', state.tdrQ);
                 if (state.numberOnly) params.set('number_only', '1');
                 if (state.customerId) params.set('customer_id', state.customerId);
                 if (state.technikId) params.set('technik_id', state.technikId);
                 params.set('only_my', state.onlyMy ? '1' : '0');
                 if (state.onlyActive) params.set('only_active', '1');
+                params.set('only_complete', state.onlyComplete ? '1' : '0');
                 if (state.onlyApproved) params.set('only_approved', '1');
                 if (state.stages) params.set('stages', state.stages);
                 if (state.showDrafts) params.set('show_drafts', '1');
@@ -1136,12 +1114,12 @@
                 params.set('per_page', '50');
 
                 if (state.q) params.set('q', state.q);
-                if (state.tdrQ) params.set('tdr_q', state.tdrQ);
                 if (state.numberOnly) params.set('number_only', '1');
                 if (state.customerId) params.set('customer_id', state.customerId);
                 if (state.technikId) params.set('technik_id', state.technikId);
                 params.set('only_my', state.onlyMy ? '1' : '0');
                 if (state.onlyActive) params.set('only_active', '1');
+                params.set('only_complete', state.onlyComplete ? '1' : '0');
                 if (state.onlyApproved) params.set('only_approved', '1');
                 if (state.stages) params.set('stages', state.stages);
                 if (state.showDrafts) params.set('show_drafts', '1');
@@ -1182,23 +1160,16 @@
                 });
             }
 
-            function closeApprovePopover() {
-                if (approvePopover) {
-                    approvePopover.remove();
-                    approvePopover = null;
-                    approveInput = null;
-                }
-            }
-
             function shouldReloadInitialData() {
+                if (!technikFilter && getSavedValue('technikId') !== '') return true;
                 if ([
                     'q',
-                    'tdr_q',
                     'number_only',
                     'customer_id',
                     'technik_id',
                     'only_my',
                     'only_active',
+                    'only_complete',
                     'only_approved',
                     'show_drafts',
                 ].some((key) => initialUrlParams.has(key))) {
@@ -1206,12 +1177,12 @@
                 }
 
                 return state.q !== serverState.q
-                    || state.tdrQ !== serverState.tdrQ
                     || state.numberOnly !== serverState.numberOnly
                     || state.customerId !== serverState.customerId
                     || state.technikId !== serverState.technikId
                     || state.onlyMy !== serverState.onlyMy
                     || state.onlyActive !== serverState.onlyActive
+                    || state.onlyComplete !== serverState.onlyComplete
                     || state.onlyApproved !== serverState.onlyApproved
                     || state.stages !== serverState.stages
                     || state.showDrafts !== serverState.showDrafts;
@@ -1255,6 +1226,7 @@
                     }
 
                     if (reset) {
+                        tbody.querySelectorAll('[data-approval-tooltip]').forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
                         tbody.innerHTML = data.html || '';
                     } else if ((data.html || '').trim() !== '') {
                         tbody.insertAdjacentHTML('beforeend', data.html);
@@ -1312,7 +1284,6 @@
             async function resetAndReload() {
                 persistState();
                 syncUrl();
-                closeApprovePopover();
 
                 if (typeof window.showLoadingSpinner === 'function') {
                     window.showLoadingSpinner();
@@ -1335,132 +1306,6 @@
                 while (state.hasMore && !state.loading) {
                     await fetchChunk();
                 }
-            }
-
-            async function saveApprove(workorderId, approveDate) {
-                const response = await fetch(`${workordersApproveBaseUrl}/${workorderId}/approve`, {
-                    method: 'POST',
-                    headers: {
-                        'X-CSRF-TOKEN': workordersCsrfToken,
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                    body: JSON.stringify({ approve_date: approveDate || null }),
-                });
-
-                const data = await response.json();
-                if (!response.ok || !data.ok) {
-                    throw new Error(data?.message || 'Approve save failed');
-                }
-
-                const link = tbody.querySelector(`.approve-btn[data-id="${workorderId}"]`);
-                if (link) {
-                    const img = link.querySelector('.approve-icon');
-
-                    if (data.approved) {
-                        link.dataset.approveAt = data.approve_at_iso || '';
-                        link.dataset.approveTitle = `${data.approve_at_human || ''} ${data.approve_name || ''}`.trim();
-                        if (img) {
-                            img.src = @json(asset('img/ok.png'));
-                            img.width = 20;
-                            img.title = `${data.approve_at_human || ''} ${data.approve_name || ''}`.trim();
-                        }
-                    } else {
-                        link.dataset.approveAt = '';
-                        link.dataset.approveTitle = '';
-                        if (img) {
-                            img.src = @json(asset('img/icon_no.png'));
-                            img.width = 12;
-                            img.removeAttribute('title');
-                        }
-                    }
-
-                    const row = link.closest('tr');
-                    if (row) {
-                        row.dataset.approved = data.approved ? '1' : '0';
-                        const stage = row.querySelector('.wo-stage');
-                        if (stage && Object.prototype.hasOwnProperty.call(data, 'work_stage')) {
-                            stage.textContent = data.work_stage ?? '';
-                            stage.style.setProperty('--work-stage-color', data.work_stage_color ?? '');
-                        }
-                    }
-                }
-
-                if (state.stages || (state.onlyApproved && !data.approved)) {
-                    await resetAndReload();
-                }
-
-                return data;
-            }
-
-            function openApprovePopover(button, event) {
-                event.preventDefault();
-
-                if (approvePopover && approvePopover.dataset.ownerId === button.dataset.id) {
-                    closeApprovePopover();
-                    return;
-                }
-
-                closeApprovePopover();
-
-                approvePopover = document.createElement('div');
-                approvePopover.className = 'approve-inline';
-                approvePopover.dataset.ownerId = button.dataset.id;
-                approvePopover.innerHTML = `<input type="date" class="form-control form-control-sm" value="${button.dataset.approveAt || ''}">`;
-
-                document.body.appendChild(approvePopover);
-                approveInput = approvePopover.querySelector('input[type="date"]');
-
-                const pad = 8;
-                const rect = approvePopover.getBoundingClientRect();
-                let left = event.clientX + pad;
-                let top = event.clientY + pad;
-
-                if (left + rect.width > window.innerWidth - 6) left = window.innerWidth - rect.width - 6;
-                if (top + rect.height > window.innerHeight - 6) top = window.innerHeight - rect.height - 6;
-
-                approvePopover.style.left = `${left}px`;
-                approvePopover.style.top = `${top}px`;
-
-                setTimeout(() => {
-                    try { approveInput?.focus(); } catch (_) {}
-                    try { approveInput?.showPicker?.(); } catch (_) {}
-                }, 0);
-
-                approveInput.addEventListener('change', async () => {
-                    try {
-                        if (typeof window.showLoadingSpinner === 'function') window.showLoadingSpinner();
-                        await saveApprove(button.dataset.id, approveInput.value || null);
-                        closeApprovePopover();
-                    } catch (error) {
-                        console.error(error);
-                        if (typeof window.showNotification === 'function') {
-                            window.showNotification(error.message || 'Approve save failed', 'error');
-                        }
-                    } finally {
-                        if (typeof window.hideLoadingSpinner === 'function') window.hideLoadingSpinner();
-                    }
-                });
-
-                approveInput.addEventListener('keydown', async (evt) => {
-                    if (evt.key !== 'Enter' || approveInput.value) return;
-
-                    evt.preventDefault();
-
-                    try {
-                        if (typeof window.showLoadingSpinner === 'function') window.showLoadingSpinner();
-                        await saveApprove(button.dataset.id, null);
-                        closeApprovePopover();
-                    } catch (error) {
-                        console.error(error);
-                        if (typeof window.showNotification === 'function') {
-                            window.showNotification(error.message || 'Approve remove failed', 'error');
-                        }
-                    } finally {
-                        if (typeof window.hideLoadingSpinner === 'function') window.hideLoadingSpinner();
-                    }
-                });
             }
 
             function getLoadedWorkorderIds() {
@@ -1555,20 +1400,6 @@
             });
 
             searchInput.addEventListener('input', () => handleSearchInputChange(searchInput));
-            tdrSearchInput.addEventListener('input', () => {
-                state.tdrQ = tdrSearchInput.value.trim();
-                clearTdrSearch.hidden = !state.tdrQ;
-                window.clearTimeout(tdrSearchDebounce);
-                tdrSearchDebounce = window.setTimeout(() => resetAndReload(), 300);
-            });
-            clearTdrSearch.addEventListener('click', () => {
-                window.clearTimeout(tdrSearchDebounce);
-                state.tdrQ = '';
-                tdrSearchInput.value = '';
-                clearTdrSearch.hidden = true;
-                resetAndReload();
-            });
-
             clearSearchBtn.addEventListener('click', () => {
                 syncSearchInputs('');
                 state.q = '';
@@ -1594,10 +1425,28 @@
 
             checkboxMy.addEventListener('change', () => {
                 state.onlyMy = checkboxMy.checked;
+                if (!state.onlyMy) {
+                    state.technikId = '';
+                    if (technikFilter) {
+                        technikFilter.value = '';
+                        syncSelect2(technikFilter);
+                        updateSelectClearButton(technikFilter, clearTechnikBtn);
+                    }
+                }
                 resetAndReload();
             });
             checkboxDone.addEventListener('change', () => {
                 state.onlyActive = checkboxDone.checked;
+                if (state.onlyActive) {
+                    state.onlyComplete = false;
+                    if (checkboxComplete) checkboxComplete.checked = false;
+                }
+                resetAndReload();
+            });
+
+            checkboxComplete?.addEventListener('change', () => {
+                state.onlyComplete = checkboxComplete.checked;
+                if (state.onlyComplete) state.onlyActive = checkboxDone.checked = false;
                 resetAndReload();
             });
 
@@ -1686,24 +1535,6 @@
 
             confirmBtn?.addEventListener('click', () => {
                 submitDeleteForm(currentFormId);
-            });
-
-            document.addEventListener('click', event => {
-                const approveBtn = event.target.closest('.approve-btn');
-                if (approveBtn) {
-                    openApprovePopover(approveBtn, event);
-                    return;
-                }
-
-                if (approvePopover && !approvePopover.contains(event.target)) {
-                    closeApprovePopover();
-                }
-            });
-
-            document.addEventListener('keydown', event => {
-                if (event.key === 'Escape') {
-                    closeApprovePopover();
-                }
             });
 
             window.printSection = async function printSection(elementId) {

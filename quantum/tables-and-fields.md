@@ -130,6 +130,8 @@ SUM(WO_BOM.UNIT_PRICE * WO_BOM.QTY_NEEDED)
 matches VIEW_WO_UNBILLED_PARTS.EXTENDED_PRICE.
 ```
 
+Work Estimate line identity (23/Nov/2026, verified on `W107798`): the sample has 548 visible lines, matching 548 `WO_BOM` records. Reconcile by BOM line (`WOB_AUTO_KEY`) and retain repeated P/Ns, separate `REF` values and zero-quantity rows. For example, `2821-0222` has three Qty 1 rows with `REF` values `T1`, `MOUT` and `N6`. `2821-0039` has Qty 1 rows for `ENR`, `N1` and `ENP` plus a Qty 0 row with blank `REF`. Service P/Ns also use BOM rows. `CAD Plate B` has separate `B2`–`B5` rows. The checked repair rows have null `CNC_AUTO_KEY`, so this field alone cannot reproduce the printed `NE`/`AR` codes for the sample.
+
 ## QCTL.INVC_HEADER
 
 | Field | Status | Meaning |

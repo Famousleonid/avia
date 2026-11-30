@@ -878,6 +878,8 @@ class WorkordersWriteTest extends TestCase
             'instruction_id' => $instruction->id, 'user_id' => $admin->id, 'open_at' => now()->toDateString()];
         $this->put(route('workorders.update', $workorder), $payload)->assertSessionHasNoErrors();
         $this->assertSame('After update', $workorder->fresh()->description);
+        $this->put(route('workorders.update', $workorder), $payload + ['approve_at' => '2026-11-12'])->assertSessionHasNoErrors();
+        $this->assertNull($workorder->fresh()->approve_at);
         $this->put(route('workorders.update', $workorder), $payload + ['description' => ''])->assertSessionHasNoErrors();
         $this->assertNull($workorder->fresh()->description);
         $unit->update(['name' => 'Changed catalog name']);

@@ -6,21 +6,25 @@ use App\Models\EventLog;
 use App\Models\NotificationEventRule;
 use App\Models\User;
 use App\Notifications\NewMessageNotification;
+use App\Services\NotificationEventEmailDelivery;
 use App\Services\NotificationEventRegistry;
 use App\Services\NotificationEventRuleResolver;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 
 class EventRunner
 {
     public function __construct(
         protected NotificationEventRuleResolver $ruleResolver,
         protected NotificationEventRegistry $registry,
+        protected NotificationEventEmailDelivery $emailDelivery,
     ) {}
 
     /** @param EventDefinition[] $events */
     public function run(array $events): void
     {
         foreach ($events as $event) {
-
+            $occurrenceStart = $event instanceof AnnualEventDefinition ? $event->occurrenceStartsAt() : null;
             $subjects = $event->dueSubjects();
 
             foreach ($subjects as $subject) {
@@ -41,10 +45,11 @@ class EventRunner
                     foreach ($rules as $rule) {
                         $ruleMsg = $this->ruleResolver->renderMessage($rule, $msg);
                         $recipients = $this->ruleResolver->recipients($rule, $subject, $ruleMsg);
-                        $repeatMin = $rule->repeatEveryMinutes((int)($event->repeatEveryMinutes() ?? 0));
+                        $repeatMin = $occurrenceStart ? 0 : $rule->repeatEveryMinutes($event->repeatEveryMinutes());
+                        $this->emailDelivery->enqueue($rule, $subject, $ruleMsg, $repeatMin, $occurrenceStart);
 
                         foreach ($recipients as $recipient) {
-                            $this->sendToRecipient($event, $subject, $recipient, $ruleMsg, $repeatMin, $rule);
+                            $this->sendToRecipient($event, $subject, $recipient, $ruleMsg, $repeatMin, $rule, $occurrenceStart);
                         }
                     }
 
@@ -62,7 +67,7 @@ class EventRunner
                         ? 60 * 24
                         : (int)($event->repeatEveryMinutes() ?? 0);
 
-                    $this->sendToRecipient($event, $subject, $recipient, $msg, $repeatMin);
+                    $this->sendToRecipient($event, $subject, $recipient, $msg, $repeatMin, occurrenceStart: $occurrenceStart);
                 }
             }
         }
@@ -74,17 +79,45 @@ class EventRunner
         mixed $recipient,
         array $msg,
         int $repeatMin,
-        ?NotificationEventRule $rule = null
+        ?NotificationEventRule $rule = null,
+        ?CarbonInterface $occurrenceStart = null,
     ): void {
         if (!$recipient instanceof User) {
             return;
         }
 
-        if (($rule?->respect_user_preferences ?? true) && !$this->canReceiveEventNotification($recipient, $msg)) {
+        if (($rule?->respect_user_preferences ?? true) && ! $this->ruleResolver->canReceiveEventNotification($recipient, $msg)) {
             return;
         }
 
-        $log = EventLog::query()->firstOrNew([
+        if ($occurrenceStart) {
+            DB::transaction(function () use ($event, $subject, $recipient, $msg, $repeatMin, $rule, $occurrenceStart): void {
+                // Serialize concurrent runs even before the first delivery log exists.
+                if ($subject->newQuery()->whereKey($subject->getKey())->lockForUpdate()->first([$subject->getKeyName()])) {
+                    $this->sendIfDue($event, $subject, $recipient, $msg, $repeatMin, $rule, $occurrenceStart);
+                }
+            });
+
+            return;
+        }
+
+        $this->sendIfDue($event, $subject, $recipient, $msg, $repeatMin, $rule, null);
+    }
+
+    private function sendIfDue(
+        EventDefinition $event,
+        mixed $subject,
+        User $recipient,
+        array $msg,
+        int $repeatMin,
+        ?NotificationEventRule $rule,
+        ?CarbonInterface $occurrenceStart,
+    ): void {
+        $query = EventLog::query();
+        if ($occurrenceStart) {
+            $query->orderByDesc('last_sent_at')->lockForUpdate();
+        }
+        $log = $query->firstOrNew([
             'event_key' => $event->key(),
             'notification_event_rule_id' => $rule?->id,
             'subject_type' => get_class($subject),
@@ -92,12 +125,11 @@ class EventRunner
             'recipient_user_id' => $recipient->id,
         ]);
 
-        if ($log->exists && $log->last_sent_at) {
-            if ($repeatMin === 0) {
-                return;
-            }
-
-            if ($log->last_sent_at->copy()->addMinutes($repeatMin)->isFuture()) {
+        if ($log->last_sent_at) {
+            $alreadySent = $occurrenceStart
+                ? $log->last_sent_at->greaterThanOrEqualTo($occurrenceStart)
+                : $repeatMin === 0 || $log->last_sent_at->copy()->addMinutes($repeatMin)->isFuture();
+            if ($alreadySent) {
                 return;
             }
         }
@@ -125,43 +157,4 @@ class EventRunner
         $log->save();
     }
 
-    protected function canReceiveEventNotification($recipient, array $msg): bool
-    {
-        // recipient is usually App\Models\User (Notifiable)
-        $prefs = $recipient->notification_prefs ?? [];
-
-        if (!empty($prefs['mute_all'])) {
-            return false;
-        }
-
-        $mutedWorkorders = $prefs['muted_workorders'] ?? [];
-        $mutedWorkorders = array_map('intval', is_array($mutedWorkorders) ? $mutedWorkorders : []);
-
-        if (empty($mutedWorkorders)) {
-            return true;
-        }
-
-        // UI сохраняет muted_workorders как номера WO (workorders.number).
-        // Для совместимости проверяем и id и number.
-        $woId = null;
-        $woNo = null;
-
-        if (isset($msg['ui']['workorder']['id'])) {
-            $woId = (int) $msg['ui']['workorder']['id'];
-        }
-        if (isset($msg['ui']['workorder']['no'])) {
-            $woNo = (int) $msg['ui']['workorder']['no'];
-        }
-        if (is_null($woId) && isset($msg['payload']['workorder_id'])) {
-            $woId = (int) $msg['payload']['workorder_id'];
-        }
-        if (is_null($woNo) && isset($msg['payload']['workorder_no'])) {
-            $woNo = (int) $msg['payload']['workorder_no'];
-        }
-
-        if ($woNo && in_array($woNo, $mutedWorkorders, true)) return false;
-        if ($woId && in_array($woId, $mutedWorkorders, true)) return false;
-
-        return true;
-    }
 }

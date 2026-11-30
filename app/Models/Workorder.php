@@ -28,10 +28,12 @@ class Workorder extends Model implements HasMedia
         'notes_appearance' => 'array',
         'expected_completion_date' => 'date',
         'approve_at' => 'datetime',
+        'approval_changed_at' => 'datetime',
         'done_at' => 'date',
         'sales_invoice_date' => 'date',
         'shipping_shipment_at' => 'date',
         'wo_estimate_date' => 'date',
+        'work_estimate' => 'array',
         'open_at'    => 'datetime',
         'draft_number' => 'integer',
         'is_draft'   => 'boolean',
@@ -43,6 +45,57 @@ class Workorder extends Model implements HasMedia
     ];
 
     public $mediaUrlName = 'workorders';
+
+    public ?string $technicianTransferNote = null;
+
+    public function technicianTransfers(): HasMany
+    {
+        return $this->hasMany(WorkorderTechnicianTransfer::class)->orderBy('transferred_at')->orderBy('id');
+    }
+
+    public function scopeWithTechnicianParticipation(Builder $query, int $userId): Builder
+    {
+        return $query->where(function (Builder $match) use ($userId) {
+            $match->where('workorders.user_id', $userId)
+                ->orWhereHas('technicianTransfers', fn (Builder $history) => $history
+                    ->participant($userId));
+        });
+    }
+
+    public function save(array $options = [])
+    {
+        if (!$this->exists || !$this->isDirty('user_id')) {
+            return parent::save($options);
+        }
+
+        return $this->getConnection()->transaction(function () use ($options) {
+            $current = static::withoutGlobalScopes()->whereKey($this->getKey())->lockForUpdate()->firstOrFail();
+            $from = $current->user_id ? (int) $current->user_id : null;
+            $to = $this->user_id ? (int) $this->user_id : null;
+            // Audit against the saved assignment and draft state, even if this model was loaded before release.
+            $this->original['user_id'] = $current->user_id;
+            foreach (['is_draft', 'number'] as $field) {
+                if (!$this->isDirty($field)) {
+                    $this->setAttribute($field, $current->getAttribute($field));
+                }
+                $this->original[$field] = $current->getRawOriginal($field);
+            }
+            $isReleasedHandover = !$current->is_draft && !$this->is_draft;
+            $previousActivityId = $isReleasedHandover ? $this->activities()->where('event', 'updated')->max('id') : null;
+            $saved = parent::save($options);
+            if ($saved && $from !== $to) {
+                if ($isReleasedHandover) {
+                    $activityId = $this->activities()->where('event', 'updated')->max('id');
+                    app(\App\Services\Workorders\TechnicianHistory::class)->record($this, $from, $to, $this->technicianTransferNote,
+                        $activityId !== $previousActivityId ? $activityId : null);
+                }
+                $this->unsetRelation('technicianTransfers');
+            }
+            $this->technicianTransferNote = null;
+
+            return $saved;
+        });
+    }
 
 
     public function tdrs()
@@ -268,6 +321,7 @@ class Workorder extends Model implements HasMedia
             ->useLogName('workorder')
             ->logOnly([
                 'number',
+                'is_draft',
                 'unit_id',
                 'scope_type',
                 'scope_component_id',
@@ -280,6 +334,8 @@ class Workorder extends Model implements HasMedia
                 'instruction_id',
                 'user_id',
                 'approve_at',
+                'done_at',
+                'done_user_id',
                 'wo_estimate_date',
                 'expected_completion_date',
                 'approve_name',
@@ -297,6 +353,18 @@ class Workorder extends Model implements HasMedia
             ->logExcept(['created_at','updated_at'])
             ->logOnlyDirty()                // логировать ТОЛЬКО изменившиеся поля
             ->dontSubmitEmptyLogs();        // не создавать пустые записи
+    }
+
+    public function approvalTooltip(): ?string
+    {
+        $date = format_project_date($this->approval_changed_at ?? $this->approve_at);
+        if ($date === null) {
+            return null;
+        }
+
+        $actor = $this->approval_changed_at !== null ? $this->approval_changed_by : $this->approve_name;
+
+        return $actor ? $date.' · '.$actor : $date;
     }
 
     public function isDone(): bool

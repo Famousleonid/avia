@@ -177,6 +177,7 @@ class WorkorderNotifyService
                 'workorder' => [
                     'id' => $workorder->id,
                     'no' => $workorder->number,
+                    'owner_name' => $workorder->user?->selection_name,
                 ],
                 'actor' => [
                     'id' => $byUserId,
@@ -218,6 +219,7 @@ class WorkorderNotifyService
         foreach ($rules as $rule) {
             $ruleMsg = $resolver->renderMessage($rule, $msg);
             $recipients = $resolver->recipients($rule, $workorder, $ruleMsg);
+            app(NotificationEventEmailDelivery::class)->enqueue($rule, $workorder, $ruleMsg);
 
             foreach ($recipients as $recipient) {
                 if (

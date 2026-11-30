@@ -23,6 +23,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -2101,23 +2102,14 @@ class TdrProcessController extends Controller
         // Находим запись по ID
         $tdrProcess = TdrProcess::findOrFail($tdr_process);
 
-        if ($this->assignedRoStructureIsRestricted($request, $tdrProcess)) {
-            $message = __('A process with an assigned RO can only be deleted by an Admin or Manager.');
-
+        $block = $this->processDeletionBlock($request, $tdrProcess);
+        if ($block !== null) {
+            [$status, $message] = $block;
             if ($request->wantsJson() || $request->ajax()) {
-                return response()->json(['success' => false, 'message' => $message], 403);
+                return response()->json(['success' => false, 'message' => $message], $status);
             }
 
             return redirect()->back()->with('error', $message);
-        }
-
-        if ($tdrProcess->in_traveler) {
-            $msg = __('Cannot delete a process that is part of a Traveler group. UnGroup first.');
-            if ($request->wantsJson() || $request->ajax()) {
-                return response()->json(['success' => false, 'message' => $msg], 422);
-            }
-
-            return redirect()->back()->with('error', $msg);
         }
 
         $ecEligibleIds = $this->getEcEligibleProcessNameIds();
@@ -2172,6 +2164,130 @@ class TdrProcessController extends Controller
         }
 
         return $jsonResponse();
+    }
+
+    public function destroySelected(Request $request, Tdr $tdr)
+    {
+        $data = $request->validate([
+            'rows' => ['required', 'array'],
+            'rows.*' => ['required', 'array:tdr_process_id,specification_id'],
+            'rows.*.tdr_process_id' => ['required', 'integer', 'min:1'],
+            'rows.*.specification_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        DB::transaction(function () use ($request, $tdr, $data): void {
+            Tdr::whereKey($tdr->id)->lockForUpdate()->firstOrFail();
+            $processes = $tdr->tdrProcesses()->with('processName')->reorder('id')->lockForUpdate()->get()->keyBy('id');
+            $selections = collect($data['rows'])->groupBy('tdr_process_id');
+            $ecNameId = (int) $this->getEcProcessNameId();
+            $remaining = [];
+
+            foreach ($selections as $id => $rows) {
+                $process = $processes->get($id);
+                abort_if(!$process?->processName, 422, __('A selected process row is no longer available for this part. Refresh the table.'));
+
+                $block = $this->processDeletionBlock($request, $process);
+                if ($block !== null) {
+                    abort($block[0], $block[1]);
+                }
+
+                $specifications = TdrProcess::normalizeStoredProcessIds($process->processes);
+                $selected = $rows->map(fn (array $row) => isset($row['specification_id']) ? (int) $row['specification_id'] : null)
+                    ->uniqueStrict()->values()->all();
+                $wholeRow = $specifications === []
+                    || (int) $process->process_names_id === $ecNameId
+                    || ProcessName::isMachiningPrintedForm($process->processName)
+                    || (str_starts_with((string) $process->processName->identityName(), 'NDT-') && !empty($process->plus_process));
+
+                $validSelection = $wholeRow ? $selected === [null]
+                    : !in_array(null, $selected, true) && array_diff($selected, $specifications) === [];
+                abort_unless($validSelection, 422, __('A selected specification has changed. Refresh the table.'));
+                $remaining[$id] = $wholeRow ? [] : array_values(array_diff($specifications, $selected));
+            }
+
+            $remaining = $this->includeSelectedDeletionEcUpdates($request, $processes, $remaining, $ecNameId);
+            foreach ($remaining as $id => $specifications) {
+                $process = $processes->get($id);
+                if ($specifications === []) {
+                    $process->delete();
+                } else {
+                    $process->update([
+                        'processes' => $specifications,
+                        'specification_descriptions' => $process->specification_descriptions === null ? null
+                            : TdrProcess::selectedSpecificationDescriptions($specifications, $process->specification_descriptions),
+                    ]);
+                }
+            }
+        });
+
+        return response()->noContent();
+    }
+
+    private function processDeletionBlock(Request $request, TdrProcess $process): ?array
+    {
+        if ($this->assignedRoStructureIsRestricted($request, $process)) {
+            return [403, __('A process with an assigned RO can only be deleted by an Admin or Manager.')];
+        }
+
+        return $process->in_traveler
+            ? [422, __('Cannot delete a process that is part of a Traveler group. UnGroup first.')]
+            : null;
+    }
+
+    private function includeSelectedDeletionEcUpdates(Request $request, Collection $processes, array $remaining, int $ecNameId): array
+    {
+        $companions = $processes->filter(fn (TdrProcess $process) => (int) $process->process_names_id === $ecNameId && !$process->standalone_ec_only);
+        if ($companions->isEmpty()) {
+            return $remaining;
+        }
+
+        $eligibleIds = $this->getEcEligibleProcessNameIds();
+        $sources = $processes->filter(fn (TdrProcess $process) => in_array((int) $process->process_names_id, $eligibleIds));
+        $remainingSources = $sources->filter(fn (TdrProcess $process) => ($remaining[$process->id] ?? null) !== []);
+        $sourceSpecifications = $remainingSources->map(fn (TdrProcess $process) =>
+            $remaining[$process->id] ?? TdrProcess::normalizeStoredProcessIds($process->processes)
+        );
+        $remainingSpecifications = $sourceSpecifications->flatten()->all();
+        $removedSpecifications = $sources->only(array_keys($remaining))->flatMap(fn (TdrProcess $process) =>
+            array_values(array_diff(TdrProcess::normalizeStoredProcessIds($process->processes), $remaining[$process->id]))
+        )->all();
+        $obsolete = array_diff($removedSpecifications, $remainingSpecifications);
+
+        foreach ($companions as $process) {
+            $specifications = TdrProcess::normalizeStoredProcessIds($process->processes);
+            $keep = array_values(array_diff($specifications, $obsolete));
+            $removeCompanion = $removedSpecifications !== [] && ($remainingSources->isEmpty() || ($specifications !== [] && $keep === []));
+
+            if (array_key_exists($process->id, $remaining)) {
+                if ($remainingSources->isNotEmpty() && !$removeCompanion) {
+                    $matchingSourceIds = $sourceSpecifications->filter(fn (array $ids) => array_intersect($ids, $keep) !== [])->keys();
+                    $linked = $matchingSourceIds->isEmpty() ? $remainingSources : $remainingSources->only($matchingSourceIds->all());
+                    $names = $linked->map(fn (TdrProcess $source) => $source->processName?->name ?? __('Process #:id', ['id' => $source->id]))
+                        ->unique()->implode(', ');
+                    abort(response()->json([
+                        'message' => __('EC is still linked to :processes. Uncheck the EC box in the Traveler column to delete the other selected rows.', ['processes' => $names]),
+                        'ec_row_id' => $process->id,
+                        'linked_rows' => $linked->map(fn (TdrProcess $source) => [
+                            'process_id' => $source->id,
+                            'specification_ids' => array_values(array_intersect($sourceSpecifications->get($source->id), $keep)),
+                        ])->values()->all(),
+                    ], 422));
+                }
+            } elseif ($removeCompanion) {
+                abort(response()->json([
+                    'message' => __('This selection also requires removing the linked EC row. Check the EC box in the Traveler column and try again.'),
+                    'ec_row_id' => $process->id,
+                ], 422));
+            } elseif ($keep !== $specifications) {
+                $block = $this->processDeletionBlock($request, $process);
+                if ($block !== null) {
+                    abort($block[0], $block[1]);
+                }
+                $remaining[$process->id] = $keep;
+            }
+        }
+
+        return $remaining;
     }
 
     /**

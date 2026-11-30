@@ -58,6 +58,7 @@
                 await fetch(storeUrl, {
                     method: 'POST',
                     keepalive: Boolean(options.keepalive),
+                    spinner: options.spinner,
                     headers: {
                         'X-CSRF-TOKEN': csrf,
                         'Accept': 'application/json',

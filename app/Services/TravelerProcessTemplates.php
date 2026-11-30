@@ -139,12 +139,28 @@ class TravelerProcessTemplates
         return $warnings;
     }
 
-    public static function applicationHasProcesses(object $application): bool
+    /** @return array{message: string, process_ids: list<int>}|null */
+    public static function previousApplicationBlock(object $application): ?array
     {
         $ids = json_decode($application->process_ids, true);
         // Fail closed for an invalid legacy snapshot, not for a deliberately cleared TDR.
-        if (!is_array($ids) || $ids === []) return true;
-        return TdrProcess::where('tdrs_id', $application->tdr_id)->whereIn('id', $ids)->exists();
+        if (!is_array($ids) || $ids === []) {
+            return ['message' => __('The previous template application has no valid saved process references.'), 'process_ids' => []];
+        }
+
+        $processes = TdrProcess::where('tdrs_id', $application->tdr_id)->whereIn('id', $ids)
+            ->with('processName:id,name')->orderBy('sort_order')->orderBy('id')->get(['id', 'process_names_id']);
+        if ($processes->isEmpty()) {
+            return null;
+        }
+
+        $labels = $processes->map(fn (TdrProcess $process) => $process->processName?->name ?? __('Process #:id', ['id' => $process->id]))
+            ->countBy()->map(fn (int $count, string $label) => $count > 1 ? "$label ×$count" : $label)->implode(', ');
+
+        return [
+            'message' => __('Processes from the previous template application still remain. Remove these processes before applying again: :processes.', ['processes' => $labels]),
+            'process_ids' => $processes->modelKeys(),
+        ];
     }
 
     public function apply(Tdr $tdr, int $templateId, int $revision, User $user): array
@@ -158,8 +174,11 @@ class TravelerProcessTemplates
             }
             $previousApplication = DB::table('tdr_traveler_template_applications')
                 ->where('tdr_id', $tdr->id)->where('template_id', $templateId)->lockForUpdate()->first();
-            if ($previousApplication && self::applicationHasProcesses($previousApplication)) {
-                abort(409, 'This template has already been applied to this part.');
+            if ($previousApplication) {
+                $block = self::previousApplicationBlock($previousApplication);
+                if ($block !== null) {
+                    abort(409, $block['message']);
+                }
             }
             $steps = $template->steps()->with('process.process_name')->get();
             $catalog = ManualProcessVersions::catalog($template->manual_id, $steps->pluck('process_id')->all());

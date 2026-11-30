@@ -4,7 +4,7 @@
     'route' => null,
     'action' => null,
     'color' => 'outline-success', // outline-success, outline-primary, outline-danger, outline-warning, outline-info
-    'size' => 'portrait', // portrait (60x80) или landscape (80x60)
+    'size' => 'portrait', // portrait (60x80), landscape (80x60), landscape-compact (80x30)
     'ariaLabel' => null,
     'customColors' => null, // ['fold' => '#198754', 'stroke' => '#198754', 'text' => '#0f5132', 'paper' => '#f5f5f5']
     'viewBox' => '200 270', // для portrait: '200 270', для landscape: '270 200'
@@ -15,7 +15,11 @@
 @php
     // Определяем размеры
     $defaultWidth = $size === 'portrait' ? 60 : 80;
-    $defaultHeight = $size === 'portrait' ? 80 : 60;
+    $defaultHeight = match ($size) {
+        'portrait' => 80,
+        'landscape-compact' => 30,
+        default => 60,
+    };
     $widthValue = $defaultWidth;
     $heightValue = $defaultHeight;
 
@@ -54,6 +58,15 @@
         $foreignObjectY = 60;
         $foreignObjectWidth = 140;
         $foreignObjectHeight = 140;
+    } elseif ($size === 'landscape-compact') {
+        $viewBoxCoords = '0 0 240 90';
+        $paperPath = 'M2 2 H212 L238 28 V88 H2 Z';
+        $foldPoints = '212,2 212,28 238,28';
+        $linePath = 'M212 2 V28 H238';
+        $foreignObjectX = 16;
+        $foreignObjectY = 16;
+        $foreignObjectWidth = 208;
+        $foreignObjectHeight = 58;
     } else {
         $viewBoxCoords = '0 0 260 200';
         $paperPath = 'M10 10 H210 L250 50 V170 H10 Z';

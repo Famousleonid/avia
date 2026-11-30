@@ -838,7 +838,7 @@ document.addEventListener('DOMContentLoaded', function() {
         iframe.scrollIntoView({block: 'start', behavior: 'smooth'});
     }
 
-    function initTravelerGroupHandlers(container) {
+    function initTravelerGroupHandlers(container, toolbar) {
         var target = container || body;
         if (!target) return;
         var wrapper = target.querySelector('.processes-modal-body');
@@ -848,9 +848,83 @@ document.addEventListener('DOMContentLoaded', function() {
         var ungroupUrl = wrapper.dataset.travelerUngroupUrl;
         var createBtn = target.querySelector('#btnCreateTraveler');
         var ungroupBtn = target.querySelector('#btnUngroupTraveler');
+        var deleteBtn = toolbar?.querySelector('[data-delete-selected-processes]');
+        var deletePending = false;
         function selectedTravelerRows() {
             return Array.from(target.querySelectorAll('.traveler-row-checkbox:checked'));
         }
+        function syncDeleteSelection() {
+            if (!deleteBtn) return;
+            var selectedRows = selectedTravelerRows();
+            var blocked = selectedRows.some(box => box.disabled || box.dataset.inTraveler === '1');
+            deleteBtn.querySelector('[data-delete-selected-count]').textContent = selectedRows.length;
+            deleteBtn.hidden = selectedRows.length === 0;
+            deleteBtn.disabled = deletePending || !selectedRows.length || blocked;
+            deleteBtn.title = blocked ? deleteBtn.dataset.blockedMessage : '';
+        }
+        deleteBtn?.addEventListener('click', async function () {
+            if (deleteBtn.disabled) return;
+            var rows = selectedTravelerRows().map(box => ({
+                tdr_process_id: Number(box.value),
+                specification_id: box.dataset.specificationId ? Number(box.dataset.specificationId) : null,
+            }));
+            if (typeof window.confirmDialog !== 'function') {
+                window.showNotification(deleteBtn.dataset.errorMessage, 'error');
+                return;
+            }
+
+            deletePending = true;
+            syncDeleteSelection();
+            try {
+                var confirmed = await window.confirmDialog({
+                    title: deleteBtn.textContent.trim(),
+                    message: deleteBtn.dataset.confirmMessage.replace(':count', rows.length),
+                    okText: deleteBtn.dataset.deleteLabel,
+                    danger: true,
+                });
+                if (!confirmed || !wrapper.isConnected) return;
+
+                var response = await fetch(deleteBtn.dataset.deleteSelectedProcesses, {
+                    method: 'DELETE',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: JSON.stringify({ rows }),
+                    spinner: false,
+                });
+                if (response.status !== 204 || response.redirected) {
+                    var data = await response.json().catch(() => ({}));
+                    var message = data.message || deleteBtn.dataset.errorMessage;
+                    if (data.ec_row_id) {
+                        var rowNumbers = references => Array.from(wrapper.querySelectorAll('tbody tr[data-id]'))
+                            .filter(row => references.some(reference => {
+                                var specification = Number(row.dataset.partProcessSpecificationId);
+                                return Number(row.dataset.id) === reference.process_id
+                                    && (!specification || !reference.specification_ids?.length || reference.specification_ids.includes(specification));
+                            }))
+                            .map(row => row.querySelector('.process-row-number-cell')?.textContent.trim())
+                            .filter(Boolean).map(number => '#' + number).join(', ');
+                        var ecRow = rowNumbers([{process_id: data.ec_row_id}]);
+                        var linkedRows = rowNumbers(data.linked_rows || []);
+                        if (ecRow) message += ' EC: ' + ecRow + '.';
+                        if (linkedRows) message += ' Linked: ' + linkedRows + '.';
+                    }
+                    var text = document.createElement('span');
+                    text.textContent = message;
+                    window.showNotification(text.innerHTML, 'warning');
+                    return;
+                }
+                if (wrapper.isConnected) await loadProcessesAndBind(tdrId, target);
+            } catch {
+                window.showNotification(deleteBtn.dataset.errorMessage, 'error');
+            } finally {
+                deletePending = false;
+                syncDeleteSelection();
+            }
+        });
         function selectedTravelerProcessIds(rows) {
             var ids = [];
             var seen = new Set();
@@ -890,9 +964,11 @@ document.addEventListener('DOMContentLoaded', function() {
             box.addEventListener('change', function() {
                 syncTravelerGroupSelection(box);
                 syncTravelerButtonLabel();
+                syncDeleteSelection();
             });
         });
         syncTravelerButtonLabel();
+        syncDeleteSelection();
         if (createBtn && groupUrl) {
             createBtn.addEventListener('click', function() {
                 var selectedRows = selectedTravelerRows();
@@ -1350,15 +1426,15 @@ document.addEventListener('DOMContentLoaded', function() {
                     bindProcessHandlers(wrapper, target);
                     if (typeof FormLinkHandler !== 'undefined') FormLinkHandler.init(target);
                     if (typeof CombinedProcessFormHandler !== 'undefined') CombinedProcessFormHandler.init(target);
+                    var toolbar = wrapper?.querySelector('.processes-toolbar');
                     if (isTabTarget && wrapper) {
-                        var toolbar = wrapper.querySelector('.processes-toolbar');
                         var headerToolbar = document.querySelector('[data-process-header-toolbar]');
                         if (toolbar && headerToolbar) {
                             headerToolbar.replaceChildren(toolbar);
                             wrapper.dataset.headerToolbar = '1';
                         }
                     }
-                    initTravelerGroupHandlers(target);
+                    initTravelerGroupHandlers(target, toolbar);
                     initPartProcessesFigSummary(target);
                     if (isTabTarget && addProcessBtn) {
                         addProcessBtn.disabled = false;

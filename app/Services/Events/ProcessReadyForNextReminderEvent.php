@@ -3,6 +3,7 @@
 namespace App\Services\Events;
 
 use App\Models\EventLog;
+use App\Models\NotificationEventEmail;
 use App\Models\TdrProcess;
 use App\Models\User;
 use App\Models\Workorder;
@@ -20,12 +21,19 @@ class ProcessReadyForNextReminderEvent implements EventDefinition
 
     public function dueSubjects(): Collection
     {
-        return EventLog::query()
+        $appNotifications = EventLog::query()
             ->where('event_key', $this->key())
             ->whereIn('subject_type', [TdrProcess::class, WorkorderStdProcess::class])
-            ->whereNotNull('last_sent_at')
-            ->get()
-            ->map(fn (EventLog $log) => $log->subject)
+            ->with('subject')
+            ->get();
+        $emails = NotificationEventEmail::query()
+            ->where('event_key', $this->key())
+            ->whereIn('subject_type', [TdrProcess::class, WorkorderStdProcess::class])
+            ->with('subject')
+            ->get();
+
+        return $appNotifications->toBase()->concat($emails)
+            ->map(fn (EventLog|NotificationEventEmail $log) => $log->subject)
             ->filter(fn ($subject): bool => $subject instanceof TdrProcess || $subject instanceof WorkorderStdProcess)
             ->unique(fn (Model $subject): string => get_class($subject).':'.$subject->getKey())
             ->filter(fn (TdrProcess|WorkorderStdProcess $subject): bool => $this->shouldRun($subject))

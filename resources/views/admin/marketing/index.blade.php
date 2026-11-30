@@ -7,8 +7,11 @@
             --marketing-control-sm-inner-height: 29px;
             flex: 1 1 auto;
             min-height: 0;
-            display: flex;
-            flex-direction: column;
+            position: relative;
+            isolation: isolate;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-rows: auto minmax(0, 1fr);
             overflow: hidden;
             background: #eef1f4;
         }
@@ -18,11 +21,10 @@
         }
 
         .marketing-toolbar {
-            --marketing-filter-control-height: var(--marketing-control-sm-height);
-            --marketing-filter-control-inner-height: var(--marketing-control-sm-inner-height);
-            flex: 0 0 auto;
-            display: flex;
-            align-items: end;
+            grid-area: 1 / 1;
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
             gap: 10px;
             padding: 12px 14px;
             border-bottom: 1px solid rgba(52, 58, 64, .14);
@@ -36,11 +38,6 @@
             border-color: var(--avia-border);
         }
 
-        .marketing-title-block {
-            min-width: 150px;
-            margin-right: 2px;
-        }
-
         .marketing-title {
             margin: 0;
             color: #1f252b;
@@ -49,30 +46,34 @@
             letter-spacing: 0;
         }
 
-        .marketing-count {
-            margin-top: 2px;
-            color: #68717a;
-            font-size: .78rem;
-            font-weight: 700;
-        }
-
         html[data-bs-theme="dark"] .marketing-title {
             color: #f4f6f8;
         }
 
-        html[data-bs-theme="dark"] .marketing-count,
         html[data-bs-theme="dark"] .marketing-muted {
             color: #aeb6bd;
         }
 
+        .marketing-company-filters {
+            --marketing-filter-control-height: var(--marketing-control-sm-height);
+            --marketing-filter-control-inner-height: var(--marketing-control-sm-inner-height);
+            display: flex;
+            flex-wrap: wrap;
+            align-items: end;
+            gap: 10px;
+        }
+
         .marketing-filter {
             position: relative;
-            min-width: 150px;
+            flex: 1 1 120px;
+            min-width: 120px;
+            max-width: 150px;
         }
 
         .marketing-filter--search {
-            min-width: 230px;
-            flex: 1 1 280px;
+            flex: 0 1 210px;
+            min-width: 175px;
+            max-width: 210px;
         }
 
         .marketing-filter label {
@@ -92,9 +93,9 @@
             color: var(--bs-info);
         }
 
-        .marketing-toolbar .form-control-sm,
-        .marketing-toolbar .form-select-sm,
-        .marketing-toolbar .select2-container--default .select2-selection--single {
+        .marketing-company-filters .form-control-sm,
+        .marketing-company-filters .form-select-sm,
+        .marketing-company-filters .select2-container--default .select2-selection--single {
             height: var(--marketing-filter-control-height) !important;
             min-height: var(--marketing-filter-control-height) !important;
             max-height: var(--marketing-filter-control-height) !important;
@@ -137,7 +138,7 @@
             background: var(--bs-body-bg);
         }
 
-        html[data-bs-theme="dark"] .marketing-toolbar .marketing-filter .select2-container--default .select2-selection--single {
+        html[data-bs-theme="dark"] .marketing-company-filters .marketing-filter .select2-container--default .select2-selection--single {
             height: var(--marketing-filter-control-height) !important;
             min-height: var(--marketing-filter-control-height) !important;
             max-height: var(--marketing-filter-control-height) !important;
@@ -155,7 +156,7 @@
             line-height: var(--marketing-filter-control-inner-height) !important;
         }
 
-        html[data-bs-theme="dark"] .marketing-toolbar .marketing-filter .select2-container--default .select2-selection--single .select2-selection__rendered {
+        html[data-bs-theme="dark"] .marketing-company-filters .marketing-filter .select2-container--default .select2-selection--single .select2-selection__rendered {
             height: var(--marketing-filter-control-inner-height) !important;
             min-height: var(--marketing-filter-control-inner-height) !important;
             padding-left: .5rem !important;
@@ -168,7 +169,7 @@
             right: 4px;
         }
 
-        html[data-bs-theme="dark"] .marketing-toolbar .marketing-filter .select2-container--default .select2-selection--single .select2-selection__arrow {
+        html[data-bs-theme="dark"] .marketing-company-filters .marketing-filter .select2-container--default .select2-selection--single .select2-selection__arrow {
             height: var(--marketing-filter-control-inner-height) !important;
         }
 
@@ -212,79 +213,16 @@
         }
 
         .marketing-shell {
-            --marketing-left-width: minmax(0, 1fr);
-            flex: 1 1 auto;
+            grid-area: 2 / 1;
+            min-width: 0;
             min-height: 0;
-            display: grid;
-            grid-template-columns: var(--marketing-left-width) 14px minmax(390px, 1fr);
-            column-gap: 8px;
+            display: flex;
             padding: 12px;
             overflow: hidden;
         }
 
-        .marketing-shell:not(.is-layout-ready) {
+        .marketing-page:not(.is-layout-ready) :is(.marketing-shell, .marketing-company-info-viewport, .marketing-customer-controls, .marketing-toolbar-actions) {
             visibility: hidden;
-        }
-
-        .marketing-splitter {
-            position: relative;
-            align-self: stretch;
-            width: 14px;
-            min-height: 0;
-            padding: 0;
-            border: 0;
-            border-radius: 8px;
-            background: transparent;
-            cursor: col-resize;
-            touch-action: none;
-        }
-
-        .marketing-splitter::before,
-        .marketing-splitter::after {
-            content: "";
-            position: absolute;
-            top: 50%;
-            width: 2px;
-            height: min(180px, 42%);
-            border-radius: 999px;
-            background: rgba(108, 117, 125, .42);
-            transform: translateY(-50%);
-        }
-
-        .marketing-splitter::before {
-            left: 4px;
-        }
-
-        .marketing-splitter::after {
-            right: 4px;
-        }
-
-        .marketing-splitter:hover::before,
-        .marketing-splitter:hover::after,
-        .marketing-splitter:focus-visible::before,
-        .marketing-splitter:focus-visible::after,
-        .marketing-shell.is-resizing .marketing-splitter::before,
-        .marketing-shell.is-resizing .marketing-splitter::after {
-            background: #0d6efd;
-        }
-
-        .marketing-shell.is-resizing,
-        .marketing-shell.is-resizing * {
-            user-select: none;
-        }
-
-        html[data-bs-theme="dark"] .marketing-splitter::before,
-        html[data-bs-theme="dark"] .marketing-splitter::after {
-            background: rgba(222, 226, 230, .42);
-        }
-
-        html[data-bs-theme="dark"] .marketing-splitter:hover::before,
-        html[data-bs-theme="dark"] .marketing-splitter:hover::after,
-        html[data-bs-theme="dark"] .marketing-splitter:focus-visible::before,
-        html[data-bs-theme="dark"] .marketing-splitter:focus-visible::after,
-        html[data-bs-theme="dark"] .marketing-shell.is-resizing .marketing-splitter::before,
-        html[data-bs-theme="dark"] .marketing-shell.is-resizing .marketing-splitter::after {
-            background: var(--avia-info);
         }
 
         .marketing-table-panel,
@@ -299,19 +237,25 @@
             overflow: hidden;
         }
 
-        .marketing-table-head,
-        .marketing-detail-head {
+        .marketing-table-head {
             flex: 0 0 auto;
             display: flex;
-            align-items: center;
-            justify-content: space-between;
+            flex-direction: column;
             gap: 10px;
             padding: 10px 12px;
             border-bottom: 1px solid rgba(52, 58, 64, .12);
         }
 
+        .marketing-table-title-row {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            white-space: nowrap;
+        }
+
         html[data-bs-theme="dark"] .marketing-table-head,
-        html[data-bs-theme="dark"] .marketing-detail-head,
         html[data-bs-theme="dark"] .marketing-detail-tabs {
             border-color: rgba(255, 255, 255, .10);
         }
@@ -364,22 +308,6 @@
             padding-left: 12px;
         }
 
-        .marketing-shell.is-company-only .marketing-table {
-            min-width: 100%;
-            table-layout: fixed;
-        }
-
-        .marketing-shell.is-company-only .marketing-table th:not(:first-child),
-        .marketing-shell.is-company-only .marketing-table td:not(:first-child) {
-            display: none;
-        }
-
-        .marketing-shell.is-company-only .marketing-table th:first-child,
-        .marketing-shell.is-company-only .marketing-table td:first-child {
-            width: 100% !important;
-            max-width: none;
-        }
-
         html[data-bs-theme="dark"] .marketing-table td {
             color: #d8dee3;
         }
@@ -397,8 +325,17 @@
         }
 
         .marketing-name {
+            display: block;
+            max-width: 100%;
+            padding: 0;
+            border: 0;
+            background: transparent;
             color: #0b5ed7;
             font-weight: 700;
+            text-align: left;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         html[data-bs-theme="dark"] .marketing-name {
@@ -425,7 +362,6 @@
             color: #0b5ed7;
             background: rgba(13, 110, 253, .07);
             font-size: .74rem;
-            font-weight: 800;
             line-height: 1;
             white-space: nowrap;
             overflow: hidden;
@@ -463,46 +399,144 @@
         }
 
         .marketing-detail {
-            position: relative;
+            flex: 1 1 0;
         }
 
-        .marketing-detail-title {
+        .marketing-detail[hidden] {
+            display: none;
+        }
+
+        .marketing-customer-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+            padding: 10px 14px 0;
+        }
+
+        .marketing-toolbar-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px 24px;
+            white-space: nowrap;
+        }
+
+        .marketing-section-tabs {
+            display: flex;
+            gap: 2px;
+            border-bottom: 1px solid var(--bs-border-color);
+        }
+
+        .marketing-section-tabs .marketing-tab {
+            height: var(--marketing-control-sm-height);
+            padding-inline: 8px;
+            font-size: .9375rem;
+            font-weight: 600;
+        }
+
+        .marketing-section-tabs .marketing-tab.is-active::before,
+        .marketing-section-tabs .marketing-tab.is-active::after {
+            width: 5px;
+        }
+
+        .marketing-section-tabs .marketing-tab.is-active::before {
+            left: -5px;
+        }
+
+        .marketing-section-tabs .marketing-tab.is-active::after {
+            right: -5px;
+        }
+
+        .marketing-estimate-settings-button {
+            min-width: var(--marketing-control-sm-height);
+            color: var(--bs-info-text-emphasis);
+        }
+
+        #marketingEstimateEmailSettingsModal {
+            --bs-modal-width: min(1120px, calc(100vw - 2 * var(--bs-modal-margin)));
+        }
+
+        #marketingEstimateEmailSettingsModal.fade .modal-dialog {
+            transform: none;
+            transition: none;
+        }
+
+        #marketingEstimateEmailSettingsModal .modal-content {
+            transform-origin: top left;
+        }
+
+        #marketingEstimateEmailSettingsModal.is-opening .modal-content {
+            opacity: 0;
+        }
+
+        .marketing-estimate-settings-grid {
+            display: grid;
+            grid-template-columns: minmax(0, .85fr) minmax(0, 1fr) minmax(0, 1.65fr);
+            min-width: 0;
+            gap: 16px;
+        }
+
+        .marketing-estimate-settings-grid > section {
             min-width: 0;
         }
 
-        .marketing-detail-title h2 {
-            margin: 0;
-            min-height: 1.25rem;
-            color: var(--bs-info);
-            font-size: 1rem;
-            font-weight: 900;
-            letter-spacing: 0;
-            line-height: 1.25rem;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
+        .marketing-estimate-settings-grid > section + section {
+            border-inline-start: 1px solid var(--bs-border-color);
+            padding-inline-start: 16px;
         }
 
-        html[data-bs-theme="dark"] .marketing-detail-title h2 {
-            color: #7ad7ea;
+        .marketing-estimate-event {
+            color: var(--bs-info-text-emphasis);
+            background: var(--bs-info-bg-subtle);
+            border: 1px solid var(--bs-info-border-subtle);
         }
 
-        .marketing-detail-title h2.is-loading {
-            color: var(--bs-warning);
+        .marketing-estimate-email-preview {
+            background: #fff;
+            color: #212529;
+            font: 14px/1.45 Arial, sans-serif;
+            overflow-wrap: anywhere;
         }
 
-        html[data-bs-theme="dark"] .marketing-detail-title h2.is-loading {
-            color: #ffda6a;
+        .marketing-estimate-email-preview a {
+            color: #0a58ca;
         }
 
-        .marketing-detail-title div {
-            min-height: 1rem;
-            color: #68717a;
-            font-size: .78rem;
-            line-height: 1rem;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
+        .marketing-estimate-email-preview :is(th, td) {
+            padding: 6px;
+        }
+
+        @media (max-width: 767.98px) {
+            .marketing-estimate-settings-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .marketing-estimate-settings-grid > section + section {
+                border-inline-start: 0;
+                border-block-start: 1px solid var(--bs-border-color);
+                padding-inline-start: 0;
+                padding-block-start: 16px;
+            }
+        }
+
+        .marketing-customer-picker {
+            flex: 0 1 25rem;
+            min-width: 0;
+        }
+
+        .marketing-customer-picker .select2-selection--single {
+            height: var(--marketing-control-sm-height);
+        }
+
+        .marketing-customer-picker .select2-selection--single .select2-selection__rendered {
+            color: var(--bs-info-text-emphasis);
+            font-weight: 700;
+            line-height: var(--marketing-control-sm-inner-height);
+        }
+
+        .marketing-customer-picker .select2-selection--single .select2-selection__arrow {
+            height: var(--marketing-control-sm-inner-height);
         }
 
         .marketing-detail-tabs {
@@ -512,6 +546,10 @@
             gap: 2px;
             padding: 8px 14px 0;
             overflow-x: auto;
+        }
+
+        .marketing-detail-tabs[hidden] {
+            display: none;
         }
 
         .marketing-detail-tabs::after {
@@ -606,6 +644,37 @@
 
         .marketing-pane.is-active {
             display: block;
+        }
+
+        .marketing-detail-body.is-workorders {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .marketing-pane.marketing-workorders-tab.is-active {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 0;
+            min-height: 0;
+            min-width: 0;
+        }
+
+        .marketing-company-info-viewport {
+            position: absolute;
+            grid-area: 2 / 1;
+            inset: 0;
+            z-index: 20;
+            padding: 8px;
+            overflow: hidden;
+            overflow: clip;
+            cursor: pointer;
+            background-color: rgba(0, 0, 0, .16);
+        }
+
+        .marketing-table-panel {
+            height: 100%;
+            cursor: auto;
         }
 
         .marketing-section {
@@ -924,17 +993,6 @@
             color: #f5f8fa;
         }
 
-        .marketing-load {
-            flex: 0 0 auto;
-            padding: 10px;
-            border-top: 1px solid rgba(52, 58, 64, .12);
-            text-align: center;
-        }
-
-        html[data-bs-theme="dark"] .marketing-load {
-            border-color: rgba(255, 255, 255, .10);
-        }
-
         .marketing-contacts-wrap {
             max-width: 100%;
             overflow-x: auto;
@@ -1055,9 +1113,25 @@
             display: none !important;
         }
 
-        .marketing-workorders-wrap {
-            max-height: min(62vh, 620px);
+        .marketing-workorders-view {
+            --marketing-column-settings-offset: var(--marketing-control-sm-height);
+            padding: 12px;
+        }
+
+        .marketing-workorders-section {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            min-width: 0;
+            flex: 1 1 0;
+            margin-bottom: 0;
+        }
+
+        .marketing-workorders-wrap.dir-table-wrap {
+            flex: 1 1 0;
+            min-height: 0;
             overflow: auto;
+            scrollbar-gutter: stable;
             position: relative;
         }
 
@@ -1080,8 +1154,13 @@
         }
 
         .marketing-workorders-table {
-            min-width: 1320px;
+            --marketing-approval-color: #347352;
+            table-layout: fixed;
             margin: 0;
+        }
+
+        html[data-bs-theme="dark"] .marketing-workorders-table {
+            --marketing-approval-color: #a7ceb7;
         }
 
         .marketing-workorders-table th {
@@ -1091,10 +1170,191 @@
             white-space: nowrap;
         }
 
+        .marketing-workorders-table.dir-table thead {
+            position: sticky !important;
+            top: 0;
+            z-index: 13;
+            box-shadow: 0 3px 7px rgba(0, 0, 0, .20);
+        }
+
+        .marketing-workorders-table.dir-table thead th {
+            position: static;
+            box-shadow: none;
+        }
+
+        .marketing-workorders-table :is(th, td)[hidden] {
+            display: none !important;
+        }
+
+        .marketing-workorders-table.dir-table thead th:first-child,
+        .marketing-workorders-table.dir-table tbody > tr[data-workorder-id] > td:first-child {
+            position: sticky;
+            left: 0;
+            z-index: 1;
+        }
+
+        .marketing-workorders-table.dir-table tbody > tr[data-workorder-id]:not(.marketing-workorder-complete) > td:first-child {
+            background-image:
+                linear-gradient(var(--marketing-wo-number-tint, transparent), var(--marketing-wo-number-tint, transparent)),
+                linear-gradient(var(--dir-table-bg), var(--dir-table-bg)) !important;
+        }
+
+        .marketing-workorders-table.dir-table tbody > tr:hover > td:first-child {
+            --marketing-wo-number-tint: var(--dir-row-hover);
+        }
+
+        .marketing-workorders-table.dir-table tbody > tr:focus-within > td:first-child {
+            --marketing-wo-number-tint: var(--dir-row-active);
+        }
+
+        .marketing-workorder-choice-trigger {
+            font: inherit;
+            color: inherit;
+            white-space: nowrap;
+        }
+
+        .marketing-workorder-choice-trigger.is-active,
+        .marketing-workorder-choice-trigger:hover {
+            color: var(--bs-info);
+        }
+
+        .marketing-workorder-choice-menu {
+            position: fixed;
+            z-index: 5001;
+            max-width: min(24rem, calc(100vw - 16px));
+            overflow: auto;
+        }
+
+        .marketing-workorder-choice-menu label {
+            cursor: pointer;
+            white-space: normal;
+        }
+
         .marketing-workorders-table td {
             font-size: .82rem;
             vertical-align: middle;
             white-space: nowrap;
+        }
+
+        .marketing-workorder-stage {
+            color: var(--work-stage-display-color, inherit);
+        }
+
+        td[data-workorder-stage-history] {
+            cursor: pointer;
+        }
+
+        .marketing-workorders-table thead th.marketing-approval-heading {
+            --dir-muted: var(--marketing-approval-color);
+        }
+
+        .marketing-workorders-table thead th.marketing-stage-heading {
+            --dir-muted: var(--bs-info-text-emphasis);
+            background: color-mix(in srgb, var(--bs-info) 15%, var(--dir-thead-bg)) !important;
+        }
+
+        .marketing-workorder-customer-filter {
+            position: relative;
+        }
+
+        #marketingWorkordersCustomerFilter,
+        .marketing-workorder-choice-select {
+            min-width: 0;
+            font-size: .72rem;
+            border-radius: 4px;
+            text-overflow: ellipsis;
+        }
+
+        .marketing-workorder-choice-select {
+            overflow: hidden;
+            white-space: nowrap;
+        }
+
+        .marketing-workorders-filter-row button.marketing-workorder-choice-select:is(.is-active, [aria-expanded="true"]) {
+            border-color: var(--bs-info);
+            color: var(--bs-info);
+        }
+
+        .marketing-workorders-filter-row th.is-active #marketingWorkordersCustomerFilter {
+            border-color: var(--bs-info);
+            color: var(--bs-info);
+            background-position: right 2rem center;
+            padding-right: 3.25rem;
+        }
+
+        .marketing-workorders-table .marketing-wo-number {
+            color: var(--avia-info, var(--bs-info));
+            font-size: 1rem;
+            font-weight: 400;
+            text-decoration: none;
+        }
+
+        .marketing-wo-number-prefix {
+            display: inline-block;
+            width: 1.25em;
+            font-size: .7em;
+        }
+
+        .marketing-workorders-table .marketing-workorder-complete .marketing-wo-number {
+            color: inherit;
+        }
+
+        .marketing-approval-button {
+            display: block;
+            width: 100%;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--marketing-approval-color);
+            font: inherit;
+            font-weight: 400;
+            text-align: left;
+            text-decoration: none;
+        }
+
+        .marketing-approval-editor {
+            --marketing-approval-surface: #e9ecef;
+            --marketing-calendar-surface: #f4f5f6;
+            position: fixed;
+            z-index: 5002;
+            width: min(21rem, calc(100vw - 16px));
+            max-height: calc(100dvh - 16px);
+            overflow: auto;
+            overscroll-behavior: contain;
+            padding: 10px;
+            border: 1px solid var(--bs-border-color);
+            border-radius: .5rem;
+            background: var(--marketing-approval-surface);
+            color: var(--bs-body-color);
+            box-shadow: var(--bs-box-shadow);
+        }
+
+        html[data-bs-theme="dark"] .marketing-approval-editor {
+            --marketing-approval-surface: #393d42;
+            --marketing-calendar-surface: #e1e4e8;
+        }
+
+        .marketing-approval-editor .flatpickr-calendar.inline {
+            top: 0;
+            background: var(--marketing-calendar-surface);
+            color-scheme: light;
+            box-shadow: none;
+        }
+
+        .marketing-approval-editor :is(.flatpickr-calendar, .flatpickr-rContainer, .flatpickr-days, .dayContainer) {
+            width: 100%;
+            min-width: 0;
+            max-width: none;
+        }
+
+        .marketing-approval-editor .dayContainer {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            justify-items: center;
+        }
+
+        .marketing-approval-editor .flatpickr-day {
+            width: 100%;
         }
 
         .marketing-workorders-table tbody tr[data-workorder-id] {
@@ -1113,35 +1373,141 @@
             color: #aeb6bd !important;
         }
 
-        .marketing-workorders-table.dir-table tbody > tr.marketing-workorder-complete a {
-            color: inherit;
-        }
-
         .marketing-workorders-toolbar {
-            display: flex;
+            flex: 0 0 auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, calc(min(40%, 440px) + var(--marketing-column-settings-offset, 0px)));
             align-items: center;
-            justify-content: space-between;
             gap: 10px;
-            flex-wrap: wrap;
             margin-bottom: 8px;
         }
 
+        .marketing-workorders-toolbar-label {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            gap: 8px;
+        }
+
+        .marketing-workorders-heading {
+            display: flex;
+            align-items: center;
+            min-height: 24px;
+            gap: 4px;
+            flex: 0 0 auto;
+        }
+
+        .marketing-workorders-reset-filters {
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            line-height: 1;
+        }
+
+        .marketing-workorders-filter-summary {
+            min-width: 0;
+            height: 1.35em;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            line-height: 1.35;
+        }
+
+        .marketing-workorders-filter-summary:empty {
+            display: none;
+        }
+
+        .marketing-workorders-filter-name {
+            color: var(--bs-secondary-color);
+            font-size: .85em;
+        }
+
+        .marketing-workorders-filter-tooltip .tooltip-inner {
+            max-width: min(42rem, calc(100vw - 24px));
+            overflow-wrap: anywhere;
+            text-align: left;
+        }
+
+        .marketing-workorders-progress {
+            flex: 0 0 auto;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
         .marketing-workorders-toolbar .marketing-section-title {
+            flex: 0 0 auto;
             margin-bottom: 0;
         }
 
+        .marketing-workorders-active-filter {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            flex: 0 0 auto;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .marketing-workorders-active-filter input {
+            width: 22px;
+            height: 22px;
+            flex: 0 0 auto;
+            cursor: pointer;
+        }
+
         .marketing-workorders-search {
-            position: relative;
-            flex: 0 1 320px;
-            min-width: min(100%, 220px);
+            flex: 1 1 320px;
+            max-width: 320px;
+            min-width: 0;
+        }
+
+        .marketing-workorders-toolbar-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .marketing-workorder-columns-button {
+            flex: 0 0 auto;
+            width: var(--marketing-control-sm-height);
+            height: var(--marketing-control-sm-height);
+            margin-inline-end: var(--marketing-column-settings-offset, 0px);
+            padding: 0;
+        }
+
+        #marketingWorkorderColumnList > li[draggable="true"] {
+            cursor: grab;
+        }
+
+        #marketingWorkorderColumnList [data-reorder-column] {
+            cursor: grab;
+        }
+
+        #marketingWorkorderColumnList > .is-drop-target {
+            box-shadow: inset 0 0 0 2px var(--bs-info);
         }
 
         .marketing-workorders-search .form-control-sm {
             height: var(--marketing-control-sm-height);
+        }
+
+        .marketing-clearable-search {
+            position: relative;
+        }
+
+        .marketing-workorders-search .form-control-sm,
+        .marketing-filter.is-active .marketing-clearable-search .form-control-sm {
             padding-right: 2rem;
         }
 
-        .marketing-workorders-search-clear {
+        .marketing-clearable-search input::-webkit-search-cancel-button {
+            display: none;
+        }
+
+        .marketing-search-clear {
             position: absolute;
             top: 50%;
             right: 4px;
@@ -1160,23 +1526,19 @@
             transform: translateY(-50%);
         }
 
-        .marketing-workorders-search.has-clear .marketing-workorders-search-clear {
+        .marketing-search-clear:not([hidden]) {
             display: inline-flex;
         }
 
-        .marketing-workorders-search-clear:hover,
-        .marketing-workorders-search-clear:focus-visible {
+        .marketing-search-clear:hover,
+        .marketing-search-clear:focus-visible {
             color: #fff;
             background: var(--bs-info);
             outline: 0;
         }
 
         .marketing-workorders-filter-row th {
-            /* Match the 27px sticky heading row and overlap its shared border. */
-            top: 27px !important;
-            z-index: 12 !important;
             padding: 4px 6px !important;
-            box-shadow: 0 2px 6px rgba(0,0,0,.18) !important;
         }
 
         .marketing-workorders-filter-row input {
@@ -1196,6 +1558,31 @@
             border-color: var(--bs-info);
             box-shadow: 0 0 0 .1rem rgba(var(--bs-info-rgb), .18);
             outline: 0;
+        }
+
+        .marketing-workorder-date-filter {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .marketing-workorder-date-filter input {
+            min-width: 5.6rem;
+        }
+
+        .marketing-workorder-date-operator {
+            flex: 0 0 22px;
+            height: 25px;
+            padding: 0;
+            border: 0;
+            color: var(--bs-secondary-color);
+            line-height: 1;
+        }
+
+        .marketing-workorder-date-operator:hover,
+        .marketing-workorder-date-operator:focus-visible {
+            color: var(--bs-body-color);
+            background-color: var(--bs-secondary-bg);
         }
 
         .marketing-workorders-filter-row th.is-active input {
@@ -1438,10 +1825,11 @@
             40% { transform: translateY(-4px); opacity: 1; }
         }
 
-        .marketing-media-grid {
+        .marketing-media-grid,
+        .marketing-file-gallery-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-            gap: 10px;
+            grid-template-columns: repeat(auto-fill, minmax(0, min(100%, max(116px, var(--marketing-file-preview-size)))));
+            gap: 12px;
         }
 
         .marketing-media-group + .marketing-media-group {
@@ -1486,8 +1874,8 @@
         .marketing-media-thumb img {
             display: block;
             width: 100%;
-            aspect-ratio: 4 / 3;
-            object-fit: cover;
+            height: var(--marketing-file-preview-size);
+            object-fit: contain;
         }
 
         html[data-bs-theme="dark"] .marketing-media-thumb {
@@ -1496,10 +1884,10 @@
         }
 
         .marketing-files-shell {
-            display: grid;
-            grid-template-columns: minmax(0, 1.2fr) minmax(320px, .8fr);
-            gap: 14px;
-            height: 100%;
+            --marketing-file-preview-size: 128px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
             min-width: 0;
             min-height: 0;
         }
@@ -1512,8 +1900,8 @@
         }
 
         #marketingMediaModal .modal-content {
-            height: calc(100vh - 2rem);
-            max-height: calc(100vh - 2rem);
+            height: calc(100dvh - 2rem);
+            max-height: calc(100dvh - 2rem);
         }
 
         #marketingMediaModal .modal-body {
@@ -1545,15 +1933,6 @@
             background: var(--bs-body-bg);
         }
 
-        .marketing-files-panel:first-child {
-            display: flex;
-            flex-direction: column;
-        }
-
-        .marketing-files-panel:first-child > form {
-            flex: 0 0 auto;
-        }
-
         html[data-bs-theme="dark"] .marketing-files-panel {
             background: var(--avia-panel);
             border-color: var(--avia-border);
@@ -1569,41 +1948,10 @@
             font-weight: 900;
         }
 
-        .marketing-file-upload-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
-        }
-
-        .marketing-file-upload-grid .span-2 {
-            grid-column: 1 / -1;
-        }
-
-        #marketingFileCategory {
-            border-color: rgba(var(--bs-warning-rgb), .58);
-        }
-
-        #marketingFileCategory:focus {
-            border-color: rgba(var(--bs-warning-rgb), .78);
-            box-shadow: 0 0 0 .16rem rgba(var(--bs-warning-rgb), .12);
-        }
-
-        .marketing-file-upload-grid label {
-            display: block;
-            margin-bottom: 3px;
-            color: #68717a;
-            font-size: .7rem;
-            font-weight: 800;
-            text-transform: uppercase;
-        }
-
-        html[data-bs-theme="dark"] .marketing-file-upload-grid label {
-            color: var(--avia-text-secondary);
-        }
-
-        .marketing-file-upload-grid .marketing-file-dropzone {
+        .marketing-file-dropzone {
+            flex: 0 0 auto;
             display: flex;
-            min-height: 72px;
+            min-height: clamp(104px, 17dvh, 144px);
             margin: 0;
             padding: 10px 12px;
             align-items: center;
@@ -1687,104 +2035,136 @@
             background: rgba(25, 135, 84, .1);
         }
 
-        .marketing-file-notify-row {
+        .marketing-files-toolbar {
+            flex: 0 0 auto;
             display: flex;
-            align-items: center;
             justify-content: space-between;
+            align-items: end;
             flex-wrap: wrap;
-            gap: 8px;
+            gap: 8px 20px;
         }
 
-        .marketing-manager-files-list {
-            flex: 1 1 auto;
+        .marketing-files-toolbar > div:first-child {
+            flex: 0 1 20rem;
+            min-width: 0;
+        }
+
+        .marketing-files-preview-control {
+            display: grid;
+            grid-template-columns: auto minmax(64px, 8rem) 3.2rem;
+            align-items: center;
+            gap: 8px;
+            max-width: 100%;
+            white-space: nowrap;
+        }
+
+        .marketing-files-preview-control output {
+            text-align: right;
+        }
+
+        .marketing-files-content {
+            flex: 1 1 0;
             min-height: 0;
-            margin-top: 12px;
-            overflow-x: hidden;
-            overflow-y: auto;
+            overflow: auto;
             scrollbar-gutter: stable;
         }
 
-        .marketing-file-item {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            align-items: center;
+        .marketing-files-content > form {
+            margin-bottom: 14px;
+        }
+
+        .marketing-pending-file-names {
+            max-height: 6.5rem;
+            overflow: auto;
+            overflow-wrap: anywhere;
+        }
+
+        .marketing-file-recipient-list {
+            max-height: 10rem;
+            overflow: auto;
+            overscroll-behavior: contain;
+        }
+
+        .marketing-file-recipient {
+            display: flex;
             gap: 8px;
-            padding: 5px 0;
-            border-top: 1px solid rgba(52, 58, 64, .12);
+            align-items: start;
+            padding: 6px 8px;
+            font-size: .82rem;
+            overflow-wrap: anywhere;
+            cursor: pointer;
         }
 
-        .marketing-file-item:first-child {
-            border-top: 0;
+        .marketing-file-recipient:hover {
+            background: var(--bs-tertiary-bg);
         }
 
-        html[data-bs-theme="dark"] .marketing-file-item {
-            border-color: var(--avia-border);
+        .marketing-file-item {
+            min-width: 0;
+            border: 1px solid var(--bs-border-color);
+            border-radius: 7px;
+            overflow: hidden;
+            background: var(--bs-body-bg);
+        }
+
+        .marketing-file-preview {
+            display: grid;
+            height: var(--marketing-file-preview-size);
+            place-items: center;
+            background: var(--bs-tertiary-bg);
+            color: var(--bs-info-text-emphasis);
+            text-decoration: none;
+        }
+
+        .marketing-file-preview img {
+            width: 100%;
+            height: 100%;
+            min-height: 0;
+            object-fit: contain;
+        }
+
+        .marketing-file-preview i {
+            font-size: clamp(1.5rem, calc(var(--marketing-file-preview-size) / 3), 6rem);
+            line-height: 1;
+        }
+
+        .marketing-file-summary {
+            padding: 6px 8px;
+            font-size: .74rem;
+        }
+
+        .marketing-file-summary > span {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         .marketing-file-name {
             color: var(--bs-body-color);
             font-size: .78rem;
-            font-weight: 850;
         }
 
-        .marketing-file-summary {
-            min-width: 0;
-            overflow: hidden;
-            color: var(--bs-secondary-color, #6c757d);
-            font-size: .74rem;
-            line-height: 1.35;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .marketing-file-meta,
-        .marketing-file-comment,
-        .marketing-file-recipients {
-            color: var(--bs-secondary-color, #6c757d);
-        }
-
-        .marketing-file-comment {
-            color: var(--bs-body-color);
+        .marketing-file-summary > .marketing-file-name {
+            white-space: normal;
+            overflow-wrap: anywhere;
         }
 
         .marketing-file-actions {
             display: flex;
-            align-items: center;
-            flex-wrap: nowrap;
-            justify-content: flex-end;
             gap: 4px;
+            padding: 0 8px 8px;
         }
 
-        .marketing-files-production-body {
-            flex: 1 1 auto;
-            min-height: 0;
-            overflow-x: hidden;
-            overflow-y: auto;
-            scrollbar-gutter: stable;
-        }
-
-        .marketing-files-production {
-            display: flex;
-            flex-direction: column;
-        }
-
-        .marketing-files-production .marketing-media-grid {
-            grid-template-columns: repeat(auto-fill, minmax(78px, 96px));
-            justify-content: start;
-            gap: 6px;
-        }
-
-        .marketing-files-production .marketing-media-thumb {
-            border-radius: 5px;
-        }
-
-        .marketing-files-production-group + .marketing-files-production-group {
-            margin-top: 18px;
-        }
 
         .marketing-files-cell-button {
             position: relative;
             white-space: nowrap;
+        }
+
+        .marketing-files-count.has-files {
+            color: var(--avia-success, #198754);
+            font-weight: 700;
         }
 
         .marketing-files-cell-button.is-window-open {
@@ -1813,7 +2193,6 @@
 
         /* Calm typography: visual hierarchy without the previous 700–900 weight everywhere. */
         .marketing-title,
-        .marketing-detail-title h2,
         .marketing-section-title,
         .marketing-files-panel-title {
             font-weight: 600;
@@ -1827,7 +2206,6 @@
             font-weight: 600;
         }
 
-        .marketing-count,
         .marketing-note-meta {
             font-weight: 400;
         }
@@ -1835,7 +2213,6 @@
         .marketing-filter label,
         .marketing-field label,
         .marketing-address-label,
-        .marketing-file-upload-grid label,
         .marketing-sales-report-filters label,
         .marketing-name,
         .marketing-chip,
@@ -1863,71 +2240,31 @@
         }
 
         @media (max-width: 767.98px) {
-            .marketing-files-shell,
-            .marketing-file-upload-grid {
-                grid-template-columns: 1fr;
-            }
-
             #marketingMediaModal .modal-dialog {
                 width: auto;
                 max-width: none;
             }
-
-            #marketingMediaModal .modal-content {
-                height: calc(100vh - 1rem);
-                max-height: calc(100vh - 1rem);
-            }
-
-            .marketing-file-upload-grid .span-2 {
-                grid-column: auto;
-            }
-
-            .marketing-file-item {
-                grid-template-columns: 1fr;
-            }
-
-            .marketing-file-actions {
-                justify-content: flex-start;
-            }
-        }
-
-        @media (max-width: 1399.98px) {
-            .marketing-toolbar {
-                flex-wrap: wrap;
-                align-items: end;
-            }
-
-            .marketing-title-block {
-                width: 100%;
-            }
         }
 
         @media (max-width: 991.98px) {
-            .marketing-shell {
-                grid-template-columns: 1fr;
-                column-gap: 0;
-            }
-
-            .marketing-splitter {
-                display: none;
-            }
-
-            .marketing-detail {
-                position: fixed;
-                inset: 56px 8px 8px 8px;
-                z-index: 2050;
-                display: none;
-                box-shadow: 0 18px 48px rgba(0, 0, 0, .32);
-            }
-
-            .marketing-detail.is-open {
-                display: flex;
-            }
-
             .marketing-filter,
             .marketing-filter--search {
-                flex: 1 1 180px;
-                min-width: 170px;
+                flex: 1 1 8rem;
+                min-width: 0;
+                max-width: none;
+            }
+        }
+
+        @media (max-height: 650px) {
+            .marketing-table-head {
+                max-height: 65%;
+            }
+
+            .marketing-company-filters {
+                min-height: 0;
+                overflow: auto;
+                padding: 2px;
+                margin: -2px;
             }
         }
 
@@ -1937,7 +2274,56 @@
             }
 
             .marketing-toolbar {
-                padding: 10px;
+                padding: 10px 8px;
+                grid-template-columns: minmax(0, 1fr);
+                row-gap: 8px;
+            }
+
+            .marketing-toolbar-actions {
+                column-gap: 14px;
+            }
+
+            .marketing-section-tabs {
+                gap: 1px;
+            }
+
+            .marketing-section-tabs .marketing-tab {
+                padding-inline: 1px;
+                font-size: .8125rem;
+            }
+
+            .marketing-estimate-settings-button {
+                width: var(--marketing-control-sm-height);
+                padding-inline: 0;
+            }
+
+            .marketing-company-filters {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 6px 8px;
+            }
+
+            .marketing-company-filters > button {
+                justify-self: end;
+            }
+
+            .marketing-company-load-state {
+                display: none;
+            }
+
+            .marketing-table-title-row {
+                gap: 4px;
+                font-size: .875rem;
+            }
+
+            .marketing-table-title-row .btn {
+                padding-inline: .3rem;
+                font-size: .8rem;
+            }
+
+            #marketingCompanyInfoClose {
+                width: 26px;
+                padding-inline: 0;
             }
 
             .marketing-form-grid,
@@ -1962,6 +2348,47 @@
             }
         }
 
+        @media (max-width: 767.98px) {
+            .marketing-workorders-toolbar {
+                gap: 6px;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            }
+
+            .marketing-workorders-toolbar-label {
+                display: contents;
+            }
+
+            .marketing-workorders-heading {
+                grid-row: 1;
+                grid-column: 1 / -1;
+                justify-self: start;
+            }
+
+            .marketing-workorders-toolbar-actions {
+                grid-row: 2;
+                grid-column: 1 / -1;
+            }
+
+            .marketing-workorders-progress {
+                grid-row: 1;
+                grid-column: 2;
+                justify-self: end;
+            }
+
+            .marketing-workorders-filter-summary,
+            .marketing-workorders-filter-summary:empty {
+                display: block;
+                grid-row: 3;
+                grid-column: 1 / -1;
+            }
+        }
+
+        @media (max-width: 399.98px) {
+            .marketing-workorders-progress {
+                display: none;
+            }
+        }
+
         @media print {
             @page {
                 size: letter landscape;
@@ -1983,9 +2410,7 @@
 
             body.is-marketing-sales-report-print #sidebarColumn,
             body.is-marketing-sales-report-print .marketing-toolbar,
-            body.is-marketing-sales-report-print .marketing-table-panel,
-            body.is-marketing-sales-report-print .marketing-splitter,
-            body.is-marketing-sales-report-print .marketing-detail-head,
+            body.is-marketing-sales-report-print .marketing-company-info-viewport,
             body.is-marketing-sales-report-print .marketing-detail-tabs,
             body.is-marketing-sales-report-print .marketing-sales-report-actions,
             body.is-marketing-sales-report-print .marketing-sales-report-mode,
@@ -2078,149 +2503,45 @@
 @section('content')
     <div class="marketing-page" data-marketing-page>
         <div class="marketing-toolbar">
-            <div class="marketing-title-block">
-                <h1 class="marketing-title">Marketing</h1>
-                <div class="marketing-count" id="marketingResultCount">0 companies</div>
-            </div>
-
-            <div class="marketing-filter marketing-filter--search">
-                <label for="marketingSearch">Search</label>
-                <input id="marketingSearch" class="form-control form-control-sm" type="search" autocomplete="off" placeholder="Company, contact, country, city, A/C">
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingLifecycle">Status</label>
-                <select id="marketingLifecycle" class="form-select form-select-sm">
-                    <option value="">All</option>
-                    @foreach($lifecycleOptions as $value => $label)
-                        <option value="{{ $value }}">{{ $label }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingCountry">Country</label>
-                <select id="marketingCountry" class="form-select form-select-sm marketing-country-select">
-                    <option value="">All</option>
-                    @foreach($countries as $country)
-                        <option value="{{ $country->id }}">{{ $country->name }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingCompanyType">Type of Business</label>
-                <select id="marketingCompanyType" class="form-select form-select-sm">
-                    <option value="">All</option>
-                    @foreach($companyTypes as $type)
-                        <option value="{{ $type->id }}">{{ $type->name }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingSegment">Segment</label>
-                <select id="marketingSegment" class="form-select form-select-sm">
-                    <option value="">All</option>
-                    @foreach($segments as $segment)
-                        <option value="{{ $segment->id }}">{{ $segment->name }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingAircraft">A/C Type</label>
-                <select id="marketingAircraft" class="form-select form-select-sm">
-                    <option value="">All</option>
-                    @foreach($planes as $plane)
-                        <option value="{{ $plane->id }}">{{ $plane->type }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="marketing-filter">
-                <label for="marketingFollowUp">Follow-up</label>
-                <select id="marketingFollowUp" class="form-select form-select-sm">
-                    <option value="">All</option>
-                    <option value="due">Due</option>
-                    <option value="upcoming">Upcoming</option>
-                    <option value="none">None</option>
-                </select>
-            </div>
-
-            <div class="d-flex align-items-end gap-2">
-                <button id="marketingResetFilters" class="btn btn-sm btn-outline-secondary" type="button" title="Reset filters">
-                    <i class="bi bi-arrow-counterclockwise"></i>
-                </button>
-                <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#marketingCreateModal">
-                    <i class="bi bi-plus-lg"></i>
-                    <span>Company</span>
+            <h1 class="marketing-title">Sales</h1>
+            <div class="marketing-toolbar-actions">
+                <div class="marketing-section-tabs" role="group" aria-label="Sales navigation">
+                    <button id="marketingWorkordersButton" class="marketing-tab" type="button" aria-pressed="false" aria-controls="marketingPaneAllWorkorders">Workorder</button>
+                    <button id="marketingCompanyInfoButton" class="marketing-tab is-active" type="button" aria-expanded="true" aria-controls="marketingPaneCompanyInfo">Company Info</button>
+                    <button id="marketingCustomersButton" class="marketing-tab" type="button" aria-pressed="false" aria-controls="marketingDetail">Customers</button>
+                </div>
+                <button id="marketingEstimateEmailSettingsButton" class="btn btn-sm btn-outline-info marketing-estimate-settings-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#marketingEstimateEmailSettingsModal" aria-controls="marketingEstimateEmailSettingsModal"
+                        aria-haspopup="dialog" aria-label="Event email notifications" title="Event email notifications">
+                    <i class="bi bi-envelope-exclamation" aria-hidden="true"></i>
                 </button>
             </div>
         </div>
 
-        <div class="marketing-shell" id="marketingShell">
-            <section class="marketing-table-panel">
-                <div class="marketing-table-head">
-                    <div class="fw-bold">Companies</div>
-                    <div class="marketing-muted small" id="marketingLoadState"></div>
-                </div>
-
-                <div class="marketing-table-scroll" id="marketingTableScroll">
-                    <table class="table table-sm table-hover align-middle mb-0 dir-table dir-table--ellipsis marketing-table">
-                        <thead>
-                        <tr>
-                            <th style="width: 220px;">Company</th>
-                            <th style="width: 110px;">Status</th>
-                            <th style="width: 120px;">Country</th>
-                            <th style="width: 150px;">Type of Business</th>
-                            <th style="width: 150px;">Segment</th>
-                            <th style="width: 260px;">A/C Type</th>
-                            <th style="width: 120px;">Contacts</th>
-                            <th style="width: 120px;">WO</th>
-                            <th style="width: 150px;">Follow-up</th>
-                        </tr>
-                        </thead>
-                        <tbody id="marketingRows">
-                        <tr>
-                            <td colspan="9" class="text-center text-muted py-4">Loading<span class="marketing-loading-dots"><span></span><span></span><span></span></span></td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="marketing-load">
-                    <div id="marketingLoadMore" class="marketing-muted small" hidden></div>
-                </div>
-            </section>
-
-            <button class="marketing-splitter"
-                    id="marketingSplitter"
-                    type="button"
-                    aria-label="Resize marketing panels"
-                    aria-orientation="vertical"></button>
-
-            <aside class="marketing-detail" id="marketingDetail">
-                <div class="marketing-detail-head">
-                    <div class="marketing-detail-title">
-                        <h2 id="detailTitle">Select company</h2>
-                        <div id="detailMeta">Marketing profile</div>
+        <div class="marketing-shell" id="marketingShell" inert>
+            <section class="marketing-detail" id="marketingDetail" aria-label="Company workspace">
+                <div class="marketing-customer-controls">
+                    <div class="marketing-customer-picker">
+                        <select id="marketingCustomerPicker" class="form-select form-select-sm" aria-label="Customer">
+                            <option value="">Select company</option>
+                        </select>
                     </div>
-                    <button class="btn btn-sm btn-outline-secondary d-lg-none" id="detailClose" type="button" title="Close">
-                        <i class="bi bi-x-lg"></i>
-                    </button>
+                    <span id="marketingCustomerLoading" class="marketing-muted small" role="status" hidden>
+                        Loading<span class="marketing-loading-dots"><span></span><span></span><span></span></span>
+                    </span>
                 </div>
-
-                <div class="marketing-detail-tabs" role="tablist" aria-label="Marketing detail tabs">
-                    <button id="marketingTabOverview" class="marketing-tab is-active" type="button" data-tab="overview" role="tab" aria-selected="true" aria-controls="marketingPaneOverview"><i class="bi bi-building"></i>Overview</button>
-                    <button id="marketingTabContacts" class="marketing-tab" type="button" data-tab="contacts" role="tab" aria-selected="false" aria-controls="marketingPaneContacts"><i class="bi bi-person-lines-fill"></i>Contacts</button>
-                    <button id="marketingTabNotes" class="marketing-tab" type="button" data-tab="notes" role="tab" aria-selected="false" aria-controls="marketingPaneNotes"><i class="bi bi-journal-text"></i>Notes</button>
-                    <button id="marketingTabWorkorders" class="marketing-tab" type="button" data-tab="workorders" role="tab" aria-selected="false" aria-controls="marketingPaneWorkorders"><i class="bi bi-wrench-adjustable"></i>WO</button>
-                    <button id="marketingTabSalesReport" class="marketing-tab" type="button" data-tab="sales_report" role="tab" aria-selected="false" aria-controls="marketingPaneSalesReport"><i class="bi bi-graph-up-arrow"></i>Sales Report</button>
+                <div class="marketing-detail-tabs" role="tablist" aria-label="Marketing detail tabs" hidden>
+                    <button id="marketingTabOverview" class="marketing-tab is-active" type="button" data-tab="overview" role="tab" aria-selected="true" aria-controls="marketingPaneOverview"><i class="bi bi-building" aria-hidden="true"></i>Overview</button>
+                    <button id="marketingTabContacts" class="marketing-tab" type="button" data-tab="contacts" role="tab" aria-selected="false" aria-controls="marketingPaneContacts"><i class="bi bi-person-lines-fill" aria-hidden="true"></i>Contacts</button>
+                    <button id="marketingTabNotes" class="marketing-tab" type="button" data-tab="notes" role="tab" aria-selected="false" aria-controls="marketingPaneNotes"><i class="bi bi-journal-text" aria-hidden="true"></i>Notes</button>
+                    <button id="marketingTabWorkorders" class="marketing-tab" type="button" data-tab="workorders" role="tab" aria-selected="false" aria-controls="marketingPaneWorkorders"><i class="bi bi-wrench" aria-hidden="true"></i>WO</button>
+                    <button id="marketingTabSalesReport" class="marketing-tab" type="button" data-tab="sales_report" role="tab" aria-selected="false" aria-controls="marketingPaneSalesReport"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i>Sales Report</button>
                 </div>
 
                 <div class="marketing-detail-body">
-                    <div id="marketingPaneOverview" class="marketing-pane is-active" data-pane="overview" role="tabpanel" aria-labelledby="marketingTabOverview">
+                    <div id="marketingCompanyInfoEmpty" class="marketing-muted small p-3">Select a company</div>
+
+                    <div id="marketingPaneOverview" class="marketing-pane" data-pane="overview" role="tabpanel" aria-labelledby="marketingTabOverview">
                         <form id="marketingProfileForm" data-no-spinner autocomplete="off">
                             <div class="marketing-section">
                                 <h3 class="marketing-section-title">Company (Name)</h3>
@@ -2391,68 +2712,7 @@
                         </div>
                     </div>
 
-                    <div id="marketingPaneWorkorders" class="marketing-pane" data-pane="workorders" role="tabpanel" aria-labelledby="marketingTabWorkorders">
-                        <div class="marketing-section">
-                            <div class="marketing-workorders-toolbar">
-                                <h3 class="marketing-section-title">Workorders</h3>
-                                <div class="marketing-workorders-search" id="marketingWorkordersSearchWrap">
-                                    <input id="marketingWorkordersSearch" class="form-control form-control-sm" type="search" placeholder="Search..." autocomplete="off">
-                                    <button id="marketingWorkordersSearchClear" class="marketing-workorders-search-clear" type="button" title="Clear search" aria-label="Clear workorders search">
-                                        <i class="bi bi-x-lg"></i>
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="marketing-workorders-wrap dir-table-wrap" id="marketingWorkordersScroll">
-                                <table class="table table-sm table-hover align-middle mb-0 dir-table dir-table--ellipsis marketing-workorders-table">
-                                    <thead>
-                                    <tr>
-                                        <th>WO #</th>
-                                        <th>Status</th>
-                                        <th>RO#</th>
-                                        <th>Part Number</th>
-                                        <th>Description</th>
-                                        <th>Serial Number</th>
-                                        <th>Task</th>
-                                        <th>Terms</th>
-                                        <th>WO Estimate</th>
-                                        <th>WO Estimate Date</th>
-                                        <th>Approval Date</th>
-                                        <th>Invoiced Amount</th>
-                                        <th>Invoice Date</th>
-                                        <th>Ship Date</th>
-                                        <th>AWB #</th>
-                                        <th>Files</th>
-                                    </tr>
-                                    <tr class="marketing-workorders-filter-row">
-                                        <th><input type="search" data-workorder-filter="number" placeholder="WO #"></th>
-                                        <th><input type="search" data-workorder-filter="status" placeholder="Status"></th>
-                                        <th><input type="search" data-workorder-filter="ro" placeholder="RO#"></th>
-                                        <th><input type="search" data-workorder-filter="part" placeholder="P/N"></th>
-                                        <th><input type="search" data-workorder-filter="description" placeholder="Description"></th>
-                                        <th><input type="search" data-workorder-filter="serial" placeholder="S/N"></th>
-                                        <th><input type="search" data-workorder-filter="task" placeholder="Task"></th>
-                                        <th><input type="search" data-workorder-filter="terms" placeholder="Terms"></th>
-                                        <th><input type="search" data-workorder-filter="estimate" placeholder="Estimate"></th>
-                                        <th><input type="text" data-workorder-filter="estimate_date" placeholder="Date" maxlength="11" data-project-date data-project-date-capital autocomplete="off"></th>
-                                        <th><input type="text" data-workorder-filter="approval_date" placeholder="Date" maxlength="11" data-project-date data-project-date-capital autocomplete="off"></th>
-                                        <th><input type="search" data-workorder-filter="invoice" placeholder="Amount"></th>
-                                        <th><input type="text" data-workorder-filter="invoice_date" placeholder="Date" maxlength="11" data-project-date data-project-date-capital autocomplete="off"></th>
-                                        <th><input type="text" data-workorder-filter="ship_date" placeholder="Date" maxlength="11" data-project-date data-project-date-capital autocomplete="off"></th>
-                                        <th><input type="search" data-workorder-filter="awb" placeholder="AWB #"></th>
-                                        <th></th>
-                                    </tr>
-                                    </thead>
-                                    <tbody id="marketingWorkordersRows">
-                                    <tr><td colspan="16" class="marketing-workorders-empty-cell text-muted"><span class="marketing-workorders-empty-content">Select a company to view workorders. Files are attached to a specific WO.</span></td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                            <div class="marketing-actions">
-                                <div id="marketingWorkordersMore" class="marketing-muted small" hidden></div>
-                            </div>
-                        </div>
-                    </div>
-
+                    <div id="marketingPaneWorkorders" class="marketing-pane marketing-workorders-tab" data-pane="workorders" role="tabpanel" aria-labelledby="marketingTabWorkorders"></div>
                     <div id="marketingPaneSalesReport" class="marketing-pane" data-pane="sales_report" role="tabpanel" aria-labelledby="marketingTabSalesReport">
                         <div class="marketing-section">
                             <div class="marketing-sales-report-toolbar">
@@ -2545,7 +2805,233 @@
                         </div>
                     </div>
                 </div>
-            </aside>
+            </section>
+            <section id="marketingPaneAllWorkorders" class="marketing-detail marketing-workorders-view" aria-labelledby="marketingWorkordersButton" hidden>
+                <div id="marketingWorkordersSection" class="marketing-section marketing-workorders-section">
+                    <div class="marketing-workorders-toolbar">
+                        <div class="marketing-workorders-toolbar-label">
+                            <div class="marketing-workorders-heading">
+                                <h3 class="marketing-section-title">Workorders <span id="marketingWorkordersTotal" class="text-info fw-normal" hidden>( <span id="marketingWorkordersCount"></span> )</span></h3>
+                                <button id="marketingWorkordersResetFilters" class="btn btn-sm btn-link text-info marketing-workorders-reset-filters"
+                                        type="button" title="Clear all workorder filters" aria-label="Clear all workorder filters" hidden>
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <span id="marketingWorkordersFilterSummary" class="marketing-workorders-filter-summary small text-info" tabindex="-1"></span>
+                            <div id="marketingWorkordersMore" class="marketing-workorders-progress marketing-muted small" role="status" hidden></div>
+                        </div>
+                        <div class="marketing-workorders-toolbar-actions">
+                            <button id="marketingWorkorderColumnsButton" class="btn btn-sm btn-outline-info marketing-workorder-columns-button"
+                                    type="button" data-bs-toggle="modal" data-bs-target="#marketingWorkorderColumnsModal"
+                                    aria-label="Arrange workorder columns" title="Arrange workorder columns" hidden>
+                                <i class="bi bi-layout-three-columns" aria-hidden="true"></i>
+                            </button>
+                            <label class="marketing-workorders-active-filter">
+                                <input id="marketingWorkordersOnlyActive" class="form-check-input m-0" type="checkbox" autocomplete="off" @checked($initialWorkordersOnlyActive)>
+                                <span>WO Active</span>
+                            </label>
+                            <div class="marketing-workorders-search marketing-clearable-search">
+                                <input id="marketingWorkordersSearch" class="form-control form-control-sm" type="search" placeholder="Search..." autocomplete="off">
+                                <button id="marketingWorkordersSearchClear" class="marketing-search-clear" type="button" title="Clear search" aria-label="Clear workorders search" hidden>
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="marketing-workorders-wrap dir-table-wrap" id="marketingWorkordersScroll">
+                        <table class="table table-sm table-hover align-middle mb-0 dir-table dir-table--ellipsis marketing-workorders-table">
+                            <thead>
+                            <tr>
+                                <th scope="col" style="width: 90px">WO #</th>
+                                <th scope="col" style="width: 134px">
+                                    <button id="marketingWoStageFilter" class="btn btn-link btn-sm text-decoration-none marketing-workorder-choice-trigger p-0" type="button"
+                                            data-workorder-choice="stages" aria-expanded="false" aria-controls="marketing-workorder-choice-stages">
+                                        Stage<span data-choice-count></span> <i class="bi bi-funnel" aria-hidden="true"></i>
+                                    </button>
+                                </th>
+                                <th scope="col" style="width: 132px">RO#</th>
+                                <th scope="col" style="width: 112px">Part Number</th>
+                                <th scope="col" style="width: 154px">Description</th>
+                                <th scope="col" style="width: 116px">Serial Number</th>
+                                <th scope="col" style="width: 110px">
+                                    <button id="marketingWoTaskFilter" class="btn btn-link btn-sm text-decoration-none marketing-workorder-choice-trigger p-0" type="button"
+                                            data-workorder-choice="task_ids" aria-expanded="false" aria-controls="marketing-workorder-choice-task_ids">
+                                        Task<span data-choice-count></span> <i class="bi bi-funnel" aria-hidden="true"></i>
+                                    </button>
+                                </th>
+                                <th scope="col" style="width: 88px">Terms</th>
+                                <th scope="col" style="width: 100px">WO Estimate</th>
+                                <th scope="col" style="width: 132px">WO Estimate Date</th>
+                                <th scope="col" style="width: 132px" class="marketing-approval-heading">Approval Date</th>
+                                <th scope="col" style="width: 126px">Invoiced Amount</th>
+                                <th scope="col" style="width: 132px">Invoice Date</th>
+                                <th scope="col" style="width: 132px">Ship Date</th>
+                                <th scope="col" style="width: 112px">AWB #</th>
+                            </tr>
+                            <tr class="marketing-workorders-filter-row">
+                                <th><input type="search" data-workorder-filter="number" placeholder="WO #"></th>
+                                <th></th>
+                                <th><input type="search" data-workorder-filter="ro" placeholder="RO#"></th>
+                                <th><input type="search" data-workorder-filter="part" placeholder="P/N"></th>
+                                <th><input type="search" data-workorder-filter="description" placeholder="Description"></th>
+                                <th><input type="search" data-workorder-filter="serial" placeholder="S/N"></th>
+                                <th></th>
+                                <th><input type="search" data-workorder-filter="terms" placeholder="Terms"></th>
+                                <th><input type="search" data-workorder-filter="estimate" placeholder="Estimate"></th>
+                                @include('admin.marketing.partials.workorder-date-filter', ['field' => 'estimate_date', 'label' => 'WO Estimate Date'])
+                                @include('admin.marketing.partials.workorder-date-filter', ['field' => 'approval_date', 'label' => 'Approval Date'])
+                                <th><input type="search" data-workorder-filter="invoice" placeholder="Amount"></th>
+                                @include('admin.marketing.partials.workorder-date-filter', ['field' => 'invoice_date', 'label' => 'Invoice Date'])
+                                @include('admin.marketing.partials.workorder-date-filter', ['field' => 'ship_date', 'label' => 'Ship Date'])
+                                <th><input type="search" data-workorder-filter="awb" placeholder="AWB #"></th>
+                            </tr>
+                            </thead>
+                            <tbody id="marketingWorkordersRows">
+                            <tr><td colspan="15" class="marketing-workorders-empty-cell text-muted"><span class="marketing-workorders-empty-content">Select a company in Customers to view workorders.</span></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <template id="marketingAllWorkordersHead">
+                    @include('admin.marketing.partials.all-workorders-head')
+                </template>
+                @foreach([
+                    ['marketing-workorder-choice-stages', 'marketingWoStageFilter', 'Clear stage filter', $workorderStageOptions],
+                    ['marketing-workorder-choice-task_ids', 'marketingWoTaskFilter', 'Clear task filter', $workorderTaskOptions],
+                    ['marketing-all-workorder-choice-stages', 'marketingAllWoStageFilter', 'Clear stage filter', $workorderStageOptions],
+                    ['marketing-all-workorder-choice-task_ids', 'marketingAllWoTaskFilter', 'Clear task filter', $workorderTaskOptions],
+                ] as [$menuId, $trigger, $clearLabel, $options])
+                    <div id="{{ $menuId }}" class="dropdown-menu marketing-workorder-choice-menu p-2" role="group"
+                         aria-labelledby="{{ $trigger }}" hidden>
+                        @foreach($options as $value => $label)
+                            <label class="dropdown-item d-flex align-items-center gap-2 rounded">
+                                <input class="form-check-input flex-shrink-0 m-0" type="checkbox" value="{{ $value }}">
+                                <span>{{ $label }}</span>
+                            </label>
+                        @endforeach
+                        <div class="dropdown-divider"></div>
+                        <button type="button" class="dropdown-item rounded" data-clear-choice disabled>{{ $clearLabel }}</button>
+                    </div>
+                @endforeach
+            </section>
+        </div>
+
+        <div class="marketing-company-info-viewport" id="marketingCompanyInfoViewport">
+            <section id="marketingPaneCompanyInfo" class="marketing-table-panel" aria-labelledby="marketingCompanyInfoButton">
+                <div class="marketing-table-head">
+                    <div class="marketing-table-title-row">
+                        <div class="fw-bold">Companies (<span id="marketingResultCount" class="text-info fw-normal">0</span>)</div>
+                        <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                            <div class="marketing-muted small marketing-company-load-state" id="marketingLoadState"></div>
+                            <button class="btn btn-sm btn-primary text-nowrap" type="button" data-bs-toggle="modal" data-bs-target="#marketingCreateModal" aria-label="Add company">
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i> Company
+                            </button>
+                            <button id="marketingCompanyInfoClose" class="btn btn-sm btn-outline-secondary" type="button" aria-label="Close Company Info">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="marketing-company-filters" role="group" aria-label="Company filters">
+                        <div class="marketing-filter marketing-filter--search">
+                            <label for="marketingSearch">Search</label>
+                            <div class="marketing-clearable-search">
+                                <input id="marketingSearch" class="form-control form-control-sm" type="search" autocomplete="off" placeholder="Company, contact, country, city, A/C">
+                                <button id="marketingSearchClear" class="marketing-search-clear" type="button" title="Clear search" aria-label="Clear company search" hidden>
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingLifecycle">Status</label>
+                            <select id="marketingLifecycle" class="form-select form-select-sm">
+                                <option value="">All</option>
+                                @foreach($lifecycleOptions as $value => $label)
+                                    <option value="{{ $value }}">{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingCountry">Country</label>
+                            <select id="marketingCountry" class="form-select form-select-sm marketing-country-select">
+                                <option value="">All</option>
+                                @foreach($countries as $country)
+                                    <option value="{{ $country->id }}">{{ $country->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingCompanyType">Type of Business</label>
+                            <select id="marketingCompanyType" class="form-select form-select-sm">
+                                <option value="">All</option>
+                                @foreach($companyTypes as $type)
+                                    <option value="{{ $type->id }}">{{ $type->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingSegment">Segment</label>
+                            <select id="marketingSegment" class="form-select form-select-sm">
+                                <option value="">All</option>
+                                @foreach($segments as $segment)
+                                    <option value="{{ $segment->id }}">{{ $segment->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingAircraft">A/C Type</label>
+                            <select id="marketingAircraft" class="form-select form-select-sm">
+                                <option value="">All</option>
+                                @foreach($planes as $plane)
+                                    <option value="{{ $plane->id }}">{{ $plane->type }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="marketing-filter">
+                            <label for="marketingFollowUp">Follow-up</label>
+                            <select id="marketingFollowUp" class="form-select form-select-sm">
+                                <option value="">All</option>
+                                <option value="due">Due</option>
+                                <option value="upcoming">Upcoming</option>
+                                <option value="none">None</option>
+                            </select>
+                        </div>
+
+                        <button id="marketingResetFilters" class="btn btn-sm btn-outline-secondary" type="button" title="Reset filters" aria-label="Reset company filters">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="marketing-table-scroll" id="marketingTableScroll">
+                    <table class="table table-sm table-hover align-middle mb-0 dir-table dir-table--ellipsis marketing-table">
+                        <thead>
+                        <tr>
+                            <th scope="col" style="width: 220px;">Company</th>
+                            <th scope="col" style="width: 110px;">Status</th>
+                            <th scope="col" style="width: 120px;">Country</th>
+                            <th scope="col" style="width: 150px;">Type of Business</th>
+                            <th scope="col" style="width: 150px;">Segment</th>
+                            <th scope="col" style="width: 260px;">A/C Type</th>
+                            <th scope="col" style="width: 120px;">Contacts</th>
+                            <th scope="col" style="width: 120px;">WO</th>
+                            <th scope="col" style="width: 150px;">Follow-up</th>
+                        </tr>
+                        </thead>
+                        <tbody id="marketingRows">
+                                <tr id="marketingCompanyListMessage">
+                                    <td colspan="9" class="text-center text-muted py-4">Loading<span class="marketing-loading-dots"><span></span><span></span><span></span></span></td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+            </section>
         </div>
     </div>
 
@@ -2641,7 +3127,7 @@
         </div>
     </div>
 
-    <div class="modal fade" id="marketingWorkorderSalesModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="marketingWorkorderSalesModal" tabindex="-1" aria-labelledby="marketingWorkorderSalesTitle" aria-hidden="true">
         <div class="modal-dialog modal-lg">
             <form class="modal-content" id="marketingWorkorderSalesForm" data-no-spinner autocomplete="off">
                 <div class="modal-header">
@@ -2661,6 +3147,10 @@
                         <div class="marketing-field">
                             <label>WO Estimate Date</label>
                             <input name="estimate_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
+                        </div>
+                        <div class="marketing-field">
+                            <label for="marketingEditApprovalDate">Approval Date</label>
+                            <input id="marketingEditApprovalDate" name="approve_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
                         </div>
                         <div class="marketing-field">
                             <label>Invoiced Amount</label>
@@ -2683,7 +3173,7 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-sm btn-primary">
-                        <i class="bi bi-check-lg"></i>
+                        <i class="bi bi-check-lg" aria-hidden="true"></i>
                         <span>Save</span>
                     </button>
                 </div>
@@ -2691,112 +3181,27 @@
         </div>
     </div>
 
-    <div class="modal fade" id="marketingMediaModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-xl">
-            <div class="modal-content">
-                <div class="modal-header" data-marketing-media-drag-handle>
-                    <h5 class="modal-title"><span class="text-info" id="marketingMediaWoNumber"></span> <span id="marketingMediaTitleSuffix">Files</span></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body" id="marketingMediaBody">
-                    <div class="marketing-files-shell">
-                        <section class="marketing-files-panel">
-                            <h6 class="marketing-files-panel-title" data-marketing-media-drag-handle>
-                                <span><i class="bi bi-people me-1"></i>Manager Files</span>
-                                <span class="badge bg-secondary" id="marketingManagerFilesCount">0</span>
-                            </h6>
-                            <form id="marketingFileUploadForm" data-no-spinner enctype="multipart/form-data" autocomplete="off">
-                                <div class="marketing-file-upload-grid mt-2">
-                                    <div class="span-2">
-                                        <input class="visually-hidden" id="marketingFileInput" name="files[]" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt" aria-describedby="marketingFileDropzoneStatus">
-                                        <label class="marketing-file-dropzone" id="marketingFileDropzone" for="marketingFileInput">
-                                            <i class="bi bi-cloud-arrow-up marketing-file-dropzone-icon" aria-hidden="true"></i>
-                                            <span class="marketing-file-dropzone-copy">
-                                                <span class="marketing-file-dropzone-title">Drag &amp; drop files here, or click to choose</span>
-                                                <span class="marketing-file-dropzone-status" id="marketingFileDropzoneStatus" aria-live="polite">Up to 10 files, 10 MB each. PDF, images, Word, Excel, CSV or TXT.</span>
-                                            </span>
-                                        </label>
-                                    </div>
-                                    <div>
-                                        <label for="marketingFileCategory">Category</label>
-                                        <select class="form-select form-select-sm" id="marketingFileCategory" name="category" required>
-                                            <option value="" selected>All files</option>
-                                            @foreach(\App\Models\MarketingWoFile::CATEGORIES as $key => $label)
-                                                <option value="{{ $key }}">{{ $label }}</option>
-                                            @endforeach
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="marketingFileDisplayName">Display Name</label>
-                                        <input class="form-control form-control-sm" id="marketingFileDisplayName" name="display_name" type="text" maxlength="255" placeholder="Optional for one file">
-                                    </div>
-                                    <div class="span-2">
-                                        <label for="marketingFileComment">Comment</label>
-                                        <textarea class="form-control form-control-sm" id="marketingFileComment" name="comment" rows="2" maxlength="2000" placeholder="What should other managers know?"></textarea>
-                                    </div>
-                                    <div class="span-2">
-                                        <label for="marketingFileRecipients">Notify Managers</label>
-                                        <select class="form-select form-select-sm" id="marketingFileRecipients" name="recipient_ids[]" multiple size="4">
-                                            @foreach($marketingFileRecipients as $recipient)
-                                                @if((int) $recipient->id !== (int) auth()->id())
-                                                    <option value="{{ $recipient->id }}">{{ $recipient->selection_name }} — {{ $recipient->email }}</option>
-                                                @endif
-                                            @endforeach
-                                        </select>
-                                        <div class="form-text">Selected managers always receive an in-app notification. Check Send email notification to email the same managers too.</div>
-                                    </div>
-                                    <div class="span-2 marketing-file-notify-row">
-                                        <label class="form-check d-flex align-items-center gap-2 mb-0 text-capitalize" for="marketingFileSendEmail">
-                                            <input class="form-check-input mt-0" id="marketingFileSendEmail" name="send_email" type="checkbox" value="1">
-                                            <span>Send email notification</span>
-                                        </label>
-                                        <button class="btn btn-sm btn-primary" type="submit" data-marketing-file-upload>
-                                            <i class="bi bi-upload"></i>
-                                            <span>Upload</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </form>
-                            <div class="marketing-manager-files-list" id="marketingManagerFilesList">
-                                <div class="text-center text-muted py-4">Select a workorder.</div>
-                            </div>
-                        </section>
-
-                        <section class="marketing-files-panel marketing-files-production">
-                            <h6 class="marketing-files-panel-title">
-                                <span><i class="bi bi-tools me-1"></i>WO Production</span>
-                            </h6>
-                            <div class="small text-muted mb-3">Photos already stored in the WO production record. Manager uploads stay on the left.</div>
-                            <div class="marketing-files-production-body" id="marketingProductionFilesBody">
-                                <section class="marketing-files-production-group">
-                                    <h6 class="marketing-media-group-title">WO Images <span class="badge bg-secondary" id="marketingProductionImagesCount">0</span></h6>
-                                    <div id="marketingProductionImages"><div class="marketing-empty">No WO images</div></div>
-                                </section>
-                            </div>
-                        </section>
-                    </div>
-                </div>
+    <div id="marketingApprovalEditor" class="marketing-approval-editor" role="dialog" tabindex="-1" aria-labelledby="marketingApprovalTitle" hidden>
+        <form id="marketingApprovalForm" class="d-flex flex-column gap-2" data-no-spinner autocomplete="off">
+            <div class="d-flex align-items-center justify-content-between gap-2">
+                <h2 class="h6 mb-0" id="marketingApprovalTitle">Approval Date</h2>
+                <button id="marketingApprovalClose" type="button" class="btn-close" aria-label="Close approval editor"></button>
             </div>
-        </div>
+            <input id="marketingApprovalDate" class="form-control form-control-sm" type="text" maxlength="11"
+                   placeholder="DD/Mmm/YYYY" data-project-date data-project-date-capital data-project-date-inline
+                   aria-label="Approval Date" aria-required="true">
+            <div class="d-flex justify-content-end gap-2">
+                <button id="marketingApprovalClear" type="button" class="btn btn-sm btn-outline-danger" hidden>Clear date</button>
+                <button type="submit" class="btn btn-sm btn-primary">Save</button>
+            </div>
+        </form>
     </div>
 
-    <div class="modal fade" id="marketingUnsavedModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-sm modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Unsaved changes</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    You have unsaved changes. Leave without saving?
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Stay</button>
-                    <button type="button" class="btn btn-sm btn-warning" data-unsaved-confirm>Leave</button>
-                </div>
-            </div>
-        </div>
-    </div>
+    @include('admin.marketing.partials.workorder-files')
+    @include('admin.marketing.partials.workorder-stage-history')
+
+    @include('admin.marketing.partials.wo-estimate-email-settings')
+    @include('admin.marketing.partials.workorder-column-settings')
 @endsection
 
 @section('scripts')
@@ -2809,7 +3214,11 @@
                 showCustomer: @json(route('marketing.customers.show', ['customer' => '__ID__'])),
                 updateProfile: @json(route('marketing.customers.profile.update', ['customer' => '__ID__'])),
                 workorders: @json(route('marketing.customers.workorders', ['customer' => '__ID__'])),
+                allWorkorders: @json(route('marketing.workorders.index')),
+                workorderStageHistory: @json(route('marketing.workorders.stage-history', ['workorder' => '__ID__'])),
+                saveUiSetting: @json(route('user-ui-settings.store')),
                 updateWorkorderSalesFields: @json(route('marketing.workorders.sales-fields.update', ['workorder' => '__ID__'])),
+                updateWorkorderApproval: @json(route('marketing.workorders.approval.update', ['workorder' => '__ID__'])),
                 salesReport: @json(route('marketing.customers.sales-report', ['customer' => '__ID__'])),
                 aircraftSalesReport: @json(route('marketing.sales-report.aircraft')),
                 componentSalesReport: @json(route('marketing.sales-report.component')),
@@ -2824,26 +3233,57 @@
             const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
             const scope = 'marketing.index';
             const filtersKey = 'filters';
-            const layoutKey = 'layout';
             const tabKey = 'active_tab';
+            const customerTabKey = 'customer_tab';
+            const companyInfoOpenKey = 'company_info_open';
+            const workordersOnlyActiveKey = 'workorders_only_active';
+            const workorderColumnOrderKey = 'workorders_column_order';
             const selectedCustomerKey = 'selected_customer_id';
             const overviewTextareaHeightsKey = 'overview_textarea_heights';
-            const allowedTabs = ['overview', 'contacts', 'notes', 'workorders', 'sales_report'];
+            const defaultTab = 'overview';
+            const customerTabs = [defaultTab, 'contacts', 'notes', 'workorders', 'sales_report'];
+            const allWorkordersTab = 'all_workorders';
+            const companyInfoTab = 'company_info';
+            const initialParams = new URLSearchParams(window.location.search);
+            const initialWorkorderSearch = initialParams.get('wo');
+            const initialFilesWorkorderNumber = initialParams.get('files') === '1'
+                ? initialWorkorderSearch?.trim().match(/^W?(\d+)$/i)?.[1]
+                : null;
+            const savedWorkorderFilters = @json($savedWorkorderFilters);
+            const initialAllWorkorderFilters = @json($initialAllWorkorderFilters);
+            let initialAllWorkorders = @json($initialAllWorkorders);
+            const workordersPageSize = initialAllWorkorders.pagination.per_page;
+            const allowedTabs = [...customerTabs, allWorkordersTab];
             const addressCategoryLabels = @json($addressCategoryLabels);
             const addressCategoryKeys = Object.keys(addressCategoryLabels);
             const contactTypeOptions = ['WO Estimates', 'WO Estimates/ Invoices', 'Invoices', 'Other'];
             const profileAddressFieldNames = ['country_id', 'city', 'state_province', 'post_code', 'street_address'];
+            const companyCountryAliases = Object.fromEntries(Object.entries(@json($companyCountryAliases))
+                .map(([id, aliases]) => [id, aliases.map(normalizeCompanySearchText)]));
+            const companyNameOrder = new Intl.Collator('en', { sensitivity: 'base' });
 
             const shell = document.getElementById('marketingShell');
-            const splitter = document.getElementById('marketingSplitter');
+            const marketingPage = shell.parentElement;
             const rowsEl = document.getElementById('marketingRows');
-            const tableScroll = document.getElementById('marketingTableScroll');
-            const loadMoreBtn = document.getElementById('marketingLoadMore');
+            const companyListMessage = document.getElementById('marketingCompanyListMessage');
             const loadState = document.getElementById('marketingLoadState');
             const resultCount = document.getElementById('marketingResultCount');
             const detail = document.getElementById('marketingDetail');
-            const detailTitle = document.getElementById('detailTitle');
-            const detailMeta = document.getElementById('detailMeta');
+            const detailBody = detail.querySelector('.marketing-detail-body');
+            const detailTabs = detail.querySelector('.marketing-detail-tabs');
+            const workordersPane = document.getElementById('marketingPaneWorkorders');
+            const allWorkordersPane = document.getElementById('marketingPaneAllWorkorders');
+            const workordersSection = document.getElementById('marketingWorkordersSection');
+            const workordersButton = document.getElementById('marketingWorkordersButton');
+            const customersButton = document.getElementById('marketingCustomersButton');
+            const companyInfoButton = document.getElementById('marketingCompanyInfoButton');
+            const companyInfoClose = document.getElementById('marketingCompanyInfoClose');
+            const companyInfoViewport = document.getElementById('marketingCompanyInfoViewport');
+            const companyInfoPanel = document.getElementById('marketingPaneCompanyInfo');
+            const companyInfoEmpty = document.getElementById('marketingCompanyInfoEmpty');
+            let companyInfoOpen = true;
+            const customerPicker = document.getElementById('marketingCustomerPicker');
+            const customerLoading = document.getElementById('marketingCustomerLoading');
             const profileForm = document.getElementById('marketingProfileForm');
             const contactNewToggle = document.querySelector('[data-contact-new-toggle]');
             const noteForm = document.getElementById('marketingNoteForm');
@@ -2857,12 +3297,45 @@
             };
             const noteContact = document.getElementById('noteContact');
             const workordersRows = document.getElementById('marketingWorkordersRows');
+            const workorderTable = workordersRows.closest('table');
+            const customerWorkordersHead = workorderTable.tHead;
+            const allWorkordersHead = document.getElementById('marketingAllWorkordersHead').content.firstElementChild;
+            const workorderColumnLabels = new Map([...allWorkordersHead.rows[0].cells]
+                .map(cell => [cell.dataset.woColumn, cell.textContent.trim()]));
+            const defaultWorkorderColumnOrder = [...workorderColumnLabels.keys()];
+            const [fixedWorkorderColumn, ...movableWorkorderColumns] = defaultWorkorderColumnOrder;
+            let workorderColumnOrder = defaultWorkorderColumnOrder;
+            let hiddenWorkorderColumns = new Set();
+            const workorderColumnsButton = document.getElementById('marketingWorkorderColumnsButton');
+            const workordersCustomerFilter = allWorkordersHead.querySelector('#marketingWorkordersCustomerFilter');
+            const workordersCustomerClear = allWorkordersHead.querySelector('#marketingWorkordersCustomerClear');
+            const workorderHeads = [customerWorkordersHead, allWorkordersHead];
             const workordersScroll = document.getElementById('marketingWorkordersScroll');
             const workordersMore = document.getElementById('marketingWorkordersMore');
-            const workordersSearchWrap = document.getElementById('marketingWorkordersSearchWrap');
+            const workordersTotal = document.getElementById('marketingWorkordersTotal');
+            const workordersCount = document.getElementById('marketingWorkordersCount');
+            const workordersResetFilters = document.getElementById('marketingWorkordersResetFilters');
+            const workordersFilterSummary = document.getElementById('marketingWorkordersFilterSummary');
+            const workordersOnlyActive = document.getElementById('marketingWorkordersOnlyActive');
             const workordersSearch = document.getElementById('marketingWorkordersSearch');
             const workordersSearchClear = document.getElementById('marketingWorkordersSearchClear');
-            const workorderFilterInputs = Array.from(document.querySelectorAll('[data-workorder-filter]'));
+            const workorderFilterInputs = workorderHeads.flatMap(head => [...head.querySelectorAll('[data-workorder-filter]')]);
+            const workorderDateComparisons = [
+                { key: 'lt', symbol: '<', label: 'Before selected date' },
+                { key: 'gt', symbol: '>', label: 'After selected date' },
+                { key: 'eq', symbol: '=', label: 'On selected date' },
+            ];
+            const workorderChoiceFilters = workorderHeads.flatMap(head => [...head.querySelectorAll('[data-workorder-choice]')]).map((trigger) => {
+                const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+                return {
+                    key: trigger.dataset.workorderChoice,
+                    trigger,
+                    menu,
+                    checkboxes: Array.from(menu.querySelectorAll('input[type="checkbox"]')),
+                    count: trigger.querySelector('[data-choice-count]'),
+                    clear: menu.querySelector('[data-clear-choice]'),
+                };
+            });
             const salesReportRows = document.getElementById('marketingSalesReportRows');
             const salesReportCompany = document.getElementById('marketingSalesReportCompany');
             const salesReportWarning = document.getElementById('marketingSalesReportWarning');
@@ -2882,6 +3355,19 @@
                 ? Array.from(workorderSalesForm.querySelectorAll('input[data-project-date]'))
                 : [];
             const workorderSalesTitle = document.getElementById('marketingWorkorderSalesTitle');
+            const workorderSalesSubmit = workorderSalesForm.querySelector('[type="submit"]');
+            const workorderSalesApprovalDate = workorderSalesForm.elements.approve_date;
+            const approvalEditor = document.getElementById('marketingApprovalEditor');
+            const approvalForm = document.getElementById('marketingApprovalForm');
+            const approvalInput = document.getElementById('marketingApprovalDate');
+            const approvalClear = document.getElementById('marketingApprovalClear');
+            const approvalClose = document.getElementById('marketingApprovalClose');
+            const approvalTitle = document.getElementById('marketingApprovalTitle');
+            const approvalSubmit = approvalForm.querySelector('[type="submit"]');
+            let approvalTrigger = null;
+            let approvalPosition = null;
+            let approvalWorkorder = null;
+            let approvalSaving = false;
             const mediaModalEl = document.getElementById('marketingMediaModal');
             const mediaDialogEl = mediaModalEl?.querySelector('.modal-dialog');
             const mediaDialogHeaderEl = mediaModalEl?.querySelector('.modal-header');
@@ -2889,18 +3375,35 @@
             const mediaWoNumber = document.getElementById('marketingMediaWoNumber');
             const mediaBody = document.getElementById('marketingMediaBody');
             const marketingFileUploadForm = document.getElementById('marketingFileUploadForm');
+            const marketingFileNotifyForm = document.getElementById('marketingFileNotifyForm');
+            const marketingFileCategoryPrompt = document.getElementById('marketingFileCategoryPrompt');
             const marketingFileInput = document.getElementById('marketingFileInput');
             const marketingFileDropzone = document.getElementById('marketingFileDropzone');
             const marketingFileDropzoneStatus = document.getElementById('marketingFileDropzoneStatus');
             const marketingFileCategory = document.getElementById('marketingFileCategory');
+            const marketingUploadCategory = document.getElementById('marketingUploadCategory');
+            const marketingFilesContent = document.getElementById('marketingFilesContent');
+            const marketingFilePreviewSize = document.getElementById('marketingFilePreviewSize');
+            const marketingFilePreviewSizeValue = document.getElementById('marketingFilePreviewSizeValue');
+            const marketingPendingFileNames = document.getElementById('marketingPendingFileNames');
+            const marketingPendingFileCount = document.getElementById('marketingPendingFileCount');
+            const marketingUploadedFileNames = document.getElementById('marketingUploadedFileNames');
+            const marketingUploadedFileCount = document.getElementById('marketingUploadedFileCount');
+            const marketingFileRecipientSearch = document.getElementById('marketingFileRecipientSearch');
+            const marketingFileRecipients = document.getElementById('marketingFileRecipients');
+            const marketingFileRecipientCount = document.getElementById('marketingFileRecipientCount');
+            const marketingFileNoRecipients = document.getElementById('marketingFileNoRecipients');
+            const marketingFileSendEmail = document.getElementById('marketingFileSendEmail');
+            const marketingCancelFileBatch = document.getElementById('marketingCancelFileBatch');
+            const marketingRetryFileBatch = document.getElementById('marketingRetryFileBatch');
+            const marketingSkipFileNotify = document.getElementById('marketingSkipFileNotify');
+            const marketingNotifyFiles = document.getElementById('marketingNotifyFiles');
             const marketingManagerFilesList = document.getElementById('marketingManagerFilesList');
-            const marketingManagerFilesCount = document.getElementById('marketingManagerFilesCount');
-            const marketingProductionImages = document.getElementById('marketingProductionImages');
-            const marketingProductionImagesCount = document.getElementById('marketingProductionImagesCount');
-            const unsavedModalEl = document.getElementById('marketingUnsavedModal');
-            const unsavedConfirmButton = unsavedModalEl?.querySelector('[data-unsaved-confirm]');
-            const workordersColumnCount = 16;
-
+            const marketingFilePreviewSteps = [80, 128, 192, 256, 320];
+            let marketingPreviewSizeChanged = false;
+            let marketingPendingFiles = [];
+            let marketingUploadedFiles = [];
+            const companySearchClear = document.getElementById('marketingSearchClear');
             const filterEls = {
                 q: document.getElementById('marketingSearch'),
                 lifecycle_status: document.getElementById('marketingLifecycle'),
@@ -2912,30 +3415,30 @@
             };
 
             let state = {
-                page: 1,
-                hasMore: false,
-                loading: false,
-                rows: [],
+                companyDirectory: new Map(),
+                companyDirectoryLoaded: false,
                 selectedId: null,
                 selectedCustomer: null,
-                activeTab: 'overview',
+                switchingCustomer: false,
+                activeTab: defaultTab,
+                customerTab: defaultTab,
+                workordersScope: null,
                 workordersPage: 1,
                 workordersHasMore: false,
                 workordersLoaded: false,
                 workordersLoading: false,
-                workordersPendingReset: false,
+                workordersRequestController: null,
                 workordersRequestSeq: 0,
-                workordersFilterRevision: 0,
                 workordersById: new Map(),
-                editingWorkorderId: null,
+                editingWorkorder: null,
                 salesReportLoaded: false,
                 salesReportLoading: false,
+                salesReportRequestSeq: 0,
                 salesReportMode: 'customer',
                 activeAddressCategory: addressCategoryKeys[0] || '',
                 addressDrafts: [],
                 contactDraftOpen: false,
                 activeWorkorderFiles: null,
-                managerFiles: [],
             };
             let overviewTextareaHeights = {};
             let marketingMediaDrag = null;
@@ -2950,18 +3453,6 @@
 
             function loadingHtml(label = 'Loading') {
                 return `${escapeHtml(label)}${loadingDotsHtml}`;
-            }
-
-            function setDetailTitleLoading() {
-                detailTitle.classList.add('is-loading');
-                detailTitle.innerHTML = loadingHtml('Loading');
-                detailMeta.textContent = '';
-                detailMeta.hidden = true;
-            }
-
-            function setDetailTitleText(value) {
-                detailTitle.classList.remove('is-loading');
-                detailTitle.textContent = value || 'Select company';
             }
 
             function urlFor(template, id) {
@@ -2986,10 +3477,7 @@
             }
 
             function notify(message, type = 'success') {
-                if (type === 'error' && typeof window.notifyError === 'function') return window.notifyError(message);
-                if (type === 'success' && typeof window.notifySuccess === 'function') return window.notifySuccess(message);
-                if (typeof window.showNotification === 'function') return window.showNotification(message, type);
-                console[type === 'error' ? 'error' : 'log'](message);
+                window.showNotification?.(escapeHtml(message), type);
             }
 
             function disableAutocomplete(root = document) {
@@ -3184,38 +3672,249 @@
                 return Boolean(document.querySelector('[data-marketing-page] .marketing-save-button.is-dirty'));
             }
 
+            function confirmMarketingAction(options) {
+                if (typeof window.confirmDialog !== 'function' || !window.bootstrap?.Modal) {
+                    notify('Confirmation is unavailable. Reload the page and try again.', 'error');
+                    return Promise.resolve(false);
+                }
+
+                return window.confirmDialog(options);
+            }
+
+            function setupEstimateEmailSettings() {
+                const modal = document.getElementById('marketingEstimateEmailSettingsModal');
+                const form = document.getElementById('marketingEstimateEmailSettingsForm');
+                const settingsButton = document.getElementById('marketingEstimateEmailSettingsButton');
+                const title = document.getElementById('marketingEstimateEmailSettingsTitle');
+                const fields = form.querySelector('fieldset');
+                const recipients = form.elements.marketing_wo_estimate_email_recipients;
+                const sendImmediately = form.elements.send_immediately;
+                const repeatDays = form.elements.repeat_every_days;
+                const repeatEnabled = form.elements.repeat_enabled;
+                const inputs = Array.from(fields.querySelectorAll('[name]'));
+                const save = form.querySelector('[type="submit"]');
+                const previewButton = document.getElementById('marketingEstimateEmailPreviewButton');
+                const editor = document.getElementById('marketingEstimateEmailEditor');
+                const preview = document.getElementById('marketingEstimateEmailPreview');
+                const previewSubject = document.getElementById('marketingEstimateEmailPreviewSubject');
+                const previewBody = document.getElementById('marketingEstimateEmailPreviewBody');
+                const valueOf = (input) => input.type === 'checkbox' ? input.checked : input.value;
+                const values = () => Object.fromEntries(inputs.map(input => [input.name, valueOf(input)]));
+                const setValues = (state) => inputs.forEach(input => {
+                    if (input.type === 'checkbox') {
+                        input.checked = state[input.name];
+                    } else {
+                        input.value = state[input.name];
+                    }
+                });
+                let saved = values();
+                let saving = false;
+                let confirmingClose = false;
+                let openingAnimation;
+                let closingAnimation;
+                let previewRequest;
+                let templateField = form.elements.body_template;
+                document.body.appendChild(modal);
+
+                const isDirty = () => inputs.some(input => valueOf(input) !== saved[input.name]);
+                const canAnimate = () => !!form.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const gearFrame = (opacity) => {
+                    const anchor = settingsButton.getBoundingClientRect();
+                    const card = form.getBoundingClientRect();
+                    return {
+                        transform: 'translate(' + (anchor.left - card.left) + 'px, ' + (anchor.top - card.top) + 'px) '
+                            + 'scale(' + (anchor.width / card.width) + ', ' + (anchor.height / card.height) + ')',
+                        opacity,
+                    };
+                };
+                const refreshSave = () => {
+                    repeatEnabled.disabled = repeatDays.valueAsNumber === 0;
+                    if (repeatEnabled.disabled) repeatEnabled.checked = false;
+
+                    const dirty = isDirty();
+                    save.classList.toggle('btn-warning', dirty);
+                    save.classList.toggle('btn-primary', !dirty);
+                    save.disabled = saving || !dirty;
+                    title.textContent = sendImmediately.checked
+                        ? 'Send email immediately when WO Estimate Date is entered'
+                        : 'WO Estimate Date email reminders';
+                };
+                form.addEventListener('input', refreshSave);
+                editor.addEventListener('focusin', (event) => {
+                    if (event.target.matches('[name="subject_template"], [name="body_template"]')) {
+                        templateField = event.target;
+                    }
+                });
+                editor.addEventListener('click', (event) => {
+                    const button = event.target.closest('[data-email-variable]');
+                    if (!button) return;
+
+                    const variable = button.dataset.emailVariable;
+                    const { selectionStart, selectionEnd, value, maxLength } = templateField;
+                    if (value.length - (selectionEnd - selectionStart) + variable.length > maxLength) {
+                        notify('This variable would exceed the field limit.', 'error');
+                        return;
+                    }
+
+                    templateField.setRangeText(variable, selectionStart, selectionEnd, 'end');
+                    templateField.focus();
+                    templateField.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+
+                const showPreview = (visible) => {
+                    const label = visible ? 'Back to template' : 'Preview email';
+                    preview.hidden = !visible;
+                    editor.hidden = visible;
+                    previewButton.title = label;
+                    previewButton.setAttribute('aria-label', label);
+                    previewButton.setAttribute('aria-expanded', String(visible));
+                    previewButton.querySelector('i').className = visible ? 'bi bi-pencil' : 'bi bi-file-earmark-text';
+                };
+
+                previewBody.addEventListener('click', (event) => {
+                    if (event.target.closest('a')) event.preventDefault();
+                });
+                previewButton.addEventListener('click', async () => {
+                    if (!preview.hidden) {
+                        showPreview(false);
+                        form.elements.subject_template.focus();
+                        return;
+                    }
+
+                    const request = new AbortController();
+                    previewRequest = request;
+                    previewButton.disabled = true;
+                    previewButton.setAttribute('aria-busy', 'true');
+                    try {
+                        const { subject_template, body_template, repeat_every_days } = values();
+                        const result = await requestJson(previewButton.dataset.previewUrl, {
+                            method: 'POST',
+                            body: JSON.stringify({ subject_template, body_template, repeat_every_days }),
+                            signal: request.signal,
+                        });
+                        if (request.signal.aborted) return;
+
+                        previewSubject.textContent = result.subject;
+                        // The email view escapes the draft text before rendering HTML.
+                        previewBody.innerHTML = result.html;
+                        showPreview(true);
+                        previewSubject.focus();
+                    } catch (error) {
+                        if (!request.signal.aborted) notify(error.message || 'Unable to preview email.', 'error');
+                    } finally {
+                        if (previewRequest === request) {
+                            previewRequest = null;
+                            previewButton.disabled = false;
+                            previewButton.removeAttribute('aria-busy');
+                        }
+                    }
+                });
+
+                modal.addEventListener('show.bs.modal', () => {
+                    modal.classList.toggle('is-opening', canAnimate());
+                });
+                modal.addEventListener('shown.bs.modal', () => {
+                    if (modal.classList.contains('is-opening')) {
+                        openingAnimation = form.animate([
+                            gearFrame(.25),
+                            { transform: 'none', opacity: 1 },
+                        ], { duration: 300, easing: 'cubic-bezier(.18,.8,.25,1)' });
+                        modal.classList.remove('is-opening');
+                    }
+                    recipients.focus({ preventScroll: true });
+                });
+                modal.addEventListener('hidden.bs.modal', () => {
+                    previewRequest?.abort();
+                    showPreview(false);
+                    templateField = form.elements.body_template;
+                    openingAnimation?.cancel();
+                    closingAnimation?.cancel();
+                    closingAnimation = null;
+                    form.inert = false;
+                });
+
+                modal.addEventListener('hide.bs.modal', async (event) => {
+                    if (closingAnimation?.playState === 'finished') return;
+                    if (saving || confirmingClose || closingAnimation) {
+                        event.preventDefault();
+                        return;
+                    }
+                    if (!isDirty()) {
+                        previewRequest?.abort();
+                        if (!canAnimate()) return;
+
+                        event.preventDefault();
+                        const style = getComputedStyle(form);
+                        const current = { transform: style.transform, opacity: Number(style.opacity) };
+                        openingAnimation?.cancel();
+                        form.inert = true;
+                        modal.focus({ preventScroll: true });
+                        closingAnimation = form.animate([current, gearFrame(0)], {
+                            duration: 260, easing: 'cubic-bezier(.75,0,.82,.2)', fill: 'forwards',
+                        });
+                        closingAnimation.onfinish = () => bootstrap.Modal.getInstance(modal).hide();
+                        return;
+                    }
+
+                    event.preventDefault();
+                    confirmingClose = true;
+                    const choice = await confirmMarketingAction({
+                        title: 'Unsaved changes',
+                        message: 'Save changes to WO Estimate Date email reminders before closing?',
+                        okText: 'Save and close',
+                        discardText: 'Close without saving',
+                        cancelText: 'Keep editing',
+                    }).finally(() => {
+                        confirmingClose = false;
+                    });
+                    if (choice === 'discard') {
+                        setValues(saved);
+                        refreshSave();
+                        bootstrap.Modal.getInstance(modal).hide();
+                    } else if (choice === true) {
+                        form.requestSubmit();
+                    }
+                });
+
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    if (saving || !isDirty()) return;
+
+                    const data = values();
+                    saving = true;
+                    fields.disabled = true;
+                    refreshSave();
+                    modal.focus();
+                    try {
+                        const result = await requestJson(form.action, { method: 'PATCH', body: JSON.stringify(data) });
+                        setValues(result);
+                        saved = values();
+                        notify('WO Estimate Date email settings saved.');
+                    } catch (error) {
+                        notify(error.message || 'Unable to save email settings.', 'error');
+                        return;
+                    } finally {
+                        saving = false;
+                        fields.disabled = false;
+                        refreshSave();
+                        if (isDirty()) recipients.focus();
+                    }
+                    bootstrap.Modal.getInstance(modal).hide();
+                });
+            }
+
             function confirmDiscardUnsavedChanges() {
                 if (!hasUnsavedChanges()) return Promise.resolve(true);
-                if (!unsavedModalEl || !window.bootstrap?.Modal) {
-                    return window.appConfirm(unsavedChangesMessage);
-                }
                 if (unsavedPromptPromise) return unsavedPromptPromise;
 
-                unsavedPromptPromise = new Promise((resolve) => {
-                    const modal = window.bootstrap.Modal.getOrCreateInstance(unsavedModalEl);
-                    let resolved = false;
-
-                    function finish(result, hideModal = true) {
-                        if (resolved) return;
-                        resolved = true;
-                        unsavedConfirmButton?.removeEventListener('click', onConfirm);
-                        unsavedModalEl.removeEventListener('hidden.bs.modal', onHidden);
-                        unsavedPromptPromise = null;
-                        resolve(result);
-                        if (hideModal) modal.hide();
-                    }
-
-                    function onConfirm() {
-                        finish(true);
-                    }
-
-                    function onHidden() {
-                        finish(false, false);
-                    }
-
-                    unsavedConfirmButton?.addEventListener('click', onConfirm);
-                    unsavedModalEl.addEventListener('hidden.bs.modal', onHidden);
-                    modal.show();
+                unsavedPromptPromise = confirmMarketingAction({
+                    title: 'Unsaved changes',
+                    message: unsavedChangesMessage,
+                    okText: 'Discard changes',
+                    cancelText: 'Keep editing',
+                    danger: true,
+                }).finally(() => {
+                    unsavedPromptPromise = null;
                 });
 
                 return unsavedPromptPromise;
@@ -3238,6 +3937,7 @@
             }
 
             function updateFilterStates() {
+                companySearchClear.hidden = !filterEls.q.value;
                 Object.values(filterEls).forEach((el) => {
                     const isActive = String(el.value || '') !== '';
                     const filter = el.closest('.marketing-filter');
@@ -3261,14 +3961,12 @@
                     button.title = 'Clear filter';
                     button.setAttribute('aria-label', 'Clear filter');
 
-                    button.addEventListener('click', async (event) => {
+                    button.addEventListener('click', (event) => {
                         event.preventDefault();
                         event.stopPropagation();
 
                         setSelectValue(el, '');
-                        updateFilterStates();
-                        await saveFilters();
-                        await loadCustomers(true);
+                        applyCompanyFilterChange();
                     });
 
                     filter.appendChild(button);
@@ -3277,31 +3975,395 @@
                 updateFilterStates();
             }
 
-            function currentWorkorderFilters() {
+            function currentWorkorderFilters(includeEmptyDateOperators = false) {
                 const filters = {};
                 const search = String(workordersSearch?.value || '').trim();
+
+                if (workordersOnlyActive.checked) filters.only_active = 1;
 
                 if (search !== '') {
                     filters.wo_q = search;
                 }
 
                 workorderFilterInputs.forEach((input) => {
+                    if (!workorderTable.contains(input)) return;
                     const key = input.dataset.workorderFilter;
                     const value = String(input.value || '').trim();
-                    if (key && value !== '') {
-                        filters[`wo_${key}`] = value;
+                    if (value !== '') filters[`wo_${key}`] = value;
+                    const comparison = input.closest('.marketing-workorder-date-filter')?.querySelector('button');
+                    const operator = comparison?.dataset.workorderDateOperator;
+                    if (operator && (value || (includeEmptyDateOperators && operator !== 'lt'))) {
+                        filters[`wo_${key}_op`] = operator;
                     }
+                });
+
+                workorderChoiceFilters.forEach(({ key, trigger, checkboxes }) => {
+                    if (!workorderTable.contains(trigger)) return;
+                    const selected = checkboxes.filter(input => input.checked).map(input => input.value);
+                    if (selected.length) filters[`wo_${key}`] = selected.join(',');
                 });
 
                 return filters;
             }
 
+            function setWorkorderDateOperator(button, comparison) {
+                const input = button.closest('.marketing-workorder-date-filter').querySelector('input');
+                button.dataset.workorderDateOperator = comparison.key;
+                button.textContent = comparison.symbol;
+                button.title = comparison.label;
+                button.setAttribute('aria-label', `${input.getAttribute('aria-label')}: ${comparison.label}`);
+            }
+
+            function applyWorkorderFilters(filters) {
+                workordersSearch.value = filters.wo_q ?? '';
+                workorderFilterInputs.forEach(input => {
+                    if (!workorderTable.contains(input)) return;
+                    const key = `wo_${input.dataset.workorderFilter}`;
+                    const value = filters[key] ?? '';
+                    const button = input.closest('.marketing-workorder-date-filter')?.querySelector('button');
+                    if (button) {
+                        const comparison = workorderDateComparisons.find(operator => operator.key === filters[`${key}_op`]);
+                        setWorkorderDateOperator(button, comparison ?? workorderDateComparisons[0]);
+                        setWorkorderSalesDateValue(input, value);
+                    } else {
+                        input.value = value;
+                    }
+                });
+                workorderChoiceFilters.forEach(({ key, trigger, checkboxes }) => {
+                    if (!workorderTable.contains(trigger)) return;
+                    const selected = new Set(String(filters[`wo_${key}`] ?? '').split(','));
+                    checkboxes.forEach(input => { input.checked = selected.has(input.value); });
+                });
+            }
+
+            function workorderFilterView(workordersScope) {
+                return workordersScope === allWorkordersTab ? 'all' : 'customer';
+            }
+
+            function normalizeWorkorderColumnOrder(savedOrder) {
+                const saved = Array.isArray(savedOrder) ? savedOrder : [];
+                const movable = saved.filter(key => movableWorkorderColumns.includes(key));
+                return [fixedWorkorderColumn, ...new Set([...movable, ...movableWorkorderColumns])];
+            }
+
+            function applyWorkorderColumnSettings(settings) {
+                const order = normalizeWorkorderColumnOrder(Array.isArray(settings) ? settings : settings?.order);
+                const hidden = new Set((Array.isArray(settings?.hidden) ? settings.hidden : [])
+                    .filter(key => movableWorkorderColumns.includes(key)));
+                const reordered = order.some((key, index) => key !== workorderColumnOrder[index]);
+                if (!reordered && hidden.size === hiddenWorkorderColumns.size
+                    && [...hidden].every(key => hiddenWorkorderColumns.has(key))) return;
+
+                const indices = order.slice(1).map(key => workorderColumnOrder.indexOf(key));
+                const rows = [...allWorkordersHead.rows];
+                const mounted = state.workordersScope === allWorkordersTab;
+                if (mounted) {
+                    rows.push(...workordersRows.querySelectorAll('tr[data-workorder-id]'));
+                }
+                for (const row of rows) {
+                    if (reordered) {
+                        const cells = [...row.cells];
+                        row.append(...indices.map(index => cells[index]));
+                    }
+                    order.forEach((key, index) => { row.cells[index].hidden = hidden.has(key); });
+                }
+                if (mounted) {
+                    const statusCell = workordersRows.querySelector('tr:not([data-workorder-id]) > td');
+                    if (statusCell) statusCell.colSpan = order.length - hidden.size;
+                }
+                workorderColumnOrder = order;
+                hiddenWorkorderColumns = hidden;
+            }
+
+            function initWorkorderColumnSettings() {
+                const modal = document.getElementById('marketingWorkorderColumnsModal');
+                const form = document.getElementById('marketingWorkorderColumnsForm');
+                const list = document.getElementById('marketingWorkorderColumnList');
+                const reset = document.getElementById('marketingWorkorderColumnsReset');
+                const save = document.getElementById('marketingWorkorderColumnsSave');
+                const errorMessage = document.getElementById('marketingWorkorderColumnsError');
+                let draggedItem = null;
+                let dropTarget = null;
+
+                function renderColumnList(order, hidden = new Set()) {
+                    list.innerHTML = order.map(key => {
+                        const label = escapeHtml(workorderColumnLabels.get(key));
+                        const fixed = key === fixedWorkorderColumn;
+                        const handle = fixed
+                            ? '<i class="bi bi-lock text-muted" role="img" aria-label="Fixed first column"></i>'
+                            : `<button type="button" class="btn btn-link text-muted p-0" data-reorder-column draggable="true"
+                                      aria-label="Reorder ${label} with Up and Down" title="Drag or use Up and Down">
+                                   <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                               </button>`;
+                        return `<li class="list-group-item d-flex align-items-center gap-3 py-2" data-column="${key}" ${fixed ? '' : 'draggable="true"'}>
+                            ${handle}
+                            <span>${label}</span>
+                            <input class="form-check-input ms-auto mt-0 me-2" type="checkbox" data-column-visible aria-label="Show ${label}"
+                                   ${hidden.has(key) ? '' : 'checked'} ${fixed ? 'disabled' : ''}>
+                        </li>`;
+                    }).join('');
+                    list.parentElement.scrollTop = 0;
+                }
+
+                function moveColumn(item, target) {
+                    if (item.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) {
+                        target.after(item);
+                    } else {
+                        target.before(item);
+                    }
+                }
+
+                function highlightDropTarget(target) {
+                    if (dropTarget === target) return;
+                    dropTarget?.classList.remove('is-drop-target');
+                    dropTarget = target;
+                    dropTarget?.classList.add('is-drop-target');
+                }
+
+                modal.addEventListener('show.bs.modal', () => {
+                    errorMessage.hidden = true;
+                    renderColumnList(workorderColumnOrder, hiddenWorkorderColumns);
+                });
+                modal.addEventListener('hide.bs.modal', event => {
+                    if (save.disabled) event.preventDefault();
+                });
+                reset.addEventListener('click', () => renderColumnList(defaultWorkorderColumnOrder));
+                list.addEventListener('keydown', event => {
+                    const button = event.target.closest('[data-reorder-column]');
+                    if (!button || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                    event.preventDefault();
+                    const item = button.closest('li');
+                    const target = event.key === 'ArrowUp' ? item.previousElementSibling : item.nextElementSibling;
+                    if (!target?.draggable) return;
+                    moveColumn(item, target);
+                    button.focus();
+                });
+
+                list.addEventListener('dragstart', event => {
+                    draggedItem = event.target.closest('li[draggable="true"]');
+                    if (!draggedItem) return;
+                    event.dataTransfer.setData('text/plain', draggedItem.dataset.column);
+                    event.dataTransfer.effectAllowed = 'move';
+                });
+                list.addEventListener('dragover', event => {
+                    const target = event.target.closest('li[draggable="true"]');
+                    highlightDropTarget(draggedItem && target !== draggedItem ? target : null);
+                    if (!dropTarget) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                });
+                list.addEventListener('drop', event => {
+                    if (!draggedItem || !dropTarget) return;
+                    event.preventDefault();
+                    moveColumn(draggedItem, dropTarget);
+                    draggedItem = null;
+                    highlightDropTarget(null);
+                });
+                list.addEventListener('dragend', () => {
+                    draggedItem = null;
+                    highlightDropTarget(null);
+                });
+
+                form.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    if (save.disabled) return;
+                    const order = Array.from(list.children, item => item.dataset.column);
+                    const hidden = [...list.querySelectorAll('[data-column-visible]:not(:checked)')]
+                        .map(input => input.closest('li').dataset.column);
+                    const settings = { order, hidden };
+                    errorMessage.hidden = true;
+                    save.disabled = true;
+                    reset.disabled = true;
+                    list.inert = true;
+                    try {
+                        const result = await requestJson(routes.saveUiSetting, {
+                            method: 'POST',
+                            keepalive: true,
+                            body: JSON.stringify({ scope, key: workorderColumnOrderKey, value: settings }),
+                        });
+                        if (!result.ok) throw new Error();
+                        applyWorkorderColumnSettings(settings);
+                    } catch (_) {
+                        errorMessage.textContent = 'Could not save the column settings. Try again.';
+                        errorMessage.hidden = false;
+                    } finally {
+                        list.inert = false;
+                        reset.disabled = false;
+                        save.disabled = false;
+                    }
+                    if (errorMessage.hidden) bootstrap.Modal.getInstance(modal)?.hide();
+                    else save.focus();
+                });
+            }
+
+            function rememberWorkorderFilters() {
+                const view = workorderFilterView(state.workordersScope);
+                const filters = currentWorkorderFilters(true);
+                delete filters.only_active;
+                savedWorkorderFilters[view] = filters;
+                return view;
+            }
+
+            const workorderFilterSaveQueues = { all: Promise.resolve(), customer: Promise.resolve() };
+
+            function saveWorkorderFilters(view) {
+                const filters = savedWorkorderFilters[view];
+                workorderFilterSaveQueues[view] = workorderFilterSaveQueues[view].then(() => window.UserUiSettings?.set(
+                    scope,
+                    `workorders_filters_${view}`,
+                    Object.keys(filters).length ? filters : null,
+                    { keepalive: true, spinner: false }
+                ));
+            }
+
+            function changeWorkorderFilters() {
+                saveWorkorderFilters(rememberWorkorderFilters());
+                reloadWorkordersForFilterChange();
+            }
+
             function updateWorkorderFilterStates() {
                 const hasSearch = String(workordersSearch?.value || '').trim() !== '';
-                workordersSearchWrap?.classList.toggle('has-clear', hasSearch);
+                if (workordersSearchClear) workordersSearchClear.hidden = !hasSearch;
+                workordersCustomerClear.hidden = !workordersCustomerFilter.value;
 
                 workorderFilterInputs.forEach((input) => {
                     input.closest('th')?.classList.toggle('is-active', String(input.value || '').trim() !== '');
+                });
+
+                workorderChoiceFilters.forEach(({ trigger, checkboxes, count, clear }) => {
+                    const selected = checkboxes.filter(input => input.checked).length;
+                    trigger.classList.toggle('is-active', selected > 0);
+                    if (trigger.classList.contains('form-select')) {
+                        count.textContent = selected ? `${selected} selected` : 'All';
+                    } else {
+                        count.textContent = selected ? ` (${selected})` : '';
+                    }
+                    clear.disabled = selected === 0;
+                });
+                updateWorkorderFilterSummary();
+            }
+
+            function updateWorkorderFilterSummary() {
+                const filters = currentWorkorderFilters(true);
+                delete filters.only_active;
+                const parts = [];
+                function addFilter(name, value, operator = '') {
+                    const label = document.createElement('span');
+                    label.className = 'marketing-workorders-filter-name';
+                    label.textContent = operator ? name : `${name}:`;
+                    parts.push(' · ', label, operator ? ` ${operator} ${value}` : ` ${value}`);
+                }
+                if (filters.wo_q) addFilter('Search', filters.wo_q);
+
+                workorderFilterInputs.forEach(input => {
+                    if (!workorderTable.contains(input)) return;
+                    const key = input.dataset.workorderFilter;
+                    const value = filters[`wo_${key}`];
+                    if (!value) return;
+
+                    if (input === workordersCustomerFilter) {
+                        addFilter('Customer', input.selectedOptions[0].textContent);
+                        return;
+                    }
+
+                    const label = { estimate: 'WO Estimate', invoice: 'Invoiced' }[key]
+                        || input.getAttribute('aria-label')?.replace(/ filter$/i, '')
+                        || input.placeholder;
+                    const comparison = workorderDateComparisons.find(({ key: operator }) => operator === filters[`wo_${key}_op`]);
+                    addFilter(label, value, comparison?.symbol);
+                });
+
+                workorderChoiceFilters.forEach(({ key, trigger, checkboxes }) => {
+                    if (!workorderTable.contains(trigger)) return;
+                    const selected = checkboxes
+                        .filter(input => input.checked)
+                        .map(input => input.closest('label').textContent.trim());
+                    if (selected.length) addFilter(key === 'stages' ? 'Stage' : 'Task', selected.join(', '));
+                });
+
+                const text = parts.map(part => typeof part === 'string' ? part : part.textContent).join('');
+                if (text !== workordersFilterSummary.textContent) {
+                    bootstrap.Tooltip.getInstance(workordersFilterSummary)?.hide();
+                    workordersFilterSummary.replaceChildren(...parts);
+                    workordersFilterSummary.tabIndex = parts.length ? 0 : -1;
+                }
+                workordersResetFilters.hidden = Object.keys(filters).length === 0;
+            }
+
+            let workorderClickDismissedPopup = false;
+
+            function consumeWorkorderRowClick(event) {
+                if (!workordersRows.contains(event.target)) return;
+
+                workorderClickDismissedPopup = true;
+                event.preventDefault();
+                event.stopPropagation();
+            }
+
+            function initWorkorderChoiceFilters() {
+                let activeFilter = null;
+                let anchorScrollLeft = 0;
+
+                function closeMenu() {
+                    if (!activeFilter) return;
+
+                    activeFilter.menu.classList.remove('show');
+                    activeFilter.menu.hidden = true;
+                    activeFilter.trigger.setAttribute('aria-expanded', 'false');
+                    activeFilter = null;
+                }
+
+                workorderChoiceFilters.forEach((filter) => {
+                    const { trigger, menu, checkboxes, clear } = filter;
+                    document.body.append(menu);
+
+                    trigger.addEventListener('click', () => {
+                        const wasOpen = activeFilter === filter;
+                        closeMenu();
+                        if (wasOpen) return;
+
+                        const anchor = trigger.getBoundingClientRect();
+                        const below = window.innerHeight - anchor.bottom - 12;
+                        const above = anchor.top - 12;
+                        menu.style.maxHeight = `${Math.max(0, above, below)}px`;
+                        menu.hidden = false;
+                        menu.classList.add('show');
+                        const { width, height } = menu.getBoundingClientRect();
+                        const openBelow = height <= below || below >= above;
+                        menu.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))}px`;
+                        menu.style.top = `${Math.max(8, openBelow ? anchor.bottom + 4 : anchor.top - height - 4)}px`;
+                        trigger.setAttribute('aria-expanded', 'true');
+                        activeFilter = filter;
+                        anchorScrollLeft = workordersScroll.scrollLeft;
+                        (checkboxes.find(input => input.checked) || checkboxes[0])?.focus({ preventScroll: true });
+                    });
+
+                    menu.addEventListener('change', changeWorkorderFilters);
+                    clear.addEventListener('click', () => {
+                        checkboxes.forEach(input => { input.checked = false; });
+                        changeWorkorderFilters();
+                        checkboxes[0]?.focus({ preventScroll: true });
+                    });
+                });
+
+                document.addEventListener('click', (event) => {
+                    if (!activeFilter || activeFilter.menu.contains(event.target) || activeFilter.trigger.contains(event.target)) return;
+
+                    closeMenu();
+                    consumeWorkorderRowClick(event);
+                }, true);
+                document.addEventListener('keydown', (event) => {
+                    if (!activeFilter || event.key !== 'Escape') return;
+
+                    event.preventDefault();
+                    const trigger = activeFilter.trigger;
+                    closeMenu();
+                    trigger.focus({ preventScroll: true });
+                });
+                window.addEventListener('resize', closeMenu);
+                detailBody.addEventListener('scroll', closeMenu);
+                workordersScroll.addEventListener('scroll', () => {
+                    if (workordersScroll.scrollLeft !== anchorScrollLeft) closeMenu();
                 });
             }
 
@@ -3309,74 +4371,35 @@
                 if (!workordersSearch) return;
 
                 workordersSearch.value = '';
-                reloadWorkordersForFilterChange();
+                changeWorkorderFilters();
+                workordersSearch.focus();
             }
 
             function reloadWorkordersForFilterChange() {
-                state.workordersFilterRevision += 1;
                 updateWorkorderFilterStates();
                 state.workordersLoaded = false;
 
-                if (state.activeTab === 'workorders' && state.selectedCustomer) {
+                if (activeWorkordersScope() !== null) {
                     loadWorkorders(true);
                 }
             }
 
-            function clampPanelWidth(width) {
-                if (!shell) return null;
-
-                const shellWidth = shell.getBoundingClientRect().width;
-                if (!Number.isFinite(shellWidth) || shellWidth < 700) return null;
-
-                const minLeft = 190;
-                const minRight = 390;
-                const handleWidth = splitter?.getBoundingClientRect().width || 14;
-                const gapWidth = 16;
-                const maxLeft = shellWidth - minRight - handleWidth - gapWidth;
-
-                if (maxLeft <= minLeft) return null;
-
-                return Math.min(Math.max(Math.round(width), minLeft), Math.round(maxLeft));
-            }
-
-            function updatePanelMode(width) {
-                if (!shell) return;
-                shell.classList.toggle('is-company-only', Number(width) <= 260);
-            }
-
-            function setPanelWidth(width, persist = false) {
-                const clamped = clampPanelWidth(width);
-                if (!clamped) return;
-
-                shell.style.setProperty('--marketing-left-width', `${clamped}px`);
-                updatePanelMode(clamped);
-
-                if (persist) {
-                    const persistPromise = window.UserUiSettings?.set(scope, layoutKey, { leftWidth: clamped });
-                    persistPromise?.catch(() => {});
-                }
-            }
-
-            async function restorePanelLayout() {
-                try {
-                    const saved = await window.UserUiSettings?.get(scope, layoutKey, {});
-                    if (saved?.leftWidth) setPanelWidth(Number(saved.leftWidth), false);
-                } catch (_) {}
-            }
-
             async function restoreActiveTab() {
-                const urlTab = new URLSearchParams(window.location.search).get('tab');
-                if (urlTab && allowedTabs.includes(urlTab)) {
-                    await switchTab(urlTab, false, { skipUnsavedCheck: true });
-                    return;
-                }
-
+                const urlTab = initialFilesWorkorderNumber ? allWorkordersTab : initialParams.get('tab');
+                let savedTab = defaultTab;
+                let savedCompanyInfo = null;
                 try {
-                    const saved = await window.UserUiSettings?.get(scope, tabKey, 'overview');
-                    await switchTab(saved || 'overview', false, { skipUnsavedCheck: true });
-                } catch (_) {
-                    await switchTab('overview', false, { skipUnsavedCheck: true });
-                }
+                    savedTab = await window.UserUiSettings?.get(scope, tabKey, defaultTab);
+                    const savedCustomerTab = await window.UserUiSettings?.get(scope, customerTabKey, defaultTab);
+                    if (customerTabs.includes(savedCustomerTab)) state.customerTab = savedCustomerTab;
+                    if (customerTabs.includes(savedTab)) state.customerTab = savedTab;
+                    savedCompanyInfo = await window.UserUiSettings?.get(scope, companyInfoOpenKey);
+                } catch (_) {}
+
+                const hasExplicitTab = allowedTabs.includes(urlTab);
+                await switchTab(hasExplicitTab ? urlTab : savedTab, false, { skipUnsavedCheck: true });
+                if (hasExplicitTab) return false;
+                return urlTab === companyInfoTab ? true : savedCompanyInfo;
             }
 
             function overviewTextareaEntries() {
@@ -3463,46 +4486,6 @@
                 });
             }
 
-            function startResize(event) {
-                if (!shell || !splitter || window.matchMedia('(max-width: 991.98px)').matches) return;
-
-                event.preventDefault();
-                splitter.setPointerCapture?.(event.pointerId);
-                shell.classList.add('is-resizing');
-
-                const shellRect = shell.getBoundingClientRect();
-
-                function onMove(moveEvent) {
-                    setPanelWidth(moveEvent.clientX - shellRect.left, false);
-                }
-
-                function onUp(upEvent) {
-                    splitter.releasePointerCapture?.(upEvent.pointerId);
-                    shell.classList.remove('is-resizing');
-                    window.removeEventListener('pointermove', onMove);
-                    window.removeEventListener('pointerup', onUp);
-
-                    const leftPanel = shell.querySelector('.marketing-table-panel');
-                    if (leftPanel) setPanelWidth(leftPanel.getBoundingClientRect().width, true);
-                }
-
-                window.addEventListener('pointermove', onMove);
-                window.addEventListener('pointerup', onUp);
-            }
-
-            function resizeWithKeyboard(event) {
-                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                event.preventDefault();
-
-                const current = shell.querySelector('.marketing-table-panel')?.getBoundingClientRect().width || 0;
-                const step = event.shiftKey ? 80 : 32;
-                const shellWidth = shell.getBoundingClientRect().width;
-
-                if (event.key === 'Home') return setPanelWidth(190, true);
-                if (event.key === 'End') return setPanelWidth(shellWidth - 390, true);
-                setPanelWidth(current + (event.key === 'ArrowRight' ? step : -step), true);
-            }
-
             function queryString(params) {
                 const qs = new URLSearchParams();
                 Object.entries(params).forEach(([key, value]) => {
@@ -3531,15 +4514,66 @@
                 return `<span class="marketing-chip-list">${chips}${more}</span>`;
             }
 
-            function renderRows(append = false) {
-                if (!append) rowsEl.innerHTML = '';
+            function normalizeCompanySearchText(value) {
+                return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+            }
 
-                if (!state.rows.length) {
-                    rowsEl.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">No companies found</td></tr>';
-                    return;
+            function companyMatchesSearch(company, search) {
+                return !search || company.directory_filter.search_terms.some(term => term.includes(search));
+            }
+
+            function sortedCompanyDirectory() {
+                return Array.from(state.companyDirectory.values())
+                    .sort((first, second) => companyNameOrder.compare(first.name, second.name) || first.id - second.id);
+            }
+
+            function renderWorkordersCustomerOptions() {
+                const selection = workordersCustomerFilter.value;
+                workordersCustomerFilter.options.length = 1;
+                workordersCustomerFilter.append(...sortedCompanyDirectory().map(company => new Option(company.name, company.id)));
+                workordersCustomerFilter.value = selection;
+                updateWorkorderFilterSummary();
+            }
+
+            function applyCompanyFilters() {
+                if (!state.companyDirectoryLoaded) return;
+
+                const filters = currentFilters();
+                const search = normalizeCompanySearchText(filters.q);
+                const countryAliases = companyCountryAliases[filters.country_id] ?? [];
+                let visibleCount = 0;
+
+                for (const row of rowsEl.rows) {
+                    if (!row.dataset.customerId) continue;
+                    const company = state.companyDirectory.get(Number(row.dataset.customerId));
+                    const metadata = company.directory_filter;
+                    const matches = companyMatchesSearch(company, search)
+                        && (!filters.lifecycle_status || company.lifecycle_status === filters.lifecycle_status)
+                        && (!filters.country_id || String(company.country_id) === filters.country_id
+                            || (!company.country_id && countryAliases.includes(metadata.legacy_country)))
+                        && (!filters.company_type_id || String(company.company_type_id) === filters.company_type_id)
+                        && (!filters.segment_id || String(company.segment_id) === filters.segment_id)
+                        && (!filters.plane_id || company.aircraft.some(aircraft => String(aircraft.id) === filters.plane_id))
+                        && (!filters.follow_up || (metadata.has_profile && company.follow_up_state === filters.follow_up));
+                    row.hidden = !matches;
+                    if (matches) visibleCount += 1;
                 }
 
-                const html = state.rows.map((customer) => {
+                resultCount.textContent = String(visibleCount);
+                companyListMessage.hidden = visibleCount > 0;
+            }
+
+            function applyCompanyFilterChange() {
+                updateFilterStates();
+                applyCompanyFilters();
+                scheduleCompanyFilterSave();
+            }
+
+            function renderRows() {
+                if (!state.companyDirectoryLoaded) return;
+
+                rowsEl.innerHTML = sortedCompanyDirectory().map((customer) => {
+                    const name = escapeHtml(customer.name);
                     const primary = customer.primary_contact;
                     const contactLabel = primary
                         ? [primary.full_name, primary.position].filter(Boolean).join(' / ')
@@ -3547,58 +4581,41 @@
 
                     return `
 <tr data-customer-id="${customer.id}" class="${Number(state.selectedId) === Number(customer.id) ? 'is-active' : ''}">
-  <td><span class="marketing-name">${escapeHtml(customer.name)}</span></td>
+  <td><button type="button" class="marketing-name" title="${name}">${name}</button></td>
   <td>${lifecycleBadge(customer)}</td>
   <td title="${escapeHtml(customer.country)}">${escapeHtml(customer.country || '-')}</td>
-  <td title="${escapeHtml(customer.company_type || '')}">${escapeHtml(customer.company_type || '-')}</td>
-  <td title="${escapeHtml(customer.segment || '')}">${escapeHtml(customer.segment || '-')}</td>
-  <td title="${escapeHtml(customer.aircraft_text || '')}">${aircraftChips(customer)}</td>
+  <td title="${escapeHtml(customer.company_type)}">${escapeHtml(customer.company_type || '-')}</td>
+  <td title="${escapeHtml(customer.segment)}">${escapeHtml(customer.segment || '-')}</td>
+  <td title="${escapeHtml(customer.aircraft_text)}">${aircraftChips(customer)}</td>
   <td title="${escapeHtml(contactLabel)}">${escapeHtml(contactLabel || '-')}</td>
   <td>${Number(customer.workorders_count || 0)}</td>
   <td>${followUpBadge(customer)}</td>
 </tr>`;
                 }).join('');
-
-                rowsEl.innerHTML = html;
+                rowsEl.append(companyListMessage);
+                applyCompanyFilters();
             }
 
-            async function loadCustomers(reset = false) {
-                if (state.loading) return;
-
-                state.loading = true;
+            async function loadCustomers() {
                 loadState.innerHTML = loadingHtml('Loading');
 
-                if (reset) {
-                    loadMoreBtn.hidden = true;
-                    state.page = 1;
-                    state.rows = [];
-                    rowsEl.innerHTML = `<tr><td colspan="9" class="text-center text-muted py-4">${loadingHtml('Loading')}</td></tr>`;
-                } else {
-                    loadMoreBtn.hidden = false;
-                    loadMoreBtn.innerHTML = loadingHtml('Loading');
-                }
-
                 try {
-                    const params = {
-                        ...currentFilters(),
-                        page: state.page,
-                        per_page: 40,
-                    };
-                    const data = await requestJson(`${routes.customers}?${queryString(params)}`, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                    const items = data.items || [];
-
-                    state.rows = reset ? items : state.rows.concat(items);
-                    state.hasMore = !!data.pagination?.has_more;
-                    state.page = data.pagination?.next_page || state.page + 1;
-
-                    resultCount.textContent = `${Number(data.pagination?.total || 0)} companies`;
-                    loadMoreBtn.hidden = !state.hasMore;
-                    loadMoreBtn.textContent = state.hasMore ? 'Scroll for more' : '';
-                    renderRows(false);
+                    const data = await requestJson(`${routes.customers}?directory=1`);
+                    if (!Array.isArray(data.items) || data.pagination) {
+                        throw new Error('Could not load the full company list.');
+                    }
+                    data.items.forEach((company) => {
+                        if (!state.companyDirectory.has(Number(company.id))) updateRowCache(company);
+                    });
+                    state.companyDirectoryLoaded = true;
+                    renderWorkordersCustomerOptions();
+                    companyListMessage.cells[0].textContent = 'No companies found';
+                    renderRows();
                 } catch (error) {
-                    rowsEl.innerHTML = `<tr><td colspan="9" class="text-center text-danger py-4">${escapeHtml(error.message)}</td></tr>`;
+                    const cell = companyListMessage.cells[0];
+                    cell.classList.replace('text-muted', 'text-danger');
+                    cell.textContent = error.message;
                 } finally {
-                    state.loading = false;
                     loadState.textContent = '';
                 }
             }
@@ -3635,57 +4652,53 @@
             }
 
             async function openCustomer(id, options = {}) {
-                if (!options.skipUnsavedCheck && Number(id) !== Number(state.selectedId) && !(await confirmDiscardUnsavedChanges())) {
-                    return false;
+                if (state.switchingCustomer) return false;
+                if (String(id) === String(state.selectedId)) {
+                    if (!options.keepCompanyInfo) await showActiveSection(options);
+                    return true;
                 }
 
-                state.selectedId = id;
-                state.workordersLoaded = false;
-                state.workordersPage = 1;
-                state.workordersHasMore = false;
-                state.workordersLoading = false;
-                state.workordersPendingReset = false;
-                state.workordersRequestSeq += 1;
-                state.workordersFilterRevision += 1;
-                state.salesReportLoaded = false;
-                state.salesReportLoading = false;
-                if (salesReportWarning) {
-                    salesReportWarning.hidden = true;
-                    salesReportWarning.textContent = '';
-                }
-                if (salesReportCompany) {
-                    salesReportCompany.textContent = state.salesReportMode === 'customer'
-                        ? ''
-                        : selectedSalesReportTargetLabel(state.salesReportMode);
-                }
-                if (salesReportRows && state.salesReportMode === 'customer') {
-                    salesReportRows.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Select company</td></tr>';
-                }
-                renderRows(false);
-
-                detail.classList.add('is-open');
-                setDetailTitleLoading();
-
-                const nextUrl = new URL(window.location.href);
-                nextUrl.searchParams.set('customer', id);
-                window.history.replaceState({}, '', nextUrl.toString());
-
+                state.switchingCustomer = true;
                 try {
-                    const data = await requestJson(urlFor(routes.showCustomer, id), { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                    state.selectedCustomer = data.customer;
-                    await saveSelectedCustomer(data.customer.id);
-                    renderDetail();
+                    if (!(await confirmDiscardUnsavedChanges())) return false;
 
-                    if (state.activeTab === 'workorders') {
-                        await loadWorkorders(true);
+                    if (state.activeTab !== allWorkordersTab) closeWorkorderApproval();
+                    customerPicker.disabled = true;
+                    customerLoading.hidden = false;
+                    syncCustomerInteraction();
+                    const data = await requestJson(urlFor(routes.showCustomer, id));
+
+                    state.selectedId = data.customer.id;
+                    state.selectedCustomer = data.customer;
+                    if (state.salesReportMode === 'customer') {
+                        state.salesReportLoaded = false;
+                        state.salesReportLoading = false;
+                        state.salesReportRequestSeq += 1;
                     }
 
-                    if (state.activeTab === 'sales_report') {
-                        await loadSalesReport(true);
+                    const nextUrl = new URL(window.location.href);
+                    nextUrl.searchParams.set('customer', data.customer.id);
+                    window.history.replaceState({}, '', nextUrl.toString());
+                    saveSelectedCustomer(data.customer.id);
+                    updateRowCache(data.customer);
+                    renderRows();
+                    renderDetail();
+                    renderCustomerDetails();
+                    detailBody.scrollTop = 0;
+
+                    if (options.keepCompanyInfo) {
+                        loadActiveCustomerTab();
+                    } else {
+                        await showActiveSection(options);
                     }
                 } catch (error) {
                     notify(error.message, 'error');
                     return false;
+                } finally {
+                    customerLoading.hidden = true;
+                    customerPicker.disabled = false;
+                    state.switchingCustomer = false;
+                    syncCustomerInteraction();
                 }
 
                 return true;
@@ -3958,6 +4971,83 @@
                 initMarketingCityInputs(root);
             }
 
+            function initCustomerPicker(loadingCompanies) {
+                if (!window.jQuery?.fn?.select2) return;
+
+                const modules = window.jQuery.fn.select2.amd;
+                const utils = modules.require('select2/utils');
+                const SelectAdapter = modules.require('select2/data/select');
+                let queryRevision = 0;
+
+                function CompanyDirectoryAdapter($element, options) {
+                    SelectAdapter.call(this, $element, options);
+                }
+
+                utils.Extend(CompanyDirectoryAdapter, SelectAdapter);
+                CompanyDirectoryAdapter.prototype.query = async function (params, callback) {
+                    const revision = ++queryRevision;
+                    if (!state.companyDirectoryLoaded) await loadingCompanies;
+                    if (revision !== queryRevision || !this.container.isOpen()) return;
+
+                    if (!state.companyDirectoryLoaded) {
+                        this.trigger('results:message', { message: 'errorLoading' });
+                        return;
+                    }
+
+                    const search = normalizeCompanySearchText(params.term);
+                    const results = sortedCompanyDirectory()
+                        .filter(company => companyMatchesSearch(company, search))
+                        .map(company => this._normalizeItem({ id: company.id, text: company.name }));
+                    callback({ results });
+                };
+
+                const $picker = window.jQuery(customerPicker);
+                $picker.select2({
+                    width: '100%',
+                    placeholder: 'Select company',
+                    dataAdapter: CompanyDirectoryAdapter,
+                });
+                const widget = $picker.data('select2');
+                const dropdown = widget.dropdown.$dropdown[0];
+                const results = widget.results.$results[0];
+
+                $picker.on('select2:opening', () => {
+                    widget.results.$results.children(':not(.loading-results)').remove();
+                    results.scrollTop = 0;
+                });
+                widget.on('results:all', ({ query }) => {
+                    if (!widget.isOpen() || query.term) return;
+
+                    // Select2 highlights and scrolls to the selected company by default.
+                    widget.results.$results.find('[role="option"][aria-selected]').first().trigger('mouseenter');
+                    results.scrollTop = 0;
+                });
+
+                function fitCustomerResults() {
+                    if (!results.isConnected) return;
+
+                    const viewport = window.visualViewport;
+                    const viewportTop = viewport?.offsetTop || 0;
+                    const viewportBottom = viewportTop + (viewport?.height || window.innerHeight);
+                    const anchor = widget.$container[0].getBoundingClientRect();
+                    const above = dropdown.classList.contains('select2-dropdown--above');
+                    const room = above ? anchor.top - viewportTop : viewportBottom - anchor.bottom;
+                    const dropdownChrome = dropdown.offsetHeight - results.offsetHeight;
+                    results.style.maxHeight = `${Math.max(0, Math.floor(room - dropdownChrome - 4))}px`;
+                }
+
+                const refit = () => window.requestAnimationFrame(fitCustomerResults);
+                $picker.on('select2:open', fitCustomerResults);
+                window.addEventListener('resize', refit);
+                window.visualViewport?.addEventListener('resize', refit);
+                window.visualViewport?.addEventListener('scroll', refit);
+                $picker.on('select2:selecting', (event) => {
+                    event.preventDefault();
+                    $picker.select2('close');
+                    openCustomer(event.params.args.data.id);
+                });
+            }
+
             function initMarketingAircraftSelects(root = document) {
                 if (!window.jQuery?.fn?.select2) return;
 
@@ -3980,9 +5070,12 @@
                 const customer = state.selectedCustomer;
                 if (!customer) return;
 
-                setDetailTitleText(customer.name);
-                detailMeta.textContent = '';
-                detailMeta.hidden = true;
+                const selectedOption = customerPicker.options[1];
+                if (selectedOption?.value !== String(customer.id) || selectedOption.text !== customer.name) {
+                    selectedOption?.remove();
+                    customerPicker.add(new Option(customer.name, customer.id));
+                }
+                setSelectValue(customerPicker, customer.id);
 
                 profileForm.name.value = customer.name || '';
                 profileForm.lifecycle_status.value = customer.profile?.lifecycle_status || 'existing';
@@ -4243,7 +5336,7 @@
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Saved');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4254,8 +5347,17 @@
             }
 
             function updateRowCache(customer) {
-                const index = state.rows.findIndex((row) => Number(row.id) === Number(customer.id));
-                if (index >= 0) state.rows[index] = customer;
+                const metadata = customer.directory_filter;
+                const nameChanged = state.companyDirectory.get(Number(customer.id))?.name !== customer.name;
+                state.companyDirectory.set(Number(customer.id), {
+                    ...customer,
+                    directory_filter: {
+                        ...metadata,
+                        search_terms: (metadata?.search_terms ?? [customer.name]).map(normalizeCompanySearchText),
+                        legacy_country: normalizeCompanySearchText(metadata?.legacy_country),
+                    },
+                });
+                if (state.companyDirectoryLoaded && nameChanged) renderWorkordersCustomerOptions();
             }
 
             async function addContact(row) {
@@ -4273,7 +5375,7 @@
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Contact added');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4295,7 +5397,7 @@
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Contact saved');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4308,14 +5410,14 @@
             async function deleteContact(button) {
                 const form = button.closest('.js-contact-row');
                 const id = form?.dataset.contactId;
-                if (!id || !await window.appConfirm('Delete contact?', { okText: 'Delete', okClass: 'btn-danger' })) return;
+                if (!id || !await confirmMarketingAction({ message: 'Delete contact?', okText: 'Delete', danger: true })) return;
 
                 try {
                     const data = await requestJson(urlFor(routes.destroyContact, id), { method: 'DELETE' });
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Contact deleted');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4336,7 +5438,7 @@
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Note added');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4358,7 +5460,7 @@
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Note updated');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4368,14 +5470,14 @@
             async function deleteNote(button) {
                 const noteEl = button.closest('[data-note-id]');
                 const id = noteEl?.dataset.noteId;
-                if (!id || !await window.appConfirm('Delete note?', { okText: 'Delete', okClass: 'btn-danger' })) return;
+                if (!id || !await confirmMarketingAction({ message: 'Delete note?', okText: 'Delete', danger: true })) return;
 
                 try {
                     const data = await requestJson(urlFor(routes.destroyNote, id), { method: 'DELETE' });
                     state.selectedCustomer = data.customer;
                     updateRowCache(data.customer);
                     renderDetail();
-                    renderRows(false);
+                    renderRows();
                     notify('Note deleted');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4393,8 +5495,9 @@
                     createForm.reset();
                     resetEnhancedSelects(createForm);
                     bootstrap.Modal.getInstance(document.getElementById('marketingCreateModal'))?.hide();
-                    await loadCustomers(true);
-                    await openCustomer(data.customer.id);
+                    updateRowCache(data.customer);
+                    renderRows();
+                    await openCustomer(data.customer.id, { showOverview: true });
                     notify('Company added');
                 } catch (error) {
                     notify(error.message, 'error');
@@ -4404,55 +5507,90 @@
             }
 
             function renderWorkorderRow(wo) {
-                const isComplete = String(wo.status || '').trim().toLowerCase() === 'complete';
-                const filesWindowOpen = Number(state.activeWorkorderFiles?.workorderId || 0) === Number(wo.id || 0);
+                const stageStyle = /^#[a-f0-9]{6}$/i.test(wo.stage_color || '')
+                    ? ` style="--work-stage-color: ${wo.stage_color}"`
+                    : '';
+                const textCell = (value) => `<td title="${escapeHtml(value || '')}">${escapeHtml(value || '-')}</td>`;
+                const number = `<td><a class="marketing-wo-number" href="${escapeHtml(wo.urls.open)}"><span class="marketing-wo-number-prefix">${wo.is_complete ? '' : 'w'}</span>${escapeHtml(wo.number)}</a></td>`;
+                const stageTitle = [wo.status, 'Double-click for Work Stage history'].filter(Boolean).join(' · ');
+                const stage = `<td data-workorder-stage-history tabindex="0" aria-label="${escapeHtml(wo.status || 'No stage')}. Open Work Stage history" title="${escapeHtml(stageTitle)}"><span class="marketing-workorder-stage work-stage-color"${stageStyle}>${escapeHtml(wo.status ?? '')}</span></td>`;
+                const estimate = textCell(wo.estimate_amount?.display);
+                const estimateDate = textCell(wo.estimate_date?.display);
+                const invoice = textCell(wo.sales_invoice_amount?.display);
+                const invoiceDate = textCell(wo.sales_invoice_date?.display);
+                const approval = `<td class="marketing-approval-cell"><button type="button" class="marketing-approval-button" aria-label="Edit approval date for ${escapeHtml(wo.number_label)}" aria-haspopup="dialog" aria-controls="marketingApprovalEditor" aria-expanded="false"
+                    ${wo.approval_tooltip ? `data-approval-tooltip data-bs-title="${escapeHtml(wo.approval_tooltip)}"` : ''}>${escapeHtml(wo.approval_date?.display || '…')}</button></td>`;
+                const part = textCell(wo.part_number);
+                const description = textCell(wo.description);
+                const serial = textCell(wo.serial_number);
+                const rowStart = `<tr class="${wo.is_complete ? 'marketing-workorder-complete' : ''}" data-workorder-id="${Number(wo.id || 0)}">`;
+
+                if (state.workordersScope === allWorkordersTab) {
+                    const approved = Boolean(wo.approval_date?.iso);
+                    const filesWindowOpen = Number(state.activeWorkorderFiles?.workorderId || 0) === Number(wo.id || 0);
+                    const cells = {
+                        number, part, description, serial,
+                        customer: textCell(wo.customer_name),
+                        task: textCell(wo.task),
+                        received_date: textCell(wo.received_date?.display),
+                        terms: textCell(wo.terms),
+                        estimate,
+                        estimate_date: estimateDate,
+                        estimate_approval: `<td><span class="${approved ? 'text-success' : 'text-danger'}">${approved ? 'Y' : 'N'}</span></td>`,
+                        approval_date: approval,
+                        invoice,
+                        invoice_date: invoiceDate,
+                        ro: textCell(wo.ro_number),
+                        stage,
+                        stage_date: textCell(wo.stage_date?.display),
+                        ecd: textCell(wo.expected_completion_date?.display),
+                        files: `<td>
+                            <button class="btn btn-sm btn-outline-info marketing-files-cell-button js-marketing-files${filesWindowOpen ? ' is-window-open' : ''}" type="button" data-workorder-id="${Number(wo.id || 0)}" data-files-url="${escapeHtml(wo.urls.files)}" data-wo-label="${escapeHtml(wo.number_label)}" aria-controls="marketingMediaModal" aria-pressed="${filesWindowOpen ? 'true' : 'false'}" title="Manager and production files">
+                                <i class="bi bi-paperclip"></i> Files <span class="marketing-files-count${Number(wo.marketing_file_count) > 0 ? ' has-files' : ''}">${Number(wo.marketing_file_count || 0)}</span>
+                                <span class="marketing-files-unread"${Number(wo.marketing_unread_file_count) > 0 ? '' : ' hidden'}>${Number(wo.marketing_unread_file_count || 0)}</span>
+                            </button>
+                        </td>`,
+                    };
+                    const columns = workorderColumnOrder.map(key => hiddenWorkorderColumns.has(key)
+                        ? cells[key].replace('<td', '<td hidden')
+                        : cells[key]);
+                    return `${rowStart}${columns.join('')}</tr>`;
+                }
 
                 return `
-<tr class="${isComplete ? 'marketing-workorder-complete' : ''}" data-workorder-id="${Number(wo.id || 0)}">
-  <td><a href="${escapeHtml(wo.urls.open)}">${escapeHtml(wo.number_label)}</a></td>
-  <td>${escapeHtml(wo.status || '-')}</td>
-  <td>${escapeHtml(wo.ro_number || '-')}</td>
-  <td>${escapeHtml(wo.part_number || '-')}</td>
-  <td title="${escapeHtml(wo.description || '')}">${escapeHtml(wo.description || '-')}</td>
-  <td>${escapeHtml(wo.serial_number || '-')}</td>
-  <td>${escapeHtml(wo.task || '-')}</td>
-  <td>${escapeHtml(wo.terms || '-')}</td>
-  <td>${escapeHtml(wo.estimate_amount?.display || '-')}</td>
-  <td>${escapeHtml(wo.estimate_date?.display || '-')}</td>
-  <td>${escapeHtml(wo.approval_date?.display || '-')}</td>
-  <td>${escapeHtml(wo.sales_invoice_amount?.display || '-')}</td>
-  <td>${escapeHtml(wo.sales_invoice_date?.display || '-')}</td>
-  <td>${escapeHtml(wo.shipping_shipment_at?.display || '-')}</td>
-  <td>${escapeHtml(wo.shipping_awb_no || '-')}</td>
-  <td>
-    <button class="btn btn-sm btn-outline-info marketing-files-cell-button js-marketing-files${filesWindowOpen ? ' is-window-open' : ''}" type="button" data-workorder-id="${Number(wo.id || 0)}" data-files-url="${escapeHtml(wo.urls.files)}" data-wo-label="${escapeHtml(wo.number_label)}" aria-controls="marketingMediaModal" aria-pressed="${filesWindowOpen ? 'true' : 'false'}" title="Manager and production files">
-      <i class="bi bi-paperclip"></i> Files ${Number(wo.marketing_file_count || 0)}
-      ${Number(wo.marketing_unread_file_count || 0) > 0 ? `<span class="marketing-files-unread">${Number(wo.marketing_unread_file_count)}</span>` : ''}
-    </button>
-  </td>
+${rowStart}
+  ${number}${stage}${textCell(wo.ro_number)}${part}${description}${serial}${textCell(wo.task)}${textCell(wo.terms)}
+  ${estimate}${estimateDate}${approval}${invoice}${invoiceDate}${textCell(wo.shipping_shipment_at?.display)}${textCell(wo.shipping_awb_no)}
 </tr>`;
             }
 
             function workorderStatusRow(content, tone = 'muted') {
-                return `<tr><td colspan="${workordersColumnCount}" class="marketing-workorders-empty-cell text-${escapeHtml(tone)}"><span class="marketing-workorders-empty-content">${content}</span></td></tr>`;
+                const columnCount = [...workorderTable.tHead.rows[0].cells].filter(cell => !cell.hidden).length;
+                return `<tr><td colspan="${columnCount}" class="marketing-workorders-empty-cell text-${escapeHtml(tone)}"><span class="marketing-workorders-empty-content">${content}</span></td></tr>`;
             }
 
             function renderWorkorders(items, append = false) {
                 if (!append) {
-                    workordersRows.innerHTML = '';
+                    disposeApprovalTooltips(workordersRows);
                     state.workordersById.clear();
                 }
 
                 if (!items.length && !append) {
-                    const companyName = state.selectedCustomer?.name || 'this company';
-                    workordersRows.innerHTML = workorderStatusRow(`No workorders for ${escapeHtml(companyName)}. Files are attached to a specific WO; select a company with workorders to use Manager Files.`);
+                    const company = state.workordersScope === allWorkordersTab ? '' : state.selectedCustomer?.name;
+                    workordersRows.innerHTML = workorderStatusRow(company
+                        ? `No workorders for ${escapeHtml(company)}.`
+                        : 'No matching workorders.');
                     return;
                 }
 
                 items.forEach((wo) => state.workordersById.set(Number(wo.id), wo));
-                const html = items.map((wo) => renderWorkorderRow(wo)).join('');
+                const html = items.map(renderWorkorderRow).join('');
 
-                workordersRows.insertAdjacentHTML('beforeend', html);
+                if (append) {
+                    workordersRows.insertAdjacentHTML('beforeend', html);
+                } else {
+                    workordersRows.innerHTML = html;
+                }
             }
 
             function syncWorkorderSalesDatePlaceholderState() {
@@ -4471,14 +5609,16 @@
 
             function openWorkorderSalesModal(id) {
                 const wo = state.workordersById.get(Number(id));
-                if (!wo || !workorderSalesForm || !workorderSalesModalEl) return;
+                if (!wo || workorderSalesSubmit.disabled) return;
 
-                state.editingWorkorderId = Number(id);
+                state.editingWorkorder = wo;
                 workorderSalesTitle.textContent = `Edit ${wo.number_label || 'WO'}`;
                 workorderSalesForm.reset();
                 workorderSalesForm.elements.wo_terms.value = wo.terms || '';
                 workorderSalesForm.elements.wo_estimate_amount.value = wo.estimate_amount?.value || '';
                 setWorkorderSalesDateValue(workorderSalesForm.elements.estimate_date, wo.estimate_date?.display || '');
+                workorderSalesApprovalDate.dataset.originalDate = wo.approval_date?.display || '';
+                setWorkorderSalesDateValue(workorderSalesApprovalDate, wo.approval_date?.display);
                 workorderSalesForm.elements.sales_invoice_amount.value = wo.sales_invoice_amount?.value || '';
                 setWorkorderSalesDateValue(workorderSalesForm.elements.sales_invoice_date, wo.sales_invoice_date?.display || '');
                 setWorkorderSalesDateValue(workorderSalesForm.elements.shipping_shipment_at, wo.shipping_shipment_at?.display || '');
@@ -4487,104 +5627,357 @@
                 bootstrap.Modal.getOrCreateInstance(workorderSalesModalEl).show();
             }
 
+            const stageHistoryModal = document.getElementById('marketingStageHistoryModal');
+            const stageHistoryTitle = document.getElementById('marketingStageHistoryTitle');
+            const stageHistoryBody = document.getElementById('marketingStageHistoryBody');
+            let stageHistoryRequest = null;
+
+            async function openWorkorderStageHistory(cell) {
+                const wo = state.workordersById.get(Number(cell.closest('tr').dataset.workorderId));
+                if (!wo) return;
+
+                stageHistoryRequest?.abort();
+                const request = new AbortController();
+                stageHistoryRequest = request;
+                stageHistoryTitle.textContent = `${wo.number_label} · Work Stage history`;
+                stageHistoryBody.innerHTML = loadingHtml('Loading Work Stage history');
+                bootstrap.Modal.getOrCreateInstance(stageHistoryModal).show(cell);
+
+                try {
+                    const { items } = await requestJson(urlFor(routes.workorderStageHistory, wo.id), { signal: request.signal });
+                    if (request.signal.aborted) return;
+                    stageHistoryBody.innerHTML = items.length ? `
+                        <div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-0">
+                            <thead><tr><th scope="col">From</th><th scope="col">Work Stage</th><th scope="col">Date</th><th scope="col">Changed by</th></tr></thead>
+                            <tbody>${items.map(item => `<tr>
+                                <td>${escapeHtml(item.recorded_only ? '—' : item.from || 'No stage')}</td>
+                                <td>${escapeHtml(item.stage || 'No stage')}</td>
+                                <td>${escapeHtml([item.date, item.time].filter(Boolean).join(' ') || '—')}${item.recorded_only ? '<small class="d-block text-muted">Date on record</small>' : ''}</td>
+                                <td>${escapeHtml(item.author || '—')}</td>
+                            </tr>`).join('')}</tbody>
+                        </table></div>` : '<div class="text-muted">No Work Stage history recorded.</div>';
+                } catch (error) {
+                    if (request.signal.aborted) return;
+                    stageHistoryBody.textContent = error.message || 'Work Stage history could not be loaded.';
+                    notify(stageHistoryBody.textContent, 'error');
+                }
+            }
+
+            stageHistoryModal.addEventListener('hide.bs.modal', () => stageHistoryRequest?.abort());
+
             function replaceRenderedWorkorderRow(wo) {
                 state.workordersById.set(Number(wo.id), wo);
                 const row = workordersRows.querySelector(`tr[data-workorder-id="${Number(wo.id)}"]`);
                 if (row) {
+                    disposeApprovalTooltips(row);
                     row.outerHTML = renderWorkorderRow(wo);
+                }
+            }
+
+            function disposeApprovalTooltips(root) {
+                if (approvalTrigger && root.contains(approvalTrigger)) closeWorkorderApproval();
+                root.querySelectorAll('[data-approval-tooltip]').forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
+            }
+
+            function refreshEditedWorkorder(wo, editedScope) {
+                initialAllWorkorders = null;
+                if (!wo || (editedScope !== state.workordersScope && !state.workordersById.has(Number(wo.id)))) return;
+
+                const filters = currentWorkorderFilters();
+                const mutableFilters = ['q', 'stages', 'terms', 'estimate', 'estimate_date', 'approval_date', 'invoice', 'invoice_date', 'ship_date', 'awb'];
+                if (state.workordersLoading || mutableFilters.some(key => filters[`wo_${key}`])) {
+                    reloadWorkordersForFilterChange();
+                } else if (state.workordersById.has(Number(wo.id))) {
+                    replaceRenderedWorkorderRow(wo);
+                }
+            }
+
+            function confirmWorkorderApprovalClear(wo) {
+                return confirmMarketingAction({
+                    title: 'Clear approval date?',
+                    message: `Clear the approval date for ${wo.number_label}?`,
+                    okText: 'Clear date',
+                    danger: true,
+                });
+            }
+
+            function openWorkorderApproval(cell) {
+                const wo = state.workordersById.get(Number(cell.closest('tr').dataset.workorderId));
+                if (!wo || approvalSaving) return;
+
+                const button = cell.querySelector('button');
+                if (approvalTrigger === button) {
+                    closeWorkorderApproval(true);
+                    return;
+                }
+
+                closeWorkorderApproval();
+
+                bootstrap.Tooltip.getInstance(button)?.hide();
+                approvalTrigger = button;
+                approvalWorkorder = wo;
+                button.setAttribute('aria-expanded', 'true');
+                approvalTitle.textContent = `Approval Date · ${wo.number_label}`;
+                setWorkorderSalesDateValue(approvalInput, wo.approval_date?.display);
+                approvalClear.hidden = !wo.approval_date?.iso;
+                approvalEditor.hidden = false;
+                approvalPosition = window.Popper.createPopper(cell, approvalEditor, {
+                    strategy: 'fixed',
+                    placement: 'bottom-start',
+                    modifiers: [
+                        { name: 'offset', options: { offset: [0, 6] } },
+                        { name: 'flip', options: { padding: 8, fallbackPlacements: ['top-start', 'bottom-end', 'top-end', 'left-start', 'right-start'] } },
+                        { name: 'preventOverflow', options: { padding: 8, altAxis: true, tether: false } },
+                    ],
+                });
+                approvalEditor.focus({ preventScroll: true });
+            }
+
+            function closeWorkorderApproval(restoreFocus = false) {
+                if (!approvalTrigger) return;
+
+                const trigger = approvalTrigger;
+                approvalTrigger = null;
+                approvalWorkorder = null;
+                approvalEditor.hidden = true;
+                approvalPosition?.destroy();
+                approvalPosition = null;
+                trigger.setAttribute('aria-expanded', 'false');
+                if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+            }
+
+            function checkApprovalAnchor() {
+                if (!approvalTrigger) return;
+
+                const cell = approvalTrigger.closest('td');
+                if (!cell?.isConnected) {
+                    closeWorkorderApproval();
+                    return;
+                }
+                const anchor = cell.getBoundingClientRect();
+                const scrollBounds = workordersScroll.getBoundingClientRect();
+                const headerBottom = workordersScroll.querySelector('thead').getBoundingClientRect().bottom;
+                if (anchor.bottom <= headerBottom || anchor.top >= scrollBounds.bottom
+                    || anchor.right <= scrollBounds.left || anchor.left >= scrollBounds.right) {
+                    closeWorkorderApproval();
+                }
+            }
+
+            async function saveWorkorderApproval(date) {
+                const wo = approvalWorkorder;
+                if (!wo || approvalSaving) return;
+                const editedScope = state.workordersScope;
+
+                approvalSaving = true;
+                approvalSubmit.disabled = true;
+                approvalClear.disabled = true;
+                try {
+                    if (date === null && !await confirmWorkorderApprovalClear(wo)) return;
+
+                    const data = await requestJson(urlFor(routes.updateWorkorderApproval, wo.id), {
+                        method: 'PATCH',
+                        body: JSON.stringify({ approve_date: date }),
+                    });
+                    closeWorkorderApproval();
+                    refreshEditedWorkorder(data.workorder, editedScope);
+                    notify(date === null ? 'Approval date cleared' : 'Approval date saved');
+                } catch (error) {
+                    notify(error.message, 'error');
+                } finally {
+                    approvalSubmit.disabled = false;
+                    approvalClear.disabled = false;
+                    approvalSaving = false;
                 }
             }
 
             async function saveWorkorderSalesFields(event) {
                 event.preventDefault();
 
-                const id = state.editingWorkorderId;
-                if (!id || !workorderSalesForm) return;
+                const wo = state.editingWorkorder;
+                if (!wo || workorderSalesSubmit.disabled) return;
+                const editedScope = state.workordersScope;
 
+                const payload = formDataObject(workorderSalesForm);
+                const approvalDate = payload.approve_date?.trim() || '';
+                const originalApprovalDate = workorderSalesApprovalDate.dataset.originalDate;
+                if (approvalDate === originalApprovalDate) {
+                    delete payload.approve_date;
+                } else {
+                    payload.approve_date = approvalDate || null;
+                }
+
+                workorderSalesSubmit.disabled = true;
                 try {
-                    const data = await requestJson(urlFor(routes.updateWorkorderSalesFields, id), {
+                    if (payload.approve_date === null && !await confirmWorkorderApprovalClear(wo)) return;
+
+                    const data = await requestJson(urlFor(routes.updateWorkorderSalesFields, wo.id), {
                         method: 'PATCH',
-                        body: JSON.stringify(formDataObject(workorderSalesForm)),
+                        body: JSON.stringify(payload),
                     });
 
-                    if (data.workorder) {
-                        replaceRenderedWorkorderRow(data.workorder);
-                    }
-
                     bootstrap.Modal.getInstance(workorderSalesModalEl)?.hide();
+                    refreshEditedWorkorder(data.workorder, editedScope);
                     notify('WO fields saved');
                 } catch (error) {
                     notify(error.message, 'error');
                 } finally {
+                    workorderSalesSubmit.disabled = false;
                     window.safeHideSpinner?.();
                 }
             }
 
             async function loadWorkorders(reset = false) {
-                if (!state.selectedCustomer) return;
-                if (state.workordersLoading) {
-                    if (reset) state.workordersPendingReset = true;
-                    return;
-                }
+                const workordersScope = activeWorkordersScope();
+                if (workordersScope === null) return;
+                if (state.workordersLoading && !reset) return;
+                state.workordersRequestController?.abort();
+
+                const controller = new AbortController();
+                state.workordersRequestController = controller;
                 if (reset) {
                     state.workordersPage = 1;
                     state.workordersLoaded = false;
                     state.workordersHasMore = false;
-                    state.workordersById.clear();
-                    workordersRows.innerHTML = workorderStatusRow(loadingHtml('Loading'));
-                    if (workordersScroll) workordersScroll.scrollTop = 0;
                 }
 
                 state.workordersLoading = true;
+                workorderTable.setAttribute('aria-busy', 'true');
                 const requestSeq = ++state.workordersRequestSeq;
-                const filterRevision = state.workordersFilterRevision;
-                const customerId = state.selectedCustomer.id;
-                if (reset) {
-                    workordersMore.hidden = true;
-                } else {
+                const isCurrentRequest = () => requestSeq === state.workordersRequestSeq
+                    && workordersScope === state.workordersScope;
+                if (!reset) {
                     workordersMore.hidden = false;
                     workordersMore.innerHTML = loadingHtml('Loading');
                 }
 
+                let finishBusy;
                 try {
-                    const url = `${urlFor(routes.workorders, state.selectedCustomer.id)}?${queryString({
-                        ...currentWorkorderFilters(),
+                    const filters = currentWorkorderFilters();
+                    const endpoint = workordersScope === allWorkordersTab
+                        ? routes.allWorkorders
+                        : urlFor(routes.workorders, workordersScope);
+                    const url = `${endpoint}?${queryString({
+                        ...filters,
                         page: state.workordersPage,
-                        per_page: 20,
+                        per_page: workordersPageSize,
                     })}`;
-                    const data = await requestJson(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                    const isCurrentRequest = requestSeq === state.workordersRequestSeq
-                        && filterRevision === state.workordersFilterRevision
-                        && Number(customerId) === Number(state.selectedCustomer?.id);
-
-                    if (!isCurrentRequest) {
-                        return;
-                    }
+                    const useInitialPage = initialAllWorkorders && workordersScope === allWorkordersTab
+                        && reset && performance.now() < 30_000
+                        && Object.keys(filters).length === Object.keys(initialAllWorkorderFilters).length
+                        && Object.entries(filters).every(([key, value]) => String(value) === String(initialAllWorkorderFilters[key]));
+                    const initialPage = useInitialPage ? initialAllWorkorders : null;
+                    if (workordersScope === allWorkordersTab) initialAllWorkorders = null;
+                    if (reset && !initialPage) finishBusy = window.beginAppBusy?.();
+                    const data = initialPage ?? await requestJson(url, { signal: controller.signal });
+                    if (!isCurrentRequest()) return;
 
                     state.workordersHasMore = !!data.pagination?.has_more;
                     state.workordersPage = data.pagination?.next_page || state.workordersPage + 1;
                     state.workordersLoaded = true;
+                    workordersCount.textContent = data.pagination.total;
+                    workordersTotal.hidden = false;
                     workordersMore.hidden = !state.workordersHasMore;
-                    workordersMore.textContent = state.workordersHasMore ? 'Scroll for more' : '';
+                    workordersMore.innerHTML = state.workordersHasMore
+                        ? '<span class="d-none d-sm-inline">Scroll for more</span><span class="d-sm-none">More</span>'
+                        : '';
+                    const { scrollTop, scrollLeft } = workordersScroll;
                     renderWorkorders(data.items || [], !reset);
-                } catch (error) {
-                    const isCurrentRequest = requestSeq === state.workordersRequestSeq
-                        && filterRevision === state.workordersFilterRevision
-                        && Number(customerId) === Number(state.selectedCustomer?.id);
-
-                    if (isCurrentRequest) {
-                        workordersRows.innerHTML = workorderStatusRow(escapeHtml(error.message), 'danger');
+                    if (reset) {
+                        workordersScroll.scrollTop = scrollTop;
+                        workordersScroll.scrollLeft = scrollLeft;
                     }
-                } finally {
-                    if (requestSeq === state.workordersRequestSeq) {
-                        state.workordersLoading = false;
-
-                        if (state.workordersPendingReset) {
-                            state.workordersPendingReset = false;
-                            loadWorkorders(true);
+                    if (state.workordersHasMore) requestAnimationFrame(() => maybeLoadMoreWorkorders(0));
+                } catch (error) {
+                    if (error.name !== 'AbortError' && isCurrentRequest()) {
+                        workordersMore.hidden = true;
+                        if (state.workordersById.size) {
+                            notify(error.message, 'error');
+                        } else {
+                            workordersRows.innerHTML = workorderStatusRow(escapeHtml(error.message), 'danger');
                         }
                     }
+                } finally {
+                    finishBusy?.();
+                    if (requestSeq === state.workordersRequestSeq) {
+                        state.workordersLoading = false;
+                        state.workordersRequestController = null;
+                        workorderTable.removeAttribute('aria-busy');
+                    }
                 }
+            }
+
+            function maybeLoadMoreWorkorders(threshold) {
+                if (activeWorkordersScope() === null || !state.workordersLoaded || !state.workordersHasMore || state.workordersLoading) return;
+                if (!workordersScroll.clientHeight) return;
+
+                const remaining = workordersScroll.scrollHeight - workordersScroll.scrollTop - workordersScroll.clientHeight;
+                if (remaining <= threshold) loadWorkorders(false);
+            }
+
+            function initWorkorderEdgeScroll() {
+                let frame = 0;
+                let direction = 0;
+                let enteredAt = null;
+                let lastFrameAt = null;
+
+                function stop() {
+                    if (frame) cancelAnimationFrame(frame);
+                    frame = 0;
+                    direction = 0;
+                    enteredAt = null;
+                    lastFrameAt = null;
+                }
+
+                function scroll(now) {
+                    if (shell.inert || approvalTrigger || workordersScroll.scrollWidth <= workordersScroll.clientWidth
+                        || document.querySelector('.marketing-workorder-choice-menu.show, .modal.show, .flatpickr-calendar.open')) {
+                        stop();
+                        return;
+                    }
+
+                    enteredAt ??= now;
+                    if (now - enteredAt >= 180) {
+                        const elapsed = Math.min(now - lastFrameAt, 32);
+                        const previous = workordersScroll.scrollLeft;
+                        workordersScroll.scrollLeft += direction * Math.max(1, elapsed * .65);
+                        // A reserved scrollbar gutter can make the reported width exceed the actual scroll range.
+                        if (workordersScroll.scrollLeft === previous) {
+                            stop();
+                            return;
+                        }
+                    }
+                    lastFrameAt = now;
+                    frame = requestAnimationFrame(scroll);
+                }
+
+                shell.addEventListener('pointermove', (event) => {
+                    if (event.pointerType !== 'mouse' || event.buttons || !workordersScroll.clientWidth) {
+                        stop();
+                        return;
+                    }
+
+                    const bounds = workordersScroll.getBoundingClientRect();
+                    const left = bounds.left + workordersScroll.clientLeft;
+                    const right = left + workordersScroll.clientWidth;
+                    const top = bounds.top + workordersScroll.clientTop;
+                    const bottom = top + workordersScroll.clientHeight;
+                    if (event.clientY < top || event.clientY >= bottom) {
+                        stop();
+                        return;
+                    }
+
+                    const nextDirection = event.clientX <= left + 22 ? -1 : event.clientX >= right - 22 ? 1 : 0;
+                    if (nextDirection === direction) return;
+
+                    stop();
+                    if (!nextDirection) return;
+                    direction = nextDirection;
+                    frame = requestAnimationFrame(scroll);
+                });
+                shell.addEventListener('pointerleave', stop);
+                shell.addEventListener('pointerdown', stop);
+                window.addEventListener('blur', stop);
+                window.addEventListener('resize', stop);
             }
 
             function formatSalesMoney(value) {
@@ -4787,6 +6180,7 @@
 
                 if (state.salesReportLoading) return;
                 state.salesReportLoading = true;
+                const requestSeq = ++state.salesReportRequestSeq;
 
                 if (reset) {
                     state.salesReportLoaded = false;
@@ -4813,15 +6207,19 @@
                         url = `${urlFor(routes.salesReport, state.selectedCustomer.id)}?${queryString(params)}`;
                     }
                     const report = await requestJson(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+                    if (requestSeq !== state.salesReportRequestSeq) return;
                     renderSalesReport(report);
                     state.salesReportLoaded = true;
                 } catch (error) {
+                    if (requestSeq !== state.salesReportRequestSeq) return;
                     const colspan = salesReportColumnCount(mode);
                     salesReportRows.innerHTML = `<tr><td colspan="${colspan}" class="text-center text-danger py-4">${escapeHtml(error.message)}</td></tr>`;
                 } finally {
-                    state.salesReportLoading = false;
-                    salesReportRefresh && (salesReportRefresh.disabled = false);
-                    salesReportPrint && (salesReportPrint.disabled = false);
+                    if (requestSeq === state.salesReportRequestSeq) {
+                        state.salesReportLoading = false;
+                        salesReportRefresh && (salesReportRefresh.disabled = false);
+                        salesReportPrint && (salesReportPrint.disabled = false);
+                    }
                 }
             }
 
@@ -4869,19 +6267,43 @@
                 }).filter((group) => group.items.length);
             }
 
-            function renderPhotoModal(groups, groupName = 'marketing-media', target = marketingProductionImages) {
+            function marketingPhotoThumbnail(url, size) {
+                const thumbnail = new URL(url, window.location.href);
+                thumbnail.searchParams.set('size', size);
+                thumbnail.searchParams.set('preview', '2');
+                return thumbnail.href;
+            }
+
+            function applyMarketingFilePreviewSize(value) {
+                const size = marketingFilePreviewSteps.includes(Number(value)) ? Number(value) : 128;
+                marketingFilePreviewSize.value = String(marketingFilePreviewSteps.indexOf(size));
+                marketingFilePreviewSize.setAttribute('aria-valuetext', `${size}px`);
+                marketingFilePreviewSizeValue.value = `${size}px`;
+                mediaBody.style.setProperty('--marketing-file-preview-size', `${size}px`);
+                marketingManagerFilesList.querySelectorAll('[data-marketing-main-thumb]').forEach(image => {
+                    image.src = marketingPhotoThumbnail(image.dataset.marketingMainThumb, size);
+                });
+            }
+
+            function renderMarketingMainPhotos(workspace) {
+                const groups = workspace.photoGroups;
                 if (!groups.length) {
-                    target.innerHTML = '<div class="marketing-empty">No WO images</div>';
+                    marketingManagerFilesList.innerHTML = '<div class="marketing-empty">No photos in Main.</div>';
                     return;
                 }
 
-                target.innerHTML = groups.map((group) => `
+                const groupName = `marketing-${workspace.workorderId}-photos`;
+                const size = marketingFilePreviewSteps[Number(marketingFilePreviewSize.value)];
+                marketingManagerFilesList.innerHTML = groups.map(group => `
 <section class="marketing-media-group">
-  <h6 class="marketing-media-group-title">${escapeHtml(group.label)}</h6>
-  <div class="marketing-media-grid">${group.items.map((item) => `
-    <a class="marketing-media-thumb" href="${escapeHtml(item.big)}" data-fancybox="${escapeHtml(slugForAttribute(groupName))}-${escapeHtml(slugForAttribute(group.key || group.label))}" data-caption="${escapeHtml(item.label)}" title="${escapeHtml(item.label)}">
-      <img src="${escapeHtml(item.thumb || item.big)}" alt="${escapeHtml(item.label)}">
-    </a>`).join('')}</div>
+  <h6 class="marketing-media-group-title">${escapeHtml(group.label)} <span class="badge bg-secondary">${group.items.length}</span></h6>
+  <div class="marketing-media-grid">${group.items.map(item => {
+      const thumb = item.thumb || item.big;
+      return `<a class="marketing-media-thumb" href="${escapeHtml(item.big)}" data-fancybox="${groupName}-${escapeHtml(slugForAttribute(group.key))}"
+                 data-caption="${escapeHtml(item.label)}" title="${escapeHtml(item.label)}">
+        <img loading="lazy" src="${escapeHtml(marketingPhotoThumbnail(thumb, size))}" data-marketing-main-thumb="${escapeHtml(thumb)}" alt="${escapeHtml(item.label)}">
+      </a>`;
+  }).join('')}</div>
 </section>`).join('');
             }
 
@@ -4893,99 +6315,145 @@
                 return 'bi-file-earmark';
             }
 
-            function renderManagerFiles(files, isFiltered = false) {
-                marketingManagerFilesCount.textContent = String(files.length);
+            function renderManagerFiles(files, workspace) {
                 if (!files.length) {
-                    marketingManagerFilesList.innerHTML = `<div class="marketing-empty">${isFiltered ? 'No files in this category' : 'No manager files yet'}</div>`;
+                    marketingManagerFilesList.innerHTML = '<div class="marketing-empty">No files in this category.</div>';
                     return;
                 }
 
-                marketingManagerFilesList.innerHTML = files.map((file) => {
+                const previewGroup = `marketing-manager-${workspace.workorderId}`;
+                marketingManagerFilesList.innerHTML = `<div class="marketing-file-gallery-grid">${files.map(file => {
                     const recipients = (file.recipients || []).join(', ');
-                    const comment = file.comment ? ` · ${file.comment}` : '';
-                    const recipientSummary = recipients ? ` · ${recipients}` : '';
-                    const fullSummary = `${file.display_name} · ${file.category_label} · ${file.size_label} · ${file.uploader_name} · ${file.uploaded_at}${comment} · ${file.notification_label}${recipientSummary}`;
-                    const mimeType = String(file.mime_type || '');
-                    const previewGroup = `marketing-manager-${Number(state.activeWorkorderFiles?.workorderId || 0)}`;
-                    let previewButton = '';
-                    if (file.is_previewable && mimeType.startsWith('image/')) {
-                        previewButton = `<a class="btn btn-sm btn-outline-info" href="${escapeHtml(file.urls.preview)}" data-fancybox="${previewGroup}-images" data-type="image" data-caption="${escapeHtml(file.display_name)}" title="Preview image"><i class="bi bi-eye"></i></a>`;
-                    } else if (file.is_previewable && mimeType === 'application/pdf') {
-                        previewButton = `<a class="btn btn-sm btn-outline-info" href="${escapeHtml(file.urls.preview)}" data-fancybox="${previewGroup}-pdfs" data-type="iframe" data-options='{"iframe":{"preload":false,"css":{"width":"90vw","height":"85vh"}}}' data-caption="${escapeHtml(file.display_name)}" title="Preview PDF"><i class="bi bi-eye"></i></a>`;
-                    } else if (file.is_previewable) {
-                        previewButton = `<a class="btn btn-sm btn-outline-info" href="${escapeHtml(file.urls.preview)}" target="_blank" rel="noopener" title="Preview"><i class="bi bi-eye"></i></a>`;
-                    }
+                    const name = escapeHtml(file.display_name);
+                    const previewUrl = escapeHtml(file.urls.preview);
+                    const downloadUrl = escapeHtml(file.urls.download);
+                    const fileInfo = [file.category_label, file.size_label, file.uploader_name, file.uploaded_at, file.comment, file.notification_label, recipients]
+                        .filter(Boolean).join(' · ');
+                    const image = String(file.mime_type).startsWith('image/') && file.is_previewable;
+                    const pdf = file.mime_type === 'application/pdf' && file.is_previewable;
+                    let previewAttrs = '';
+                    if (image) previewAttrs = `data-fancybox="${previewGroup}-images" data-type="image" data-caption="${name}"`;
+                    else if (pdf) previewAttrs = `data-fancybox="${previewGroup}-pdfs" data-type="iframe" data-options='{"iframe":{"preload":false,"css":{"width":"90vw","height":"85vh"}}}' data-caption="${name}"`;
+                    else if (file.is_previewable) previewAttrs = 'target="_blank" rel="noopener"';
+
                     return `
 <article class="marketing-file-item" data-marketing-file-id="${Number(file.id)}">
-  <div class="marketing-file-summary" title="${escapeHtml(fullSummary)}">
-    <i class="bi ${marketingFileIcon(file.mime_type)} me-1"></i><span class="marketing-file-name">${escapeHtml(file.display_name)}</span><span class="marketing-file-meta"> · ${escapeHtml(file.category_label)} · ${escapeHtml(file.size_label)} · ${escapeHtml(file.uploader_name)} · ${escapeHtml(file.uploaded_at)}</span>${file.comment ? `<span class="marketing-file-comment"> · ${escapeHtml(file.comment)}</span>` : ''}<span class="marketing-file-recipients"> · <i class="bi bi-bell"></i> ${escapeHtml(file.notification_label)}${recipients ? ` · ${escapeHtml(recipients)}` : ''}</span>
+  <a class="marketing-file-preview" href="${file.is_previewable ? previewUrl : downloadUrl}" ${previewAttrs}
+     aria-label="${file.is_previewable ? 'Preview' : 'Download'} ${name}">
+    ${image ? `<img loading="lazy" src="${previewUrl}" alt="">` : `<i class="bi ${marketingFileIcon(file.mime_type)}" aria-hidden="true"></i>`}
+  </a>
+  <div class="marketing-file-summary" title="${escapeHtml(fileInfo)}">
+    <span class="marketing-file-name" title="${name}">${name}</span>
+    <span class="text-muted">${escapeHtml(file.size_label)} · ${escapeHtml(file.uploader_name)}</span>
+    <span class="text-muted">${escapeHtml(file.uploaded_at)}</span>
+    <span class="text-muted">${escapeHtml(file.notification_label)}${recipients ? ` · ${escapeHtml(recipients)}` : ''}</span>
+    ${file.comment ? `<span>${escapeHtml(file.comment)}</span>` : ''}
   </div>
   <div class="marketing-file-actions">
-    ${previewButton}
-    <a class="btn btn-sm btn-outline-primary" href="${escapeHtml(file.urls.download)}" title="Download"><i class="bi bi-download"></i></a>
-    ${file.can_delete ? `<button class="btn btn-sm btn-outline-danger js-marketing-file-delete" type="button" data-delete-url="${escapeHtml(file.urls.delete)}" data-file-name="${escapeHtml(file.display_name)}" title="Delete"><i class="bi bi-trash"></i></button>` : ''}
+    <a class="btn btn-sm btn-outline-primary" href="${downloadUrl}" title="Download" aria-label="Download ${name}"><i class="bi bi-download"></i></a>
+    ${file.can_delete ? `<button class="btn btn-sm btn-outline-danger js-marketing-file-delete" type="button" data-delete-url="${escapeHtml(file.urls.delete)}" data-file-name="${name}" title="Delete" aria-label="Delete ${name}"><i class="bi bi-trash"></i></button>` : ''}
   </div>
 </article>`;
-                }).join('');
+                }).join('')}</div>`;
+            }
+
+            function updateMarketingFileCategoryCounts(workspace) {
+                const counts = new Map();
+                for (const file of workspace.managerFiles) {
+                    counts.set(file.category, (counts.get(file.category) || 0) + 1);
+                }
+                counts.set('main_photos', workspace.mainPhotoCount);
+                marketingFileCategory.querySelectorAll('[data-file-category-label]').forEach(option => {
+                    option.textContent = workspace.uploadUrl
+                        ? `${option.dataset.fileCategoryLabel} (${counts.get(option.value) || 0})`
+                        : option.dataset.fileCategoryLabel;
+                });
             }
 
             function applyManagerFileCategoryFilter() {
-                const category = String(marketingFileCategory?.value || '');
-                const files = Array.isArray(state.managerFiles) ? state.managerFiles : [];
-                const filteredFiles = category === ''
-                    ? files
-                    : files.filter((file) => String(file.category || '') === category);
+                const workspace = state.activeWorkorderFiles;
+                if (!workspace) return;
 
-                renderManagerFiles(filteredFiles, category !== '');
+                const category = marketingFileCategory.value;
+                if (workspace.error) {
+                    marketingManagerFilesList.innerHTML = `<div class="marketing-empty text-danger">${escapeHtml(workspace.error)}</div>`;
+                } else if (!category) {
+                    marketingManagerFilesList.innerHTML = '<div class="marketing-empty">Choose a category to view files.</div>';
+                } else if (!workspace.uploadUrl) {
+                    marketingManagerFilesList.innerHTML = `<div class="marketing-empty">${loadingHtml('Loading')}</div>`;
+                } else if (category === 'main_photos') {
+                    if (workspace.photoGroups) renderMarketingMainPhotos(workspace);
+                    else loadMarketingMainPhotos(workspace);
+                } else {
+                    renderManagerFiles(workspace.managerFiles.filter(file => file.category === category), workspace);
+                }
             }
 
-            function updateWorkorderFileSummary(summary) {
-                const workorderId = Number(state.activeWorkorderFiles?.workorderId || 0);
-                const workorder = state.workordersById.get(workorderId);
-                if (!workorder) return;
+            function updateWorkorderFileSummary(workspace, summary) {
+                const workorder = state.workordersById.get(workspace.workorderId);
+                if (!workorder || !summary) return;
 
-                workorder.marketing_file_count = Number(summary?.manager_count || 0);
-                workorder.marketing_unread_file_count = Number(summary?.unread_count || 0);
-                replaceRenderedWorkorderRow(workorder);
+                const count = Number(summary.manager_count || 0);
+                const unreadCount = Number(summary.unread_count || 0);
+                workorder.marketing_file_count = count;
+                workorder.marketing_unread_file_count = unreadCount;
+
+                const button = workordersRows.querySelector(`.js-marketing-files[data-workorder-id="${workspace.workorderId}"]`);
+                if (!button) return;
+
+                const countLabel = button.querySelector('.marketing-files-count');
+                countLabel.textContent = String(count);
+                countLabel.classList.toggle('has-files', count > 0);
+
+                const unreadLabel = button.querySelector('.marketing-files-unread');
+                unreadLabel.textContent = String(unreadCount);
+                unreadLabel.hidden = unreadCount === 0;
             }
 
-            async function loadProductionFiles(data) {
-                const summary = data.summary || {};
-                marketingProductionImagesCount.textContent = String(Number(summary.production_image_count || 0));
-                marketingProductionImages.innerHTML = `<div class="text-center text-muted py-3">${loadingHtml('Loading')}</div>`;
-
-                if (Number(summary.production_image_count || 0) < 1) {
-                    renderPhotoModal([], `marketing-${data.workorder.number_label}-photos`);
+            async function loadMarketingMainPhotos(workspace) {
+                if (!workspace.mainPhotoCount) {
+                    workspace.photoGroups = [];
+                    renderMarketingMainPhotos(workspace);
                     return;
                 }
-
+                marketingManagerFilesList.innerHTML = `<div class="marketing-empty">${loadingHtml('Loading photos')}</div>`;
+                if (workspace.photosLoading) return;
+                workspace.photosLoading = true;
                 try {
-                    const photos = await requestJson(data.production.photos_url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                    renderPhotoModal(normalizePhotoPayload(photos), `marketing-${data.workorder.number_label}-photos`);
+                    const photos = await requestJson(workspace.photosUrl);
+                    workspace.photoGroups = normalizePhotoPayload(photos);
+                    workspace.mainPhotoCount = workspace.photoGroups.reduce((count, group) => count + group.items.length, 0);
+                    if (state.activeWorkorderFiles !== workspace) return;
+                    updateMarketingFileCategoryCounts(workspace);
+                    if (marketingFileCategory.value === 'main_photos') renderMarketingMainPhotos(workspace);
                 } catch (error) {
-                    marketingProductionImages.innerHTML = `<div class="text-danger small">${escapeHtml(error.message || 'Images could not be loaded.')}</div>`;
+                    if (state.activeWorkorderFiles === workspace && marketingFileCategory.value === 'main_photos') {
+                        marketingManagerFilesList.innerHTML = `<div class="marketing-empty text-danger">${escapeHtml(error.message || 'Photos could not be loaded.')}</div>`;
+                    }
+                } finally {
+                    workspace.photosLoading = false;
                 }
             }
 
-            function renderFilesWorkspace(data, loadProduction = true) {
-                state.activeWorkorderFiles = {
-                    ...(state.activeWorkorderFiles || {}),
-                    workorderId: Number(data.workorder.id),
-                    uploadUrl: data.urls.upload,
-                    filesUrl: state.activeWorkorderFiles?.filesUrl || '',
-                };
-                marketingFileUploadForm.action = data.urls.upload;
-                state.managerFiles = Array.isArray(data.manager_files) ? data.manager_files : [];
+            function renderFilesWorkspace(data, workspace) {
+                if (state.activeWorkorderFiles !== workspace) return;
+                workspace.uploadUrl = data.urls.upload;
+                workspace.notifyUrl = data.urls.notify;
+                workspace.managerFiles = Array.isArray(data.manager_files) ? data.manager_files : [];
+                const knownIds = new Set(workspace.managerFiles.map(file => file.id));
+                marketingUploadedFiles = marketingUploadedFiles.filter(file => knownIds.has(file.id));
+                workspace.photosUrl = data.production?.photos_url;
+                if (!workspace.photoGroups) workspace.mainPhotoCount = Number(data.summary?.production_image_count || 0);
+                updateMarketingFileCategoryCounts(workspace);
+                updateWorkorderFileSummary(workspace, data.summary);
                 applyManagerFileCategoryFilter();
-                updateWorkorderFileSummary(data.summary || {});
-                if (loadProduction) loadProductionFiles(data);
+                syncMarketingFileBatch();
+                syncMarketingFileNotifications();
             }
 
-            async function reloadActiveWorkorderFiles(loadProduction = false) {
-                const url = state.activeWorkorderFiles?.filesUrl;
-                if (!url) return;
-                const data = await requestJson(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                renderFilesWorkspace(data, loadProduction);
+            async function reloadActiveWorkorderFiles(workspace) {
+                const data = await requestJson(workspace.filesUrl);
+                renderFilesWorkspace(data, workspace);
             }
 
             const marketingFileUploadRules = {
@@ -4999,49 +6467,102 @@
                 if (files.length < 1) return 'Choose at least one file.';
                 if (files.length > marketingFileUploadRules.maxFiles) return 'Choose no more than 10 files.';
 
-                const unsupported = files.find((file) => {
-                    const extension = String(file.name || '').split('.').pop().toLowerCase();
-                    return !marketingFileUploadRules.extensions.has(extension);
-                });
+                const unsupported = files.find(file => !marketingFileUploadRules.extensions.has(file.name.split('.').pop().toLowerCase()));
                 if (unsupported) return `${unsupported.name}: this file type is not accepted.`;
 
-                const tooLarge = files.find((file) => Number(file.size || 0) > marketingFileUploadRules.maxBytes);
-                if (tooLarge) return `${tooLarge.name}: the file is larger than 10 MB.`;
-
-                return '';
+                const tooLarge = files.find(file => file.size > marketingFileUploadRules.maxBytes);
+                return tooLarge ? `${tooLarge.name}: the file is larger than 10 MB.` : '';
             }
 
-            function syncMarketingFileDropzone() {
-                if (!marketingFileInput || !marketingFileDropzone || !marketingFileDropzoneStatus) return;
-                const files = Array.from(marketingFileInput.files || []);
-                marketingFileDropzone.classList.toggle('has-files', files.length > 0);
-                marketingFileDropzoneStatus.textContent = files.length === 0
-                    ? 'Up to 10 files, 10 MB each. PDF, images, Word, Excel, CSV or TXT.'
-                    : files.length === 1
-                        ? files[0].name
-                        : `${files.length} files selected: ${files.slice(0, 3).map((file) => file.name).join(', ')}${files.length > 3 ? '…' : ''}`;
+            function refreshMarketingFileRecipients() {
+                const search = marketingFileRecipientSearch.value.trim().toLowerCase();
+                let visible = 0;
+                let selected = 0;
+                marketingFileRecipients.querySelectorAll('.marketing-file-recipient').forEach(label => {
+                    label.hidden = !label.textContent.toLowerCase().includes(search);
+                    if (!label.hidden) visible++;
+                    if (label.querySelector('input').checked) selected++;
+                });
+                marketingFileNoRecipients.hidden = visible > 0;
+                marketingFileRecipientCount.textContent = selected ? `(${selected})` : '';
+                marketingFileSendEmail.disabled = selected === 0;
+                if (!selected) marketingFileSendEmail.checked = false;
+                marketingNotifyFiles.disabled = !selected || !state.activeWorkorderFiles?.notifyUrl;
             }
 
-            function clearMarketingFileDragState() {
-                marketingFileDragDepth = 0;
-                marketingFileDropzone?.classList.remove('is-dragover');
+            function renderMarketingFileNames(element, names) {
+                element.replaceChildren(...names.map(name => {
+                    const item = document.createElement('li');
+                    item.textContent = name;
+                    return item;
+                }));
             }
 
-            function acceptMarketingDroppedFiles(fileList) {
-                if (!marketingFileInput) return;
-                const files = Array.from(fileList || []);
+            function syncMarketingFileBatch() {
+                const workspace = state.activeWorkorderFiles;
+                const count = marketingPendingFiles.length;
+                marketingFileCategoryPrompt.hidden = !count || !!workspace?.saving;
+                marketingRetryFileBatch.hidden = !workspace?.uploadFailed;
+                marketingFileDropzone.classList.toggle('has-files', count > 0);
+                marketingPendingFileCount.textContent = String(count);
+                marketingFileDropzoneStatus.textContent = workspace?.saving
+                    ? 'Uploading files…'
+                    : count ? `${count} ${count === 1 ? 'file' : 'files'} waiting to upload.`
+                    : 'Up to 10 files, 10 MB each. PDF, images, Word, Excel, CSV or TXT.';
+                renderMarketingFileNames(marketingPendingFileNames, marketingPendingFiles.map(file => file.name));
+                marketingFileUploadForm.elements.display_name.disabled = count > 1;
+            }
+
+            function resetMarketingFileBatch() {
+                marketingPendingFiles = [];
+                marketingFileInput.value = '';
+                marketingFileUploadForm.reset();
+                marketingFileUploadForm.querySelector('details').open = false;
+                if (state.activeWorkorderFiles) state.activeWorkorderFiles.uploadFailed = false;
+                syncMarketingFileBatch();
+            }
+
+            function syncMarketingFileNotifications() {
+                marketingFileNotifyForm.hidden = marketingUploadedFiles.length === 0;
+                marketingUploadedFileCount.textContent = String(marketingUploadedFiles.length);
+                renderMarketingFileNames(marketingUploadedFileNames, marketingUploadedFiles.map(file => file.display_name));
+                refreshMarketingFileRecipients();
+            }
+
+            function resetMarketingFileNotifications() {
+                marketingUploadedFiles = [];
+                marketingFileNotifyForm.reset();
+                syncMarketingFileNotifications();
+            }
+
+            function marketingFilesBusy(workspace) {
+                return workspace?.saving || workspace?.notifying || workspace?.deleting;
+            }
+
+            function stageMarketingFiles(fileList) {
+                const workspace = state.activeWorkorderFiles;
+                if (!workspace || marketingFilesBusy(workspace) || !fileList?.length) return;
+                const firstBatch = marketingPendingFiles.length === 0;
+                const files = [...marketingPendingFiles, ...fileList];
                 const error = marketingFileValidationError(files);
                 if (error) {
                     notify(error, 'error');
                     return;
                 }
 
-                try {
-                    marketingFileInput.files = fileList;
-                    syncMarketingFileDropzone();
-                } catch (error) {
-                    notify('These files could not be added. Click the upload area and choose them instead.', 'error');
+                marketingPendingFiles = files;
+                if (firstBatch && marketingFileCategory.value !== 'main_photos') {
+                    marketingUploadCategory.value = marketingFileCategory.value;
                 }
+                syncMarketingFileBatch();
+                marketingFilesContent.scrollTop = 0;
+                if (marketingUploadCategory.value) uploadMarketingFiles();
+                else if (firstBatch) marketingUploadCategory.focus({ preventScroll: true });
+            }
+
+            function clearMarketingFileDragState() {
+                marketingFileDragDepth = 0;
+                marketingFileDropzone.classList.remove('is-dragover');
             }
 
             function isMarketingFileDrag(event) {
@@ -5145,98 +6666,311 @@
                 positionMarketingMediaDialog(rect.left, rect.top);
             }
 
-            async function openWorkorderFiles(button) {
+            async function openWorkorderFiles(button, linkedCategory = '') {
                 const url = button.dataset.filesUrl;
                 const woLabel = button.dataset.woLabel || 'WO';
                 const workorderId = Number(button.dataset.workorderId || 0);
                 if (!url || !workorderId) return;
 
-                state.activeWorkorderFiles = { workorderId, filesUrl: url, uploadUrl: '' };
+                const workspace = { workorderId, filesUrl: url, uploadUrl: '', managerFiles: [], photoGroups: null };
+                state.activeWorkorderFiles = workspace;
                 syncMarketingFilesWindowButton();
                 mediaWoNumber.textContent = woLabel;
-                marketingFileUploadForm.reset();
-                syncMarketingFileDropzone();
-                marketingManagerFilesList.innerHTML = `<div class="text-center text-muted py-4">${loadingHtml('Loading')}</div>`;
-                marketingProductionImages.innerHTML = `<div class="text-center text-muted py-3">${loadingHtml('Loading')}</div>`;
+                const categoryExists = [...marketingFileCategory.options].some(option => option.value === linkedCategory);
+                marketingFileCategory.value = categoryExists ? linkedCategory : '';
+                marketingFilesContent.scrollTop = 0;
+                resetMarketingFileBatch();
+                resetMarketingFileNotifications();
+                updateMarketingFileCategoryCounts(workspace);
+                applyManagerFileCategoryFilter();
                 bootstrap.Modal.getOrCreateInstance(mediaModalEl).show();
 
                 try {
-                    const data = await requestJson(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-                    renderFilesWorkspace(data, true);
+                    await reloadActiveWorkorderFiles(workspace);
+                    if (state.activeWorkorderFiles === workspace) uploadMarketingFiles();
                 } catch (error) {
-                    marketingManagerFilesList.innerHTML = `<div class="text-danger py-4">${escapeHtml(error.message)}</div>`;
+                    if (state.activeWorkorderFiles !== workspace) return;
+                    workspace.error = error.message;
+                    applyManagerFileCategoryFilter();
                 }
             }
 
-            async function uploadMarketingFiles(event) {
-                event.preventDefault();
-                const uploadUrl = state.activeWorkorderFiles?.uploadUrl || marketingFileUploadForm.action;
-                if (!uploadUrl) return;
+            async function uploadMarketingFiles() {
+                const workspace = state.activeWorkorderFiles;
+                const selectedCategory = marketingUploadCategory.value;
+                if (!workspace?.uploadUrl || marketingFilesBusy(workspace)
+                    || !selectedCategory || !marketingPendingFiles.length) return;
 
-                if (!marketingFileCategory?.value) {
-                    notify('Select a category for the files before uploading.', 'error');
-                    marketingFileCategory?.focus();
-                    return;
-                }
-
-                const validationError = marketingFileValidationError(Array.from(marketingFileInput?.files || []));
-                if (validationError) {
-                    notify(validationError, 'error');
-                    return;
-                }
-
-                const button = marketingFileUploadForm.querySelector('[data-marketing-file-upload]');
-                const originalHtml = button.innerHTML;
-                const selectedCategory = marketingFileCategory.value;
-                button.disabled = true;
-                button.innerHTML = `<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Uploading`;
+                const formData = new FormData(marketingFileUploadForm);
+                const count = marketingPendingFiles.length;
+                marketingPendingFiles.forEach(file => formData.append('files[]', file));
+                workspace.saving = true;
+                workspace.uploadFailed = false;
+                marketingFileUploadForm.inert = true;
+                marketingFileNotifyForm.inert = true;
+                marketingFileInput.disabled = true;
+                syncMarketingFileBatch();
 
                 try {
-                    const data = await requestFormData(uploadUrl, new FormData(marketingFileUploadForm));
-                    marketingFileUploadForm.reset();
+                    const data = await requestFormData(workspace.uploadUrl, formData);
+                    if (state.activeWorkorderFiles !== workspace) return;
+                    const uploadedIds = new Set(data.uploaded_file_ids || []);
+                    marketingUploadedFiles.push(...data.manager_files.filter(file => uploadedIds.has(file.id)));
+                    resetMarketingFileBatch();
                     marketingFileCategory.value = selectedCategory;
-                    syncMarketingFileDropzone();
-                    renderFilesWorkspace(data, false);
-                    notify('File uploaded');
+                    renderFilesWorkspace(data, workspace);
+                    marketingFilesContent.scrollTop = 0;
+                    notify(count === 1 ? 'File uploaded' : `${count} files uploaded`);
+                } catch (error) {
+                    workspace.uploadFailed = true;
+                    notify(error.message, 'error');
+                } finally {
+                    workspace.saving = false;
+                    if (state.activeWorkorderFiles === workspace) {
+                        marketingFileUploadForm.inert = false;
+                        marketingFileNotifyForm.inert = false;
+                        marketingFileInput.disabled = false;
+                        syncMarketingFileBatch();
+                    }
+                }
+            }
+
+            async function notifyMarketingFileRecipients(event) {
+                event.preventDefault();
+                const workspace = state.activeWorkorderFiles;
+                if (!workspace?.notifyUrl || marketingFilesBusy(workspace) || !marketingUploadedFiles.length) return;
+
+                const formData = new FormData(marketingFileNotifyForm);
+                const recipients = formData.getAll('recipient_ids[]');
+                if (!recipients.length) return;
+                const fileIds = marketingUploadedFiles.slice(0, 100).map(file => file.id);
+                workspace.notifying = true;
+                marketingFileNotifyForm.inert = true;
+                marketingFileInput.disabled = true;
+                marketingNotifyFiles.textContent = 'Notifying…';
+
+                try {
+                    const data = await requestJson(workspace.notifyUrl, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            file_ids: fileIds,
+                            recipient_ids: recipients,
+                            send_email: formData.has('send_email'),
+                        }),
+                    });
+                    if (state.activeWorkorderFiles !== workspace) return;
+                    marketingUploadedFiles = marketingUploadedFiles.slice(fileIds.length);
+                    if (!marketingUploadedFiles.length) resetMarketingFileNotifications();
+                    renderFilesWorkspace(data, workspace);
+                    notify('Recipients notified');
                 } catch (error) {
                     notify(error.message, 'error');
                 } finally {
-                    button.disabled = false;
-                    button.innerHTML = originalHtml;
+                    workspace.notifying = false;
+                    if (state.activeWorkorderFiles === workspace) {
+                        marketingFileNotifyForm.inert = false;
+                        marketingFileInput.disabled = false;
+                        marketingNotifyFiles.textContent = 'Notify';
+                    }
                 }
+            }
+
+            function activeWorkordersScope() {
+                if (state.activeTab === allWorkordersTab) return allWorkordersTab;
+                return state.activeTab === 'workorders' ? state.selectedId : null;
+            }
+
+            function mountWorkorders(scope) {
+                if (scope === null || state.workordersScope === scope) return;
+
+                const allCompanies = scope === allWorkordersTab;
+                workorderColumnsButton.hidden = !allCompanies;
+                const filters = state.workordersScope === null && initialWorkorderSearch
+                    ? { wo_q: initialWorkorderSearch }
+                    : savedWorkorderFilters[workorderFilterView(scope)];
+
+                disposeApprovalTooltips(workordersRows);
+                state.workordersRequestController?.abort();
+                state.workordersRequestController = null;
+                state.workordersScope = scope;
+                state.workordersLoaded = false;
+                state.workordersLoading = false;
+                state.workordersHasMore = false;
+                state.workordersRequestSeq += 1;
+                state.workordersById.clear();
+                workorderTable.removeAttribute('aria-busy');
+
+                const head = allCompanies ? allWorkordersHead : customerWorkordersHead;
+                if (workorderTable.tHead !== head) workorderTable.tHead.replaceWith(head);
+                const pane = allCompanies ? allWorkordersPane : workordersPane;
+                if (workordersSection.parentElement !== pane) pane.prepend(workordersSection);
+                workordersRows.innerHTML = workorderStatusRow(loadingHtml('Loading'));
+                workordersTotal.hidden = true;
+                workordersMore.hidden = true;
+                workordersScroll.scrollLeft = 0;
+                applyWorkorderFilters(filters);
+                window.initProjectDatePickers?.(workordersSection);
+                updateWorkorderFilterStates();
+            }
+
+            function renderActiveCustomerPane() {
+                const allCompanies = state.activeTab === allWorkordersTab;
+                if (!allCompanies) closeWorkorderApproval();
+                detail.hidden = allCompanies;
+                allWorkordersPane.hidden = !allCompanies;
+                detailBody.classList.toggle('is-workorders', !allCompanies && state.customerTab === 'workorders' && !detailTabs.hidden);
+                detailBody.querySelectorAll('.marketing-pane').forEach((pane) => {
+                    pane.classList.toggle('is-active', !detailTabs.hidden && pane.dataset.pane === state.customerTab);
+                });
+                detailTabs.querySelectorAll('.marketing-tab').forEach((btn) => {
+                    const active = btn.dataset.tab === state.customerTab;
+                    btn.classList.toggle('is-active', active);
+                    btn.setAttribute('aria-selected', String(active));
+                });
+                mountWorkorders(activeWorkordersScope());
+                renderSalesNavigation();
+            }
+
+            function renderSalesNavigation() {
+                const activeButton = state.activeTab === allWorkordersTab ? workordersButton : customersButton;
+                [workordersButton, customersButton].forEach((button) => {
+                    const active = button === activeButton && !companyInfoOpen;
+                    button.classList.toggle('is-active', active);
+                    button.setAttribute('aria-pressed', String(active));
+                });
+            }
+
+            function renderCustomerDetails() {
+                const showCustomer = Boolean(state.selectedCustomer);
+                detailTabs.hidden = !showCustomer;
+                companyInfoEmpty.hidden = showCustomer;
+                renderActiveCustomerPane();
+            }
+
+            function syncCustomerInteraction() {
+                shell.inert = !companyInfoViewport.hidden;
+                detailBody.inert = state.switchingCustomer;
+            }
+
+            function setCompanyInfoVisible(visible) {
+                companyInfoOpen = visible;
+                companyInfoButton.setAttribute('aria-expanded', String(visible));
+                companyInfoButton.classList.toggle('is-active', visible);
+                if (!visible && companyInfoPanel.contains(document.activeElement)) {
+                    companyInfoButton.focus({ preventScroll: true });
+                }
+                if (visible) closeWorkorderApproval();
+                companyInfoPanel.inert = !visible;
+                companyInfoViewport.hidden = !visible;
+                renderSalesNavigation();
+                syncCustomerInteraction();
+            }
+
+            function loadActiveCustomerTab() {
+                if (activeWorkordersScope() !== null && !state.workordersLoaded && !state.workordersLoading) {
+                    return loadWorkorders(true);
+                }
+                if (!state.selectedCustomer) return;
+                if (state.activeTab === 'sales_report' && !state.salesReportLoaded) {
+                    return loadSalesReport(true);
+                }
+            }
+
+            function syncSalesTabUrl(tab = state.activeTab) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('tab', tab);
+                if (tab === companyInfoTab) {
+                    url.searchParams.delete('files');
+                    url.searchParams.delete('file_category');
+                }
+                window.history.replaceState({}, '', url.toString());
+            }
+
+            let salesTabSave = Promise.resolve();
+            function saveSalesTabs(preferences) {
+                salesTabSave = salesTabSave.then(() => Promise.all(Object.entries(preferences).map(([key, value]) =>
+                    window.UserUiSettings?.set(scope, key, value, { keepalive: true, spinner: false })
+                ))).catch(() => {});
+            }
+
+            function saveCompanyInfoSelection(visible) {
+                syncSalesTabUrl(visible ? companyInfoTab : state.activeTab);
+                saveSalesTabs({ [tabKey]: state.activeTab, [companyInfoOpenKey]: visible });
+            }
+
+            async function showActiveSection({ showOverview = false, persist = true } = {}) {
+                if (showOverview) await switchTab(defaultTab, persist, { skipUnsavedCheck: true });
+                const wasOpen = companyInfoOpen;
+                setCompanyInfoVisible(false);
+                if (persist && wasOpen) saveCompanyInfoSelection(false);
+                await loadActiveCustomerTab();
             }
 
             async function switchTab(tab, persist = true, options = {}) {
-                if (!allowedTabs.includes(tab)) tab = 'overview';
+                if (!allowedTabs.includes(tab)) tab = defaultTab;
                 if (tab === state.activeTab) return true;
-                if (!options.skipUnsavedCheck && !(await confirmDiscardUnsavedChanges())) return false;
+                if (!options.skipUnsavedCheck && hasUnsavedChanges()) {
+                    if (!(await confirmDiscardUnsavedChanges())) return false;
+                    renderDetail();
+                }
 
                 state.activeTab = tab;
-                document.querySelectorAll('.marketing-tab').forEach((btn) => {
-                    const active = btn.dataset.tab === tab;
-                    btn.classList.toggle('is-active', active);
-                    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-                });
-                document.querySelectorAll('.marketing-pane').forEach((pane) => pane.classList.toggle('is-active', pane.dataset.pane === tab));
+                if (customerTabs.includes(tab)) state.customerTab = tab;
+                renderActiveCustomerPane();
 
                 if (persist) {
-                    window.UserUiSettings?.set(scope, tabKey, tab)?.catch(() => {});
+                    syncSalesTabUrl();
+                    saveSalesTabs({ [tabKey]: tab, [customerTabKey]: state.customerTab });
                 }
 
-                if (tab === 'workorders' && state.selectedCustomer && !state.workordersLoaded) {
-                    loadWorkorders(true);
-                }
-
-                if (tab === 'sales_report' && !state.salesReportLoaded) {
-                    loadSalesReport(true);
-                }
-
+                if (!companyInfoOpen) loadActiveCustomerTab();
                 return true;
             }
 
+            async function openSalesSection(tab) {
+                if (state.switchingCustomer || !await switchTab(tab)) return;
+                if (companyInfoOpen) await showActiveSection();
+            }
+
+            function closeCompanyInfo() {
+                if (state.switchingCustomer || !companyInfoOpen) return false;
+                showActiveSection();
+                return true;
+            }
+
+            setupEstimateEmailSettings();
+            workordersButton.addEventListener('click', () => openSalesSection(allWorkordersTab));
+            customersButton.addEventListener('click', () => openSalesSection(state.customerTab));
+            companyInfoClose.addEventListener('click', closeCompanyInfo);
+            companyInfoViewport.addEventListener('click', (event) => {
+                if (event.target === companyInfoViewport && closeCompanyInfo()) {
+                    companyInfoButton.focus({ preventScroll: true });
+                }
+            });
+            document.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return;
+                if (event.target?.closest?.('.modal, .select2-dropdown') || document.querySelector('.modal.show, .select2-container--open')) return;
+
+                if (closeCompanyInfo()) event.preventDefault();
+            });
+            companyInfoButton.addEventListener('click', async () => {
+                if (state.switchingCustomer) return;
+                if (companyInfoOpen) {
+                    closeCompanyInfo();
+                    return;
+                }
+
+                if (hasUnsavedChanges()) {
+                    if (!(await confirmDiscardUnsavedChanges())) return;
+                    renderDetail();
+                }
+                setCompanyInfoVisible(true);
+                saveCompanyInfoSelection(true);
+            });
+
             rowsEl.addEventListener('click', (event) => {
                 const row = event.target.closest('[data-customer-id]');
-                if (row) openCustomer(row.dataset.customerId);
+                if (row) openCustomer(row.dataset.customerId, { showOverview: true });
             });
 
             addressCategories?.addEventListener('click', (event) => {
@@ -5244,52 +6978,175 @@
                 if (button) selectAddressCategory(button.dataset.addressCategory);
             });
 
+            const scheduleCompanyFilterSave = debounce(saveFilters, 260);
             initFilterClearButtons();
 
             Object.entries(filterEls).forEach(([key, el]) => {
-                const handler = debounce(async () => {
-                    updateFilterStates();
-                    await saveFilters();
-                    await loadCustomers(true);
-                }, el.type === 'search' ? 260 : 80);
-                el.addEventListener(el.type === 'search' ? 'input' : 'change', handler);
-
-                if (key === 'country_id' && window.jQuery) {
-                    window.jQuery(el)
-                        .off('change.marketingFilters select2:select.marketingFilters select2:clear.marketingFilters')
-                        .on('change.marketingFilters select2:select.marketingFilters select2:clear.marketingFilters', handler);
+                if (key === 'country_id' && window.jQuery?.fn?.select2) {
+                    window.jQuery(el).on('change.marketingFilters', applyCompanyFilterChange);
+                } else {
+                    el.addEventListener(el.type === 'search' ? 'input' : 'change', applyCompanyFilterChange);
                 }
             });
 
-            document.getElementById('marketingResetFilters').addEventListener('click', async () => {
+            companySearchClear.addEventListener('click', () => {
+                filterEls.q.value = '';
+                applyCompanyFilterChange();
+                filterEls.q.focus();
+            });
+
+            document.getElementById('marketingResetFilters').addEventListener('click', () => {
                 setFilters({});
-                await saveFilters();
-                await loadCustomers(true);
+                applyCompanyFilterChange();
             });
 
-            const debouncedWorkorderFilterReload = debounce(reloadWorkordersForFilterChange, 260);
+            const deferredWorkorderFilterSaves = {
+                all: debounce(() => saveWorkorderFilters('all'), 260),
+                customer: debounce(() => saveWorkorderFilters('customer'), 260),
+            };
+            const debouncedWorkorderFilterReload = debounce((scopeAtEdit) => {
+                if (activeWorkordersScope() === scopeAtEdit) reloadWorkordersForFilterChange();
+            }, 260);
+            function queueWorkorderFilterChange() {
+                const view = rememberWorkorderFilters();
+                deferredWorkorderFilterSaves[view]();
+                debouncedWorkorderFilterReload(state.workordersScope);
+            }
 
-            workordersSearch?.addEventListener('input', debouncedWorkorderFilterReload);
+            initWorkorderChoiceFilters();
+            initWorkorderColumnSettings();
+            initWorkorderEdgeScroll();
+            let workordersOnlyActiveSave = Promise.resolve();
+            function saveWorkordersOnlyActive(enabled) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('only_active', enabled ? '1' : '0');
+                window.history.replaceState({}, '', url);
+                workordersOnlyActiveSave = workordersOnlyActiveSave.then(() =>
+                    window.UserUiSettings?.set(scope, workordersOnlyActiveKey, enabled, { keepalive: true, spinner: false }));
+            }
+            workordersOnlyActive.addEventListener('change', () => {
+                saveWorkordersOnlyActive(workordersOnlyActive.checked);
+                reloadWorkordersForFilterChange();
+            });
+            workordersResetFilters.addEventListener('click', () => {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('wo');
+                url.searchParams.delete('files');
+                window.history.replaceState({}, '', url);
+                applyWorkorderFilters({});
+                changeWorkorderFilters();
+                workordersSearch.focus({ preventScroll: true });
+            });
+            workordersSearch?.addEventListener('input', queueWorkorderFilterChange);
             workordersSearchClear?.addEventListener('click', clearWorkorderSearch);
+            workordersCustomerClear.addEventListener('click', () => {
+                workordersCustomerFilter.value = '';
+                changeWorkorderFilters();
+                workordersCustomerFilter.focus({ preventScroll: true });
+            });
             workorderFilterInputs.forEach((input) => {
-                input.addEventListener('input', debouncedWorkorderFilterReload);
-                input.addEventListener('change', debouncedWorkorderFilterReload);
+                if (input instanceof HTMLSelectElement) {
+                    input.addEventListener('change', changeWorkorderFilters);
+                    return;
+                }
+                input.addEventListener('input', queueWorkorderFilterChange);
+                input.addEventListener('change', queueWorkorderFilterChange);
             });
 
-            tableScroll.addEventListener('scroll', () => {
-                const remaining = tableScroll.scrollHeight - tableScroll.scrollTop - tableScroll.clientHeight;
-                if (remaining < 120 && state.hasMore) loadCustomers(false);
+            workorderHeads.flatMap(head => [...head.querySelectorAll('[data-workorder-date-operator]')]).forEach((button) => {
+                const input = button.closest('.marketing-workorder-date-filter').querySelector('input');
+                button.addEventListener('click', () => {
+                    const index = workorderDateComparisons.findIndex(({ key }) => key === button.dataset.workorderDateOperator);
+                    const next = workorderDateComparisons[(index + 1) % workorderDateComparisons.length];
+                    setWorkorderDateOperator(button, next);
+                    if (input.value.trim()) {
+                        changeWorkorderFilters();
+                    } else {
+                        saveWorkorderFilters(rememberWorkorderFilters());
+                        updateWorkorderFilterSummary();
+                    }
+                });
             });
 
-            workordersScroll?.addEventListener('scroll', () => {
-                const remaining = workordersScroll.scrollHeight - workordersScroll.scrollTop - workordersScroll.clientHeight;
-                if (remaining < 140 && state.workordersHasMore) loadWorkorders(false);
+            workordersScroll.addEventListener('scroll', () => {
+                checkApprovalAnchor();
+                maybeLoadMoreWorkorders(140);
             });
+            new ResizeObserver(() => {
+                checkApprovalAnchor();
+                maybeLoadMoreWorkorders(0);
+            }).observe(workordersScroll);
+
+            new bootstrap.Tooltip(workordersFilterSummary, {
+                title: () => workordersFilterSummary.scrollWidth > workordersFilterSummary.clientWidth
+                    ? workordersFilterSummary.textContent.trim()
+                    : '',
+                container: 'body',
+                placement: 'bottom',
+                customClass: 'marketing-workorders-filter-tooltip',
+            });
+
+            new bootstrap.Tooltip(workordersRows, {
+                selector: '[data-approval-tooltip]',
+                container: 'body',
+                boundary: 'viewport',
+                delay: { show: 500, hide: 0 },
+            });
+
+            document.body.append(approvalEditor);
+            window.initProjectDatePickers?.(approvalEditor);
+            approvalClose.addEventListener('click', () => closeWorkorderApproval(true));
+            document.addEventListener('click', (event) => {
+                if (!approvalTrigger || document.querySelector('.modal.show')) return;
+                if (approvalEditor.contains(event.target) || approvalTrigger.closest('td')?.contains(event.target)) return;
+
+                closeWorkorderApproval();
+                consumeWorkorderRowClick(event);
+            }, true);
+            document.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || !approvalTrigger || document.querySelector('.modal.show')) return;
+
+                event.preventDefault();
+                event.stopPropagation();
+                closeWorkorderApproval(true);
+            }, true);
+            approvalForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+                const date = approvalInput.value.trim();
+                if (!date) {
+                    notify('Enter an approval date.', 'error');
+                    approvalInput.focus();
+                    return;
+                }
+                saveWorkorderApproval(date);
+            });
+            approvalClear.addEventListener('click', () => saveWorkorderApproval(null));
 
             workordersRows.addEventListener('click', (event) => {
+                if (event.detail === 1) workorderClickDismissedPopup = false;
+
+                if (event.detail === 0 && event.target.closest('.marketing-approval-button')) {
+                    openWorkorderApproval(event.target.closest('.marketing-approval-cell'));
+                }
+
                 const filesBtn = event.target.closest('.js-marketing-files');
                 if (filesBtn) {
                     openWorkorderFiles(filesBtn);
+                }
+            });
+
+            workordersRows.addEventListener('dblclick', (event) => {
+                if (workorderClickDismissedPopup) return;
+
+                const stageCell = event.target.closest('[data-workorder-stage-history]');
+                if (stageCell) {
+                    openWorkorderStageHistory(stageCell);
+                    return;
+                }
+
+                const approvalCell = event.target.closest('.marketing-approval-cell');
+                if (approvalCell) {
+                    openWorkorderApproval(approvalCell);
                     return;
                 }
 
@@ -5301,6 +7158,14 @@
                 if (row) {
                     openWorkorderSalesModal(row.dataset.workorderId);
                 }
+            });
+
+            workordersRows.addEventListener('keydown', (event) => {
+                const stageCell = event.target.closest('[data-workorder-stage-history]');
+                if (!stageCell || !['Enter', ' '].includes(event.key) || event.repeat) return;
+
+                event.preventDefault();
+                openWorkorderStageHistory(stageCell);
             });
 
             salesReportRefresh?.addEventListener('click', () => loadSalesReport(true));
@@ -5372,15 +7237,31 @@
             mediaBody.addEventListener('click', async (event) => {
                 const deleteBtn = event.target.closest('.js-marketing-file-delete');
                 if (deleteBtn) {
-                    if (!await window.appConfirm(`Delete ${deleteBtn.dataset.fileName || 'this file'}?`, { okText: 'Delete', okClass: 'btn-danger' })) return;
+                    const workspace = state.activeWorkorderFiles;
+                    if (!workspace || marketingFilesBusy(workspace)) return;
+                    if (!await confirmMarketingAction({
+                        message: `Delete ${deleteBtn.dataset.fileName || 'this file'}?`,
+                        okText: 'Delete',
+                        danger: true,
+                    })) return;
+                    if (state.activeWorkorderFiles !== workspace || marketingFilesBusy(workspace)) return;
+                    workspace.deleting = true;
                     deleteBtn.disabled = true;
+                    marketingFileInput.disabled = true;
+                    marketingFileNotifyForm.inert = true;
                     try {
-                        await requestJson(deleteBtn.dataset.deleteUrl, { method: 'DELETE' });
-                        await reloadActiveWorkorderFiles(false);
+                        const data = await requestJson(deleteBtn.dataset.deleteUrl, { method: 'DELETE' });
+                        renderFilesWorkspace(data, workspace);
                         notify('File deleted');
                     } catch (error) {
                         notify(error.message, 'error');
                         deleteBtn.disabled = false;
+                    } finally {
+                        workspace.deleting = false;
+                        if (state.activeWorkorderFiles === workspace) {
+                            marketingFileInput.disabled = false;
+                            marketingFileNotifyForm.inert = false;
+                        }
                     }
                 }
             });
@@ -5408,17 +7289,20 @@
             });
 
             workorderSalesModalEl?.addEventListener('hidden.bs.modal', () => {
-                state.editingWorkorderId = null;
+                state.editingWorkorder = null;
+            });
+
+            mediaModalEl?.addEventListener('hide.bs.modal', event => {
+                if (marketingFilesBusy(state.activeWorkorderFiles)) event.preventDefault();
             });
 
             mediaModalEl?.addEventListener('hidden.bs.modal', () => {
                 state.activeWorkorderFiles = null;
-                state.managerFiles = [];
                 syncMarketingFilesWindowButton();
                 mediaWoNumber.textContent = '';
-                marketingFileUploadForm?.reset();
+                resetMarketingFileBatch();
+                resetMarketingFileNotifications();
                 clearMarketingFileDragState();
-                syncMarketingFileDropzone();
                 resetMarketingMediaDialogPosition();
             });
 
@@ -5437,15 +7321,38 @@
             noteForm.addEventListener('submit', addNote);
             createForm.addEventListener('submit', addCompany);
             workorderSalesForm?.addEventListener('submit', saveWorkorderSalesFields);
-            marketingFileUploadForm?.addEventListener('submit', uploadMarketingFiles);
-            marketingFileCategory?.addEventListener('change', applyManagerFileCategoryFilter);
-            marketingFileInput?.addEventListener('change', () => {
-                const error = marketingFileValidationError(Array.from(marketingFileInput.files || []));
-                if (error) {
-                    marketingFileInput.value = '';
-                    notify(error, 'error');
+            marketingFileUploadForm.addEventListener('submit', event => event.preventDefault());
+            marketingFileNotifyForm.addEventListener('submit', notifyMarketingFileRecipients);
+            marketingFileCategory.addEventListener('change', () => {
+                marketingFilesContent.scrollTop = 0;
+                applyManagerFileCategoryFilter();
+                if (marketingPendingFiles.length && marketingFileCategory.value !== 'main_photos') {
+                    marketingUploadCategory.value = marketingFileCategory.value;
+                    uploadMarketingFiles();
                 }
-                syncMarketingFileDropzone();
+            });
+            marketingUploadCategory.addEventListener('change', uploadMarketingFiles);
+            marketingFileRecipientSearch.addEventListener('input', refreshMarketingFileRecipients);
+            marketingFileRecipients.addEventListener('change', refreshMarketingFileRecipients);
+            marketingCancelFileBatch.addEventListener('click', () => {
+                resetMarketingFileBatch();
+                marketingFileInput.focus({ preventScroll: true });
+            });
+            marketingRetryFileBatch.addEventListener('click', uploadMarketingFiles);
+            marketingSkipFileNotify.addEventListener('click', resetMarketingFileNotifications);
+            marketingFileInput.addEventListener('change', () => {
+                stageMarketingFiles(marketingFileInput.files);
+                marketingFileInput.value = '';
+            });
+            marketingFilePreviewSize.addEventListener('input', () => {
+                marketingPreviewSizeChanged = true;
+                applyMarketingFilePreviewSize(marketingFilePreviewSteps[Number(marketingFilePreviewSize.value)]);
+            });
+            marketingFilePreviewSize.addEventListener('change', () => {
+                window.UserUiSettings?.set('mains.photos', 'preview_size', marketingFilePreviewSteps[Number(marketingFilePreviewSize.value)]);
+            });
+            window.UserUiSettings?.get('mains.photos', 'preview_size', 128).then(size => {
+                if (!marketingPreviewSizeChanged) applyMarketingFilePreviewSize(size);
             });
             marketingFileDropzone?.addEventListener('dragenter', (event) => {
                 if (!isMarketingFileDrag(event)) return;
@@ -5456,7 +7363,7 @@
             marketingFileDropzone?.addEventListener('dragover', (event) => {
                 if (!isMarketingFileDrag(event)) return;
                 event.preventDefault();
-                event.dataTransfer.dropEffect = 'copy';
+                event.dataTransfer.dropEffect = marketingFilesBusy(state.activeWorkorderFiles) ? 'none' : 'copy';
             });
             marketingFileDropzone?.addEventListener('dragleave', () => {
                 marketingFileDragDepth = Math.max(0, marketingFileDragDepth - 1);
@@ -5466,7 +7373,7 @@
                 if (!isMarketingFileDrag(event)) return;
                 event.preventDefault();
                 clearMarketingFileDragState();
-                acceptMarketingDroppedFiles(event.dataTransfer.files);
+                stageMarketingFiles(event.dataTransfer.files);
             });
             workorderSalesForm?.addEventListener('input', syncWorkorderSalesDatePlaceholderState);
             workorderSalesForm?.addEventListener('change', syncWorkorderSalesDatePlaceholderState);
@@ -5533,7 +7440,7 @@
                 if (deleteBtn) deleteNote(deleteBtn);
             });
 
-            document.querySelectorAll('.marketing-tab').forEach((btn) => {
+            detailTabs.querySelectorAll('.marketing-tab').forEach((btn) => {
                 btn.addEventListener('click', () => switchTab(btn.dataset.tab));
             });
 
@@ -5557,26 +7464,8 @@
                 });
             }, true);
 
-            window.addEventListener('beforeunload', (event) => {
-                if (!hasUnsavedChanges()) return;
-
-                event.preventDefault();
-                event.returnValue = '';
-            });
-
-            splitter?.addEventListener('pointerdown', startResize);
-            splitter?.addEventListener('keydown', resizeWithKeyboard);
-            window.addEventListener('resize', () => {
-                const leftPanel = shell?.querySelector('.marketing-table-panel');
-                if (leftPanel) setPanelWidth(leftPanel.getBoundingClientRect().width, false);
-            });
-
-            document.getElementById('detailClose').addEventListener('click', () => {
-                detail.classList.remove('is-open');
-            });
-
             (async function init() {
-                disableAutocomplete(document.querySelector('[data-marketing-page]') || document);
+                disableAutocomplete(marketingPage);
                 disableAutocomplete(document.getElementById('marketingCreateModal') || document.createElement('div'));
                 initMarketingCountrySelects(document);
                 initMarketingCitySelects(document);
@@ -5585,35 +7474,44 @@
                 updateSalesReportModeUi();
                 updateWorkorderFilterStates();
 
+                let restoreCompanyInfo = null;
                 try {
-                    await restorePanelLayout();
-                    await restoreActiveTab();
+                    const columnSettings = await window.UserUiSettings?.get(scope, workorderColumnOrderKey);
+                    applyWorkorderColumnSettings(columnSettings);
+                    restoreCompanyInfo = await restoreActiveTab();
                     await restoreOverviewTextareaHeights();
                     initOverviewTextareaResizePersistence();
-                } finally {
-                    shell?.classList.add('is-layout-ready');
-                }
-
-                try {
                     const saved = await window.UserUiSettings?.get(scope, filtersKey, {});
                     setFilters(saved || {});
                 } catch (_) {}
-                await loadCustomers(true);
-
-                const initialParams = new URLSearchParams(window.location.search);
-                const initialWo = initialParams.get('wo');
-                if (initialWo && workordersSearch) {
-                    workordersSearch.value = initialWo;
-                    updateWorkorderFilterStates();
+                const keepCompanyInfo = restoreCompanyInfo === true;
+                const startWithAllWorkorders = state.activeTab === allWorkordersTab && !keepCompanyInfo;
+                const firstWorkorders = startWithAllWorkorders ? showActiveSection({ persist: false }) : Promise.resolve();
+                if (startWithAllWorkorders) {
+                    marketingPage.classList.add('is-layout-ready');
                 }
 
+                const loadingCompanies = firstWorkorders.then(loadCustomers);
+                initCustomerPicker(loadingCompanies);
+
+                await firstWorkorders;
                 const initialCustomerId = await restoreSelectedCustomerId();
                 if (initialCustomerId) {
-                    await openCustomer(initialCustomerId);
-                    if (initialParams.get('files') === '1') {
-                        document.querySelector('.js-marketing-files')?.click();
+                    await openCustomer(initialCustomerId, { keepCompanyInfo: keepCompanyInfo || startWithAllWorkorders, persist: false });
+                } else if (!startWithAllWorkorders) {
+                    renderCustomerDetails();
+                    if (restoreCompanyInfo === false) {
+                        await showActiveSection({ persist: false });
                     }
                 }
+                marketingPage.classList.add('is-layout-ready');
+                if (state.activeTab === allWorkordersTab && initialFilesWorkorderNumber) {
+                    const workorder = [...state.workordersById.values()]
+                        .find(item => String(item.number) === initialFilesWorkorderNumber);
+                    const button = workorder && workordersRows.querySelector(`.js-marketing-files[data-workorder-id="${Number(workorder.id)}"]`);
+                    if (button) openWorkorderFiles(button, initialParams.get('file_category') || '');
+                }
+                await loadingCompanies;
             })();
         })();
     </script>

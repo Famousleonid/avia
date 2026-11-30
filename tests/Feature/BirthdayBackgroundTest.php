@@ -99,13 +99,26 @@ class BirthdayBackgroundTest extends TestCase
     public function test_shared_mode_lists_all_technician_birthdays_but_excludes_other_roles_and_archived_users(): void
     {
         $this->configure('birthday_and_everyone');
-        $viewer = $this->createUserWithRole('Manager', ['birthday' => '1980-11-10', 'name' => 'Manager Birthday']);
+        $viewer = $this->createUserWithRole('Admin', ['birthday' => '1980-11-10', 'name' => 'Admin Birthday']);
         $this->createUserWithRole('Technician', ['birthday' => '1990-11-10', 'name' => 'Alex One', 'selection_name_order' => 'first_last']);
         $this->createUserWithRole('Technician', ['birthday' => '1991-11-10', 'name' => 'Sam Two', 'selection_name_order' => 'first_last']);
         $this->createUserWithRole('Technician', ['birthday' => '1992-11-10', 'name' => 'Archived Person'])->delete();
         $state = app(BirthdayProjectBackground::class)->state($viewer);
         $this->assertSame('Happy birthday: Alex One, Sam Two!', $state['caption']);
         $this->assertSame('2026-11-11T00:00:00-05:00', $state['expires_at']);
+
+        $this->grantFeatureAccess($viewer, 'marketing');
+        $this->signIn($viewer)->get(route('cabinet.index'))->assertOk()
+            ->assertSee('id="birthdayBackgroundBanner"', false)
+            ->assertSee($state['caption']);
+        foreach (['marketing.index', 'stock.index'] as $route) {
+            $this->get(route($route))->assertOk()
+                ->assertDontSee('has-birthday-background')
+                ->assertDontSee('birthdayBackgroundConfig')
+                ->assertDontSee('birthdayBackgroundBanner')
+                ->assertDontSee($state['caption']);
+        }
+
         $this->configure('birthday_person');
         $this->assertFalse(app(BirthdayProjectBackground::class)->state($viewer)['active']);
     }

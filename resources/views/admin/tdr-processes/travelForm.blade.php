@@ -466,9 +466,11 @@
                     $names = array_map(static fn ($name) => strtolower(trim($name)), [
                         $process->processName->name, $process->processName->identityName(),
                     ]);
-                    return count(array_intersect($names, ['outcoming inspection', 'outgoing inspection'])) > 0
-                        || (in_array('inspect', $names, true)
-                            && preg_match('/\binspection\s+stage\s*:\s*outgoing\b/i', (string) $process->description));
+                    $isInspection = count(array_intersect($names, ['inspect', 'outcoming inspection', 'outgoing inspection'])) > 0;
+                    if ($isInspection && preg_match('/\binspection\s+stage\s*:\s*(receiving|outgoing)\b/i', (string) $process->description, $stage)) {
+                        return strtolower($stage[1]) === 'outgoing';
+                    }
+                    return count(array_intersect($names, ['outcoming inspection', 'outgoing inspection'])) > 0;
                 };
                 $receivingInspectionRenderedForBlock = false;
             @endphp

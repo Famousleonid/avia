@@ -4,12 +4,27 @@ namespace App\Services\Media;
 
 use App\Models\Workorder;
 use App\Models\WorkorderMediaSequence;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class WorkorderPhotoStorageService
 {
+    public static function photosOutsideReceiving(array $workorderIds): Builder
+    {
+        return Media::query()
+            ->where('model_type', (new Workorder())->getMorphClass())
+            ->whereIntegerInRaw('model_id', $workorderIds)
+            ->whereIn('collection_name', self::nonReceivingCollections())
+            ->where('mime_type', 'like', 'image/%');
+    }
+
+    public static function nonReceivingCollections(): array
+    {
+        return array_diff(array_keys(config('workorder_media.groups', ['photos' => 'Photos'])), ['received']);
+    }
+
     /**
      * Store a WO photo with a sequence that is never reused for this archive folder.
      *

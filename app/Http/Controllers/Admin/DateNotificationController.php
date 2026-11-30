@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class DateNotificationController extends Controller
 {
@@ -35,12 +36,17 @@ class DateNotificationController extends Controller
         abort_unless(auth()->user()?->roleIs('Admin'), 403);
 
         $data = $this->validated($request);
-        $notification = DateNotification::query()->create(array_merge($data, [
-            'created_by' => auth()->id(),
-            'updated_by' => auth()->id(),
-        ]));
+        DB::transaction(function () use ($data, $request): void {
+            $notification = DateNotification::query()->create(array_merge($data, [
+                'created_by' => auth()->id(),
+                'updated_by' => auth()->id(),
+            ]));
+            $this->syncRecipients($notification, $request);
+        });
 
-        $this->syncRecipients($notification, $request);
+        if ($request->expectsJson()) {
+            return response()->json(['saved' => true]);
+        }
 
         return redirect()
             ->route('admin.date-notifications.index')
@@ -52,11 +58,15 @@ class DateNotificationController extends Controller
         abort_unless(auth()->user()?->roleIs('Admin'), 403);
 
         $data = $this->validated($request);
-        $dateNotification->update(array_merge($data, [
-            'updated_by' => auth()->id(),
-        ]));
+        DB::transaction(function () use ($data, $dateNotification, $request): void {
+            $notification = DateNotification::query()->lockForUpdate()->findOrFail($dateNotification->getKey());
+            $notification->update(array_merge($data, ['updated_by' => auth()->id()]));
+            $this->syncRecipients($notification, $request);
+        });
 
-        $this->syncRecipients($dateNotification, $request);
+        if ($request->expectsJson()) {
+            return response()->json(['saved' => true]);
+        }
 
         return redirect()
             ->route('admin.date-notifications.index')
@@ -90,6 +100,11 @@ class DateNotificationController extends Controller
             'recipient_users.*' => ['integer', 'exists:users,id'],
             'recipient_dynamic' => ['nullable', 'array'],
             'recipient_dynamic.*' => ['in:all_users,system_admins'],
+        ], [
+            'name.required' => 'Enter a name for the date notification.',
+            'run_on.required' => 'Choose a notification date.',
+            'run_on.date' => 'Choose a valid notification date.',
+            'message.required' => 'Enter the notification message.',
         ]);
 
         $runOn = Carbon::parse((string) $data['run_on']);

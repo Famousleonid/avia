@@ -1,99 +1,88 @@
 @php
-    $selectedEvent = old('event_key', $eventKey ?? $rule?->event_key ?? array_key_first($events));
-    $eventMeta = $events[$selectedEvent] ?? reset($events);
-    $ruleRecipients = $rule?->recipients ?? collect();
-    $selectedRoles = collect(old('recipient_roles', $ruleRecipients->where('recipient_type', 'role')->pluck('recipient_value')->all()))
-        ->map(fn ($id) => (string) $id)
-        ->all();
-    $selectedUsers = collect(old('recipient_users', $ruleRecipients->where('recipient_type', 'user')->pluck('recipient_value')->all()))
-        ->map(fn ($id) => (string) $id)
-        ->all();
-    $selectedDynamic = collect(old('recipient_dynamic', $ruleRecipients->where('recipient_type', 'dynamic')->pluck('recipient_value')->all()))
-        ->map(fn ($id) => (string) $id)
-        ->all();
+    $formValue = fn ($field, $default) => $restoreInput ? old($field, $default) : $default;
+    $recipientOptions = [
+        'roles' => $roleNames,
+        'dynamic' => $meta['dynamic_recipients'] ?? [],
+        'users' => $userNames,
+    ];
+    $recipientTypes = ['roles' => 'role', 'dynamic' => 'dynamic', 'users' => 'user'];
+    $ruleRecipients = ($rule?->recipients ?? collect())->groupBy('recipient_type');
+    $selectedRecipients = [];
+    $selectedLabels = [];
+
+    foreach ($recipientOptions as $group => $options) {
+        $savedValues = ($ruleRecipients[$recipientTypes[$group]] ?? collect())->pluck('recipient_value')->all();
+        $values = $restoreInput ? (array) old('recipient_' . $group, []) : $savedValues;
+        $validValues = array_filter($values, fn ($value) => is_string($value) || is_int($value));
+        $selectedRecipients[$group] = array_intersect_key($options, array_flip($validValues));
+        array_push($selectedLabels, ...array_values($selectedRecipients[$group]));
+    }
+
+    $savedEmailAddresses = ($ruleRecipients['email'] ?? collect())->pluck('recipient_value')->implode("\n");
+    $emailAddressesInput = $formValue('recipient_email_addresses', $savedEmailAddresses);
+    $emailAddresses = is_string($emailAddressesInput) ? $emailAddressesInput : '';
+    $emailSummary = collect(preg_split('/[,;\r\n]+/', $emailAddresses) ?: [])
+        ->map(fn ($address) => trim($address))
+        ->filter()
+        ->unique(fn ($address) => strtolower($address));
+    $summaryGroups = [
+        'app' => ['title' => 'Selected recipients', 'labels' => $selectedLabels, 'empty' => 'Nobody selected yet'],
+        'email' => ['title' => 'Email recipients', 'labels' => $emailSummary->all(), 'empty' => 'No email addresses yet'],
+    ];
 @endphp
 
-<input type="hidden" name="event_key" value="{{ $selectedEvent }}">
-<input type="hidden" name="severity" value="{{ old('severity', $rule?->severity ?? ($eventMeta['default_severity'] ?? 'info')) }}">
-<input type="hidden" name="repeat_policy" value="{{ old('repeat_policy', $rule?->repeat_policy ?? 'event_default') }}">
-<input type="hidden" name="repeat_every_minutes" value="{{ old('repeat_every_minutes', $rule?->repeat_every_minutes) }}">
-<input type="hidden" name="title_template" value="{{ old('title_template', $rule?->title_template ?? ($eventMeta['default_title'] ?? '')) }}">
-<input type="hidden" name="message_template" value="{{ old('message_template', $rule?->message_template ?? ($eventMeta['default_message'] ?? '')) }}">
-<input type="hidden" name="name" value="{{ old('name', $rule?->name ?? ($eventMeta['label'] ?? 'Notification')) }}">
+<input type="hidden" name="event_key" value="{{ $eventKey }}">
+<input type="hidden" name="severity" value="{{ $formValue('severity', $rule?->severity ?? ($meta['default_severity'] ?? 'info')) }}">
+<input type="hidden" name="repeat_policy" value="{{ $formValue('repeat_policy', $rule?->repeat_policy ?? 'event_default') }}">
+<input type="hidden" name="repeat_every_minutes" value="{{ $formValue('repeat_every_minutes', $rule?->repeat_every_minutes) }}">
+<input type="hidden" name="title_template" value="{{ $formValue('title_template', $rule?->title_template ?? ($meta['default_title'] ?? '')) }}">
+<input type="hidden" name="message_template" value="{{ $formValue('message_template', $rule?->message_template ?? ($meta['default_message'] ?? '')) }}">
+<input type="hidden" name="name" value="{{ $formValue('name', $rule?->name ?? ($meta['label'] ?? 'Notification')) }}">
+<input type="hidden" name="respect_user_preferences" value="{{ (int) $formValue('respect_user_preferences', $rule?->respect_user_preferences ?? true) }}">
+<input type="hidden" name="exclude_actor" value="{{ (int) $formValue('exclude_actor', $rule?->exclude_actor ?? true) }}">
 
 <div class="row g-3">
-    <div class="col-lg-8">
-        <div class="small text-muted">What happened</div>
-        <div class="fw-semibold">{{ $eventMeta['label'] ?? $selectedEvent }}</div>
-        <div class="text-muted small mt-1">{{ $eventMeta['description'] ?? '' }}</div>
-    </div>
-
-    <div class="col-lg-4 d-flex align-items-start justify-content-lg-end">
-        <div class="form-check form-switch mt-1">
-            <input type="hidden" name="enabled" value="0">
-            <input class="form-check-input" type="checkbox" name="enabled" value="1" id="enabled_{{ $selectedEvent }}" @checked(old('enabled', $rule?->enabled ?? false))>
-            <label class="form-check-label" for="enabled_{{ $selectedEvent }}">Send this notification</label>
-        </div>
-    </div>
-
-    <div class="col-lg-4">
-        <label class="form-label">Send to roles</label>
-        <select name="recipient_roles[]" class="form-select" multiple>
-            @foreach($roles as $role)
-                <option value="{{ $role->id }}" @selected(in_array((string) $role->id, $selectedRoles, true))>{{ $role->name }}</option>
-            @endforeach
-        </select>
-        <div class="text-muted small mt-1">Examples: Manager, Admin, Technician.</div>
-    </div>
-
-    <div class="col-lg-4">
-        <label class="form-label">Send to people</label>
-        <select name="recipient_users[]" class="form-select" multiple>
-            @foreach($users as $user)
-                <option value="{{ $user->id }}" @selected(in_array((string) $user->id, $selectedUsers, true))>
-                    {{ $user->selection_name }}@if($user->email) ({{ $user->email }})@endif
-                </option>
-            @endforeach
-        </select>
-        <div class="text-muted small mt-1">Optional if a notification should go to someone specific.</div>
-    </div>
-
-    <div class="col-lg-4">
-        <label class="form-label">Automatically include</label>
-        <div class="form-control recipient-check-list" role="group" aria-label="Automatically include">
-            @forelse(($eventMeta['dynamic_recipients'] ?? []) as $value => $label)
-                @php($dynamicInputId = 'dynamic_' . md5($selectedEvent . '|' . $value))
-                <div class="form-check">
-                    <input
-                        class="form-check-input"
-                        type="checkbox"
-                        name="recipient_dynamic[]"
-                        value="{{ $value }}"
-                        id="{{ $dynamicInputId }}"
-                        @checked(in_array($value, $selectedDynamic, true))
-                    >
-                    <label class="form-check-label" for="{{ $dynamicInputId }}">{{ $label }}</label>
+    <div class="col-lg-6 d-grid gap-2 align-content-start">
+        @foreach($summaryGroups as $group => $summary)
+            <div>
+                <div class="form-label fw-semibold mb-1" id="{{ $collapseId }}Recipients-{{ $group }}">{{ $summary['title'] }}</div>
+                <div class="form-control recipient-summary-panel" role="group" aria-labelledby="{{ $collapseId }}Recipients-{{ $group }}"
+                     aria-live="polite" data-recipient-summary="{{ $group }}">
+                    <span class="text-muted" data-no-recipients @if($summary['labels']) hidden @endif>{{ $summary['empty'] }}</span>
+                    <ul class="selected-recipients list-unstyled mb-0" data-selected-recipients @unless($summary['labels']) hidden @endunless>
+                        @foreach($summary['labels'] as $label)
+                            <li title="{{ $label }}">{{ $label }}</li>
+                        @endforeach
+                    </ul>
                 </div>
-            @empty
-                <span class="text-muted small">No automatic recipients for this event</span>
-            @endforelse
-        </div>
-        <div class="text-muted small mt-1">Use this for built-in recipients like assigned user or system admins.</div>
+            </div>
+        @endforeach
     </div>
 
-    <div class="col-lg-6">
-        <div class="form-check">
-            <input type="hidden" name="respect_user_preferences" value="0">
-            <input class="form-check-input" type="checkbox" name="respect_user_preferences" value="1" id="respect_user_preferences_{{ $selectedEvent }}" @checked(old('respect_user_preferences', $rule?->respect_user_preferences ?? true))>
-            <label class="form-check-label" for="respect_user_preferences_{{ $selectedEvent }}">Respect each user's mute settings</label>
+    <div class="col-lg-6 d-grid gap-2 align-content-start">
+        <div class="d-flex justify-content-lg-end">
+            <div class="form-check form-switch mb-0">
+                <input type="hidden" name="enabled" value="0">
+                <input class="form-check-input" type="checkbox" name="enabled" value="1" id="{{ $collapseId }}Enabled"
+                       @checked($formValue('enabled', $rule?->enabled ?? false))>
+                <label class="form-check-label" for="{{ $collapseId }}Enabled">Send this notification</label>
+            </div>
         </div>
-    </div>
 
-    <div class="col-lg-6">
-        <div class="form-check">
-            <input type="hidden" name="exclude_actor" value="0">
-            <input class="form-check-input" type="checkbox" name="exclude_actor" value="1" id="exclude_actor_{{ $selectedEvent }}" @checked(old('exclude_actor', $rule?->exclude_actor ?? true))>
-            <label class="form-check-label" for="exclude_actor_{{ $selectedEvent }}">Do not notify the person who triggered the event</label>
-        </div>
+        @include('admin.notification_recipients.picker', [
+            'pickerId' => $collapseId . 'Roles',
+            'pickerLabel' => 'Roles',
+            'groups' => ['roles' => null, 'dynamic' => 'Automatic recipients'],
+            'searchable' => false,
+        ])
+
+        @include('admin.notification_recipients.picker', [
+            'pickerId' => $collapseId . 'People',
+            'pickerLabel' => 'People by name',
+            'groups' => ['users' => null],
+            'searchable' => true,
+        ])
+
+        @include('admin.notification_rules.partials.email-editor')
     </div>
 </div>

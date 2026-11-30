@@ -1,5 +1,6 @@
 /* A temporary overlay; personal background variables and settings stay intact. */
 body.has-birthday-background .content.col {
+    position: relative;
     background-color: transparent !important;
     background-image: linear-gradient(rgba(255,255,255,.38), rgba(255,255,255,.38)), var(--birthday-background) !important;
     background-position: center !important;
@@ -9,11 +10,7 @@ body.has-birthday-background .content.col {
 html[data-bs-theme="dark"] body.has-birthday-background .content.col {
     background-image: linear-gradient(rgba(10,17,26,.52), rgba(10,17,26,.52)), var(--birthday-background) !important;
 }
-body.has-birthday-background .content-inner,
-body.has-birthday-background .content-inner > .container,
-body.has-birthday-background .content-inner > .container-fluid,
-body.has-birthday-background .content-inner > form > .container,
-body.has-birthday-background .content-inner > form > .container-fluid {
+body.has-birthday-background .content-inner {
     background-color: transparent !important;
 }
 /* More specific than personal/internet styles, including when their AJAX finishes later. */
@@ -21,16 +18,13 @@ html body.has-birthday-background .cabinet-aircraft-stage .cabinet-aircraft {
     width: 16%; left: 3%; right: auto; top: 5%; transform: none;
 }
 body.has-birthday-background #internetBackgroundCredit { display: none !important; }
-body.has-birthday-banner .content { display: flex; flex-direction: column; }
-/* Legacy pages can size cards against 100vh. Keep their bottom reachable
-   within the space left by the caption instead of clipping at .content. */
-body.has-birthday-banner .content-inner { flex: 1 1 0; height: auto; min-height: 0; overflow: auto; }
 .birthday-background-banner {
-    flex: 0 0 auto;
-    align-self: flex-end;
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    z-index: 2;
     width: fit-content;
     max-width: min(32rem, calc(100% - 24px));
-    margin: 8px 12px;
     max-height: 18vh;
     overflow-y: auto;
     overflow-wrap: anywhere;

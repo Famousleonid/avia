@@ -315,6 +315,9 @@ class QuantumRoBufferApplyService
 
         $lines = QuantumRoLine::query()
             ->where(function ($query): void {
+                $query->whereNull('apply_status')->orWhere('apply_status', '<>', QuantumRoLine::SOURCE_DELETED);
+            })
+            ->where(function ($query): void {
                 $query
                     ->where(function ($withPn): void {
                         $withPn
@@ -366,6 +369,9 @@ class QuantumRoBufferApplyService
 
     private function applyLine(QuantumRoLine $line, Collection $codeMap, bool $dryRun): array
     {
+        if ($line->apply_status === QuantumRoLine::SOURCE_DELETED) {
+            return ['status' => 'unchanged'];
+        }
         $route = $this->routeForLine($line);
 
         if ($route['type'] === self::STATUS_ECO_FEE) {

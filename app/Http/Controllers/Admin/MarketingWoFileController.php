@@ -8,10 +8,12 @@ use App\Models\MarketingWoFileRead;
 use App\Models\User;
 use App\Models\Workorder;
 use App\Notifications\NewMessageNotification;
+use App\Services\MarketingWoFileActivity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -19,18 +21,13 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MarketingWoFileController extends Controller
 {
+    public function __construct(private MarketingWoFileActivity $audit) {}
+
     public function index(Workorder $workorder): JsonResponse
     {
         abort_if($workorder->is_draft, 404);
 
-        $files = $workorder->marketingFiles()
-            ->with(['media', 'uploader', 'recipients.user'])
-            ->latest()
-            ->get();
-
-        $this->markRead($files->pluck('id')->all(), (int) auth()->id());
-
-        return response()->json($this->workspacePayload($workorder, $files));
+        return response()->json($this->readWorkspacePayload($workorder));
     }
 
     public function store(Request $request, Workorder $workorder): JsonResponse
@@ -53,28 +50,8 @@ class MarketingWoFileController extends Controller
             $uploads = [$uploads];
         }
 
-        $recipientIds = collect($data['recipient_ids'] ?? [])->map(fn ($id) => (int) $id)->unique()->values();
-        $recipients = User::query()
-            ->withoutReviewAccounts()
-            ->with(['role', 'featureAccesses'])
-            ->whereIn('id', $recipientIds)
-            ->whereNotNull('email')
-            ->get()
-            ->filter(fn (User $user): bool => Gate::forUser($user)->allows('feature.marketing'))
-            ->values();
-
-        if ($recipients->count() !== $recipientIds->count()) {
-            throw ValidationException::withMessages([
-                'recipient_ids' => 'Select only active users with Marketing access and an email address.',
-            ]);
-        }
-
         $sendEmail = (bool) ($data['send_email'] ?? false);
-        if ($sendEmail && $recipients->isEmpty()) {
-            throw ValidationException::withMessages([
-                'recipient_ids' => 'Select at least one recipient before enabling email notification.',
-            ]);
-        }
+        $recipients = $this->resolveRecipients($data['recipient_ids'] ?? [], $sendEmail);
 
         $createdFiles = collect();
 
@@ -108,13 +85,7 @@ class MarketingWoFileController extends Controller
                             'version_number' => 1,
                         ]);
 
-                        foreach ($recipients as $recipient) {
-                            $file->recipients()->create([
-                                'user_id' => $recipient->id,
-                                'email_requested' => $sendEmail,
-                                'email_next_attempt_at' => $sendEmail ? now() : null,
-                            ]);
-                        }
+                        $this->addRecipients($file, $recipients, $sendEmail);
 
                         return $file;
                     });
@@ -135,16 +106,57 @@ class MarketingWoFileController extends Controller
 
         foreach ($createdFiles as $createdFile) {
             $this->sendDatabaseNotifications($createdFile, $recipients);
-            $this->logFileActivity('created', $createdFile, 'Marketing WO file uploaded');
+            $this->recordRecipientActivity($createdFile, $recipients, $sendEmail, 'created', 'Marketing WO file uploaded');
         }
 
-        $files = $workorder->marketingFiles()
-            ->with(['media', 'uploader', 'recipients.user'])
-            ->latest()
-            ->get();
-        $this->markRead($files->pluck('id')->all(), (int) auth()->id());
+        return response()->json($this->readWorkspacePayload($workorder) + [
+            'uploaded_file_ids' => $createdFiles->pluck('id')->all(),
+        ], 201);
+    }
 
-        return response()->json($this->workspacePayload($workorder, $files), 201);
+    public function notifyRecipients(Request $request, Workorder $workorder): JsonResponse
+    {
+        abort_if($workorder->is_draft, 404);
+        $data = $request->validate([
+            'file_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'file_ids.*' => ['integer', 'distinct'],
+            'recipient_ids' => ['required', 'array', 'min:1', 'max:50'],
+            'recipient_ids.*' => ['integer', 'distinct', 'exists:users,id'],
+            'send_email' => ['nullable', 'boolean'],
+        ]);
+        $sendEmail = (bool) ($data['send_email'] ?? false);
+        $recipients = $this->resolveRecipients($data['recipient_ids'], $sendEmail);
+
+        $deliveries = DB::transaction(function () use ($data, $workorder, $recipients, $sendEmail): array {
+            $files = $workorder->marketingFiles()->whereKey($data['file_ids'])
+                ->where('uploaded_by_user_id', auth()->id())->orderBy('id')->lockForUpdate()->get();
+            abort_unless($files->count() === count($data['file_ids']), 404);
+
+            return $files->map(fn (MarketingWoFile $file) => [$file, $this->addRecipients($file, $recipients, $sendEmail)])->all();
+        }, 3);
+
+        foreach ($deliveries as [$file, $added]) {
+            if ($added->isEmpty()) {
+                continue;
+            }
+            $this->sendDatabaseNotifications($file, $added);
+            $this->recordRecipientActivity($file, $added, $sendEmail, 'notifications_requested', 'Marketing WO file recipients notified');
+        }
+
+        $files = $workorder->marketingFiles()->with(['media', 'uploader', 'recipients.user'])->latest()->get();
+
+        return response()->json($this->workspacePayload($workorder, $files));
+    }
+
+    public function open(Workorder $workorder, MarketingWoFile $marketingWoFile): BinaryFileResponse
+    {
+        $response = $this->isPreviewable((string) $marketingWoFile->media?->mime_type)
+            ? $this->preview($workorder, $marketingWoFile)
+            : $this->download($workorder, $marketingWoFile);
+
+        $this->markRead([$marketingWoFile->id], (int) auth()->id());
+
+        return $response;
     }
 
     public function preview(Workorder $workorder, MarketingWoFile $marketingWoFile): BinaryFileResponse
@@ -172,10 +184,18 @@ class MarketingWoFileController extends Controller
         $user = auth()->user();
         abort_unless($user && ((int) $marketingWoFile->uploaded_by_user_id === (int) $user->id || $user->isSystemAdmin()), 403);
 
-        $this->logFileActivity('deleted', $marketingWoFile, 'Marketing WO file deleted');
+        $this->audit->record($marketingWoFile, 'deleted', 'Marketing WO file deleted', $user);
         $marketingWoFile->delete();
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true] + $this->readWorkspacePayload($workorder));
+    }
+
+    private function readWorkspacePayload(Workorder $workorder): array
+    {
+        $files = $workorder->marketingFiles()->with(['media', 'uploader', 'recipients.user'])->latest()->get();
+        $this->markRead($files->pluck('id')->all(), (int) auth()->id());
+
+        return $this->workspacePayload($workorder, $files);
     }
 
     private function workspacePayload(Workorder $workorder, $files): array
@@ -202,6 +222,7 @@ class MarketingWoFileController extends Controller
             ],
             'urls' => [
                 'upload' => route('marketing.workorders.files.store', $workorder),
+                'notify' => route('marketing.workorders.files.notify', $workorder),
             ],
         ];
     }
@@ -246,17 +267,54 @@ class MarketingWoFileController extends Controller
         ];
     }
 
-    private function sendDatabaseNotifications(MarketingWoFile $file, $recipients): void
+    private function resolveRecipients(array $ids, bool $sendEmail): Collection
     {
-        $file->loadMissing(['workorder.customer', 'uploader']);
+        $recipientIds = collect($ids)->map(fn ($id) => (int) $id)->unique()->values();
+        $recipients = User::query()->withoutReviewAccounts()->with(['role', 'featureAccesses'])
+            ->whereIn('id', $recipientIds)->whereNotNull('email')->get()
+            ->filter(fn (User $user): bool => Gate::forUser($user)->allows('feature.marketing'))->values();
+
+        if ($recipients->count() !== $recipientIds->count()) {
+            throw ValidationException::withMessages([
+                'recipient_ids' => 'Select only active users with Marketing access and an email address.',
+            ]);
+        }
+        if ($sendEmail && $recipients->isEmpty()) {
+            throw ValidationException::withMessages([
+                'recipient_ids' => 'Select at least one recipient before enabling email notification.',
+            ]);
+        }
+
+        return $recipients;
+    }
+
+    private function addRecipients(MarketingWoFile $file, Collection $recipients, bool $sendEmail): Collection
+    {
+        return $recipients->filter(fn (User $recipient) => $file->recipients()->firstOrCreate(
+            ['user_id' => $recipient->id],
+            ['email_requested' => $sendEmail, 'email_next_attempt_at' => $sendEmail ? now() : null],
+        )->wasRecentlyCreated)->values();
+    }
+
+    private function recordRecipientActivity(MarketingWoFile $file, Collection $recipients, bool $sendEmail, string $event, string $description): void
+    {
+        $rows = $file->recipients()->with('user')->whereIn('user_id', $recipients->pluck('id'))->get();
+        $this->audit->record($file, $event, $description, auth()->user(), [
+            'email_requested' => $sendEmail,
+            'recipients' => $rows->map(fn ($recipient) => [
+                'user_id' => $recipient->user_id,
+                'name' => $recipient->user?->selection_name,
+                'in_app_notified' => $recipient->notified_at !== null,
+            ])->all(),
+        ]);
+    }
+
+    private function sendDatabaseNotifications(MarketingWoFile $file, Collection $recipients): void
+    {
+        $file->loadMissing(['workorder', 'uploader']);
         $workorder = $file->workorder;
         $actor = $file->uploader;
-        $url = route('marketing.index', [
-            'customer' => $workorder->customer_id,
-            'tab' => 'workorders',
-            'wo' => 'W' . $workorder->number,
-            'files' => 1,
-        ]);
+        $url = route('marketing.workorders.files.open', [$workorder, $file]);
 
         foreach ($recipients as $recipient) {
             try {
@@ -314,22 +372,5 @@ class MarketingWoFileController extends Controller
         }
 
         return number_format($bytes / (1024 * 1024), 1) . ' MB';
-    }
-
-    private function logFileActivity(string $event, MarketingWoFile $file, string $description): void
-    {
-        $file->loadMissing(['workorder.customer', 'uploader']);
-        activity('marketing')
-            ->causedBy(auth()->user())
-            ->performedOn($file)
-            ->event($event)
-            ->withProperties([
-                'customer' => (string) ($file->workorder->customer?->name ?? ''),
-                'customer_id' => $file->workorder->customer_id,
-                'workorder' => 'W' . $file->workorder->number,
-                'file' => $file->display_name,
-                'category' => $file->categoryLabel(),
-            ])
-            ->log($description);
     }
 }

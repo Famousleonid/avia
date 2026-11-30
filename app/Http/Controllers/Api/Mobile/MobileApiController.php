@@ -33,6 +33,7 @@ use App\Models\User;
 use App\Models\WoBushingBatch;
 use App\Models\WoBushingProcess;
 use App\Models\Workorder;
+use App\Services\Workorders\FinalInspectionCompletion;
 use App\Notifications\NewMessageNotification;
 use App\Services\Auth\CredentialRateLimiter;
 use App\Services\Auth\UserPasswordService;
@@ -1484,6 +1485,7 @@ class MobileApiController extends Controller
         $main = Main::query()
             ->where('workorder_id', $workorder->id)
             ->where('task_id', $task->id)
+            ->when($task->workflowName() === Task::FINAL_INSPECTION, fn ($query) => $query->latest('id'))
             ->first();
 
         $beforeStart = optional($main?->date_start)->format('Y-m-d');
@@ -1524,7 +1526,9 @@ class MobileApiController extends Controller
         $main->date_start = $resolved['date_start'];
         $main->date_finish = $resolved['date_finish'];
         $main->ignore_row = $ignoreRow;
-        $main->save();
+        $main = app(FinalInspectionCompletion::class)->saveTask(
+            $main, $task, $request->user(), $request->exists('date_finish')
+        );
 
         $main->load(['user:id,name,selection_name_order', 'task']);
 
@@ -2676,6 +2680,7 @@ class MobileApiController extends Controller
             'inquotation',
             'finalinspection',
         ], true)
+            || $task->workflowName() === Task::FINAL_INSPECTION
             // Keep the production locks on older tasks alongside the name-based rules.
             || in_array($task->id, array_map('intval', config('mains.restricted_date_task_ids', [])), true);
         $canEditDates = ! $managerOnly || $user->hasAnyRole('Admin|Manager');

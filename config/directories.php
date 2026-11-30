@@ -14,7 +14,7 @@ return [
     */
 
     'builders' => [
-        'title'  => 'Builders',
+        'title'  => 'OEM',
         'model'  => App\Models\Builder::class,
         'fields' => [
             'name' => [

@@ -7,7 +7,6 @@ use App\Models\Customer;
 use App\Models\Instruction;
 use App\Models\Main;
 use App\Models\Manual;
-use App\Models\Task;
 use App\Models\Tdr;
 use App\Models\Unit;
 use App\Models\ProcessName;
@@ -25,7 +24,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -281,7 +279,6 @@ class WorkorderController extends Controller
                 'html' => view('admin.workorders.partials.rows', [
                     'workorders' => $payload['workorders']->items(),
                     'ecStatuses' => $payload['ecStatuses'],
-                    'matchedTdrs' => $payload['matchedTdrs'],
                     'showStages' => $payload['showStages'],
                     'stagesByWorkorder' => $payload['stagesByWorkorder'],
                 ])->render(),
@@ -313,13 +310,13 @@ class WorkorderController extends Controller
             'selectedStages' => $payload['selectedStages'],
             'stagesByWorkorder' => $payload['stagesByWorkorder'],
             'ecStatuses' => $payload['ecStatuses'],
-            'matchedTdrs' => $payload['matchedTdrs'],
             'nextCursor' => $payload['nextCursor'],
             'hasMore' => $payload['hasMore'],
             'totalCount' => $payload['totalCount'],
             'overallTotal' => $payload['overallTotal'],
             'initialSort' => $payload['filters']['sort'],
             'initialDirection' => $payload['filters']['direction'],
+            'filters' => $payload['filters'],
             'uiSettings' => $uiSettings,
             'canUseQuickOpenSearch' => $this->canUseQuickOpenSearch(request()->user()),
         ]);
@@ -437,14 +434,6 @@ class WorkorderController extends Controller
             $filters['cursor']
         );
 
-        $matchedTdrs = collect();
-        if ($filters['tdr_q'] !== '' && count($workorders->items()) > 0) {
-            $parts = Tdr::query()->with('component')
-                ->whereIn('workorder_id', collect($workorders->items())->pluck('id'));
-            $this->applyTdrPartSearch($parts, $filters['tdr_q']);
-            $matchedTdrs = $parts->orderBy('id')->get()->groupBy('workorder_id');
-        }
-
         $items = collect($workorders->items());
         $stageKeys = $matchingStages !== null
             ? $matchingStages->only($items->pluck('id')->all())
@@ -452,7 +441,6 @@ class WorkorderController extends Controller
 
         return [
             'workorders' => $workorders,
-            'matchedTdrs' => $matchedTdrs,
             'ecStatuses' => $this->buildEcStatuses($items),
             'showStages' => $showStages,
             'stageLabels' => $stageCatalog->pluck('name', 'workflow_key'),
@@ -468,6 +456,7 @@ class WorkorderController extends Controller
 
     private function normalizeWorkorderIndexFilters(Request $request): array
     {
+        $onlyComplete = ($request->user()?->roleIs('Admin') ?? false) && $request->boolean('only_complete', false);
         $allowedSorts = ['number', 'ec', 'customer', 'instruction', 'technik'];
         $sort = (string) $request->get('sort', 'number');
         $direction = strtolower((string) $request->get('direction', 'desc'));
@@ -482,12 +471,14 @@ class WorkorderController extends Controller
 
         return [
             'q' => trim((string) $request->get('q', '')),
-            'tdr_q' => trim((string) $request->get('tdr_q', '')),
             'number_only' => $request->boolean('number_only', false),
             'customer_id' => (string) $request->get('customer_id', ''),
-            'technik_id' => (string) $request->get('technik_id', ''),
+            'technik_id' => ($request->user()?->roleIs(['Admin', 'Manager']) ?? false)
+                ? (string) $request->get('technik_id', '')
+                : '',
             'only_my' => $request->boolean('only_my', false),
-            'only_active' => $request->boolean('only_active', false),
+            'only_active' => $request->boolean('only_active', false) && !$onlyComplete,
+            'only_complete' => $onlyComplete,
             'only_approved' => $request->boolean('only_approved', false),
             'show_drafts' => $request->boolean('show_drafts', false),
             'sort' => $sort,
@@ -526,27 +517,8 @@ class WorkorderController extends Controller
         return $term;
     }
 
-    private function applyTdrPartSearch(Builder $tdr, string $term): void
-    {
-        $like = '%' . addcslashes($term, '\\%_') . '%';
-        $tdr->whereNotNull('component_id')->where(function (Builder $match) use ($like): void {
-            $match->where('serial_number', 'like', $like)
-                ->orWhere('assy_serial_number', 'like', $like)
-                ->orWhereHas('component', function (Builder $component) use ($like): void {
-                    $component->where('part_number', 'like', $like)
-                        ->orWhere('assy_part_number', 'like', $like);
-                });
-        });
-    }
-
     private function applyWorkorderIndexFilters(Builder $query, array $filters): void
     {
-        if (($filters['tdr_q'] ?? '') !== '') {
-            $query->whereHas('tdrs', function (Builder $tdr) use ($filters): void {
-                $this->applyTdrPartSearch($tdr, $filters['tdr_q']);
-            });
-        }
-
         if ($filters['q'] !== '') {
             if ($filters['number_only']) {
                 $query->where('workorders.number', 'like', '%' . $filters['q']);
@@ -567,6 +539,9 @@ class WorkorderController extends Controller
                         })
                         ->orWhereHas('user', function (Builder $user) use ($like) {
                             $user->where('name', 'like', $like);
+                        })
+                        ->orWhereHas('technicianTransfers', function (Builder $history) use ($like) {
+                            $history->participantName($like);
                         })
                         ->orWhereHas('unit', function (Builder $unit) use ($like) {
                             $unit->where('part_number', 'like', $like)
@@ -604,7 +579,9 @@ class WorkorderController extends Controller
             $query->where('workorders.is_draft', false);
         }
 
-        if ($filters['only_active']) {
+        if ($filters['only_complete'] ?? false) {
+            $this->workorderVisibility->applyCompletedFilterForUser($query, auth()->user());
+        } elseif ($filters['only_active']) {
             $this->workorderVisibility->applyActiveFilterForUser($query, auth()->user());
         }
     }
@@ -1152,7 +1129,12 @@ class WorkorderController extends Controller
         $newInstructionId = (int) $request->instruction_id;
         $isNowOverhaul = $overhaulId !== null && $newInstructionId === (int) $overhaulId;
 
+        $request->validate(['technician_transfer_note' => ['nullable', 'string', 'max:1000']]);
+        $workorder->technicianTransferNote = auth()->user()?->hasAnyRole('Admin|Manager')
+            ? $request->input('technician_transfer_note') : null;
         $workorder->update($request->except([
+            'approve_at',
+            'technician_transfer_note',
             'not_used_manual_ids',
             'scope_type',
             'scope_target_id',
@@ -1270,56 +1252,6 @@ class WorkorderController extends Controller
         })->all();
     }
 
-    public function approveAjax(Request $request, Workorder $workorder)
-    {
-        abort_unless(auth()->user()->hasAnyRole('Admin|Manager'), 403);
-
-        $request->validate([
-            // дата из инпута будет "YYYY-MM-DD" или пусто
-            'approve_date' => ['nullable', 'date_format:Y-m-d'],
-        ]);
-
-        $user = Auth::user();
-
-        $approveDate = $request->input('approve_date');
-        $newApproveAt = $approveDate ? Carbon::createFromFormat('Y-m-d', $approveDate)->startOfDay() : null;
-
-        $workorder = DB::transaction(function () use ($workorder, $newApproveAt, $user): Workorder {
-            $workorder = Workorder::lockForUpdate()->findOrFail($workorder->id);
-            $workorder->approve_at = $newApproveAt;
-            $workorder->approve_name = $newApproveAt ? $user->name : null;
-            $workorder->save();
-
-            $approvedTask = Task::active()->where('name', 'Approved')->orderBy('id')->first();
-            if ($approvedTask) {
-                $main = $workorder->main()->firstOrNew(
-                    ['task_id' => $approvedTask->id],
-                    ['general_task_id' => $approvedTask->general_task_id],
-                );
-                if ($main->exists || $newApproveAt !== null) {
-                    $main->user_id = $user->id;
-                    $main->date_finish = $newApproveAt;
-                    $workorder->main()->save($main);
-                }
-            }
-
-            return $workorder;
-        });
-
-        $stageKey = $this->workStages->keysForWorkorders(collect([$workorder]))->get($workorder->id);
-        $stage = $stageKey === null ? null : $this->workStages->workflowStages()->get($stageKey);
-
-        return response()->json([
-            'ok' => true,
-            'approved' => (bool) $workorder->approve_at,
-            'approve_at_iso' => $workorder->approve_at ? $workorder->approve_at->format('Y-m-d') : null,
-            'approve_at_human' => $workorder->approve_at ? $workorder->approve_at->format('d.m.Y') : null,
-            'approve_name' => $workorder->approve_name,
-            'work_stage' => $stage?->name,
-            'work_stage_color' => $stage?->text_color,
-        ]);
-    }
-
     public function updateInspect(Request $request, $id)
     {
 
@@ -1367,6 +1299,7 @@ class WorkorderController extends Controller
                     ->map(function ($m) use ($workorder, $col) {
                         return [
                             'id'    => $m->id,
+                            'uploaded_date' => $m->created_at ? strtolower($m->created_at->format('d M Y')) : null,
                             'thumb' => route('image.show.thumb', [
                                 'mediaId'   => $m->id,
                                 'modelId'   => $workorder->id,

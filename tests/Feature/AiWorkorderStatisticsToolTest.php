@@ -155,6 +155,10 @@ class AiWorkorderStatisticsToolTest extends TestCase
     public function test_ai_agent_registers_and_executes_statistics_for_system_admin(): void
     {
         $admin = $this->createUserWithRole('Admin');
+        config([
+            'services.openai.model' => 'gpt-5.4',
+            'services.openai.chat_model' => 'gpt-6.2-sol',
+        ]);
 
         Http::fakeSequence()
             ->push([
@@ -185,6 +189,12 @@ class AiWorkorderStatisticsToolTest extends TestCase
 
         $this->assertTrue($result['ok']);
         $this->assertSame('Workorder statistics completed.', $result['reply']);
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertSame('gpt-6.2-sol', $request->data()['model']);
+            $this->assertSame('low', data_get($request->data(), 'reasoning.effort'));
+        }
+        $this->assertSame('statistics-response-1', Http::recorded()[1][0]->data()['previous_response_id']);
         Http::assertSent(function ($request): bool {
             $tools = collect($request->data()['tools'] ?? []);
             $systemPrompt = (string) data_get($request->data(), 'input.0.content', '');
@@ -197,6 +207,10 @@ class AiWorkorderStatisticsToolTest extends TestCase
     public function test_ai_agent_does_not_expose_statistics_to_technician(): void
     {
         $technician = $this->createUserWithRole('Technician');
+        config([
+            'services.openai.model' => 'gpt-5.4',
+            'services.openai.chat_model' => '',
+        ]);
         Http::fake([
             'https://api.openai.com/v1/responses' => Http::response([
                 'id' => 'statistics-technician-response',
@@ -216,7 +230,9 @@ class AiWorkorderStatisticsToolTest extends TestCase
             $toolNames = collect($request->data()['tools'] ?? [])->pluck('name');
             $systemPrompt = (string) data_get($request->data(), 'input.0.content', '');
 
-            return ! $toolNames->contains('getWorkorderStatistics')
+            return $request->data()['model'] === 'gpt-5.4'
+                && ! array_key_exists('reasoning', $request->data())
+                && ! $toolNames->contains('getWorkorderStatistics')
                 && ! str_contains($systemPrompt, 'getWorkorderStatistics');
         });
     }

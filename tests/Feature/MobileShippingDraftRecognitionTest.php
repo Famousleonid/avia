@@ -35,6 +35,8 @@ class MobileShippingDraftRecognitionTest extends TestCase
     {
         config()->set('services.openai.api_key', 'test-key-not-a-real-secret');
         config()->set('services.openai.retry_attempts', 1);
+        config()->set('services.openai.model', 'gpt-5.4');
+        config()->set('services.openai.chat_model', 'gpt-6.2-sol');
         Http::fake([
             'https://api.openai.com/v1/responses' => Http::response([
                 'output' => [[
@@ -61,6 +63,9 @@ class MobileShippingDraftRecognitionTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('recognition.part_numbers.0', 'SHIP-PN-100')
             ->assertJsonPath('recognition.serial_numbers.0', 'SHIP-SN-200');
+
+        Http::assertSent(fn ($request): bool => $request->data()['model'] === 'gpt-5.4'
+            && ! array_key_exists('reasoning', $request->data()));
     }
 
     public function test_draft_creation_saves_staged_nameplate_photo_in_as_received(): void

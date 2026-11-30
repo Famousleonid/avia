@@ -382,6 +382,7 @@
 
         .processes-modal-body .processes-toolbar {
             display: flex;
+            flex-wrap: wrap;
             justify-content: flex-end;
             margin: 0 1rem .35rem 0;
         }

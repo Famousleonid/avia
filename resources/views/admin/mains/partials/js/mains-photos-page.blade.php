@@ -17,6 +17,14 @@
             return url.href;
         };
         let previewSize = 128;
+        let photoDateTooltips = [];
+        const hidePhotoDates = () => photoDateTooltips.forEach(tooltip => {
+            tooltip.clearDelayTimeouts();
+            tooltip.hide();
+        });
+        scrollerEl?.addEventListener('scroll', hidePhotoDates, {passive: true});
+        contentEl?.addEventListener('dragstart', hidePhotoDates);
+        contentEl?.addEventListener('click', hidePhotoDates);
         let previewSizeChanged = false;
         const applyPreviewSize = value => {
             const parsed = Number(value);
@@ -296,7 +304,7 @@
                                  data-group="${safeGroup}">
                                 <div class="position-relative d-inline-block w-100">
                                     <a data-fancybox="${safeGroup}" href="${escapeAttr(media.big)}" data-caption="${safeLabel}">
-                                        <img data-preview-base="${escapeAttr(media.thumb)}" src="${escapeAttr(previewUrl(media.thumb, previewSize))}" loading="lazy" decoding="async" width="${previewSize}" height="${previewSize}" class="photo-thumbnail border border-primary rounded" alt="${safeLabel}" />
+                                        <img data-uploaded-date="${escapeAttr(media.uploaded_date || '')}" data-preview-base="${escapeAttr(media.thumb)}" src="${escapeAttr(previewUrl(media.thumb, previewSize))}" loading="lazy" decoding="async" width="${previewSize}" height="${previewSize}" class="photo-thumbnail border border-primary rounded" alt="${safeLabel}" />
                                     </a>
 
                                     <button type="button"
@@ -318,7 +326,20 @@
 `;
                 });
 
+                photoDateTooltips.forEach(tooltip => tooltip.destroy());
+                photoDateTooltips = [];
                 contentEl.innerHTML = html;
+                if (typeof window.tippy === 'function') {
+                    photoDateTooltips = window.tippy(contentEl.querySelectorAll('.photo-thumbnail[data-uploaded-date]:not([data-uploaded-date=""])'), {
+                        content: image => image.dataset.uploadedDate,
+                        delay: [1000, 0],
+                        theme: 'avia-dark',
+                        placement: 'top',
+                        appendTo: () => document.body,
+                        allowHTML: false,
+                        touch: false,
+                    });
+                }
                 bindRenderedButtons();
                 bindDnD();
                 bindPhotoFancybox();

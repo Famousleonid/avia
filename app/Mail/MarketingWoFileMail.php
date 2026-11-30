@@ -27,12 +27,7 @@ class MarketingWoFileMail extends Mailable
                 'file' => $this->marketingFile,
                 'workorder' => $workorder,
                 'customer' => $workorder->customer,
-                'openUrl' => route('marketing.index', [
-                    'customer' => $workorder->customer_id,
-                    'tab' => 'workorders',
-                    'wo' => 'W' . $workorder->number,
-                    'files' => 1,
-                ]),
+                'openUrl' => route('marketing.workorders.files.open', [$workorder, $this->marketingFile]),
             ]);
     }
 }

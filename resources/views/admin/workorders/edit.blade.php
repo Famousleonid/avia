@@ -281,6 +281,11 @@
                                             @unless($canChangeTechnik)
                                                 <input type="hidden" name="user_id" value="{{ $current_wo->user_id }}">
                                             @endunless
+                                            @if($canChangeTechnik)
+                                                <label for="technician_transfer_note" class="small mt-2">Handover note (optional; saved when technician changes)</label>
+                                                <input id="technician_transfer_note" name="technician_transfer_note" class="form-control form-control-sm"
+                                                       maxlength="1000" value="{{ old('technician_transfer_note') }}">
+                                            @endif
                                         </div>
                                         <div class="form-group col-lg-4 mt-2">
                                             <label for="customer_po">Modified</label>

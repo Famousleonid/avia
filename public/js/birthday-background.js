@@ -18,7 +18,7 @@
             const descriptions = {
                 off: 'Birthday backgrounds are off for everyone. The saved image and personal backgrounds are kept.',
                 birthday_person: 'Only the birthday Technician sees this background: one day before, the birthday itself and two days after (4 days).',
-                birthday_and_everyone: 'The birthday Technician sees this background for 4 days (−1, birthday, +1, +2). All other employees see it only on the birthday, with the birthday names above the page.',
+                birthday_and_everyone: 'The birthday Technician sees this background for 4 days (−1, birthday, +1, +2). All other employees see it only on the birthday, with the birthday names on the image.',
             };
             document.getElementById('birthdayBackgroundSchedule').textContent = descriptions[audience.value];
         };
@@ -32,7 +32,7 @@
     const banner = document.getElementById('birthdayBackgroundBanner');
     let state = config.state, busy = false, currentUrl = state.url;
     function clear() {
-        document.body.classList.remove('has-birthday-background', 'has-birthday-banner');
+        document.body.classList.remove('has-birthday-background');
         content.style.removeProperty('--birthday-background');
         banner.hidden = true; banner.textContent = '';
         currentUrl = null;
@@ -68,7 +68,6 @@
             document.body.classList.add('has-birthday-background');
             banner.textContent = next.caption || '';
             banner.hidden = !next.caption;
-            document.body.classList.toggle('has-birthday-banner', !!next.caption);
         } catch (_) {
             // Keep the last valid image during a transient failure, but never beyond its birthday window.
             expire();

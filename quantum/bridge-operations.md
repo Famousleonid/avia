@@ -20,6 +20,22 @@
 
 ## Защищённые существующие синхронизации
 
+27/Nov/2026, explicit follow-up authorization to update the RO bridge: patched
+only C:\avia\RO\sync.php and added quantum_ro_presence.php. The redacted
+pre-update runner matched repository HEAD; four reviewed code hunks applied
+with an exact SHA256 precondition and atomic file replacement, preserving the
+bridge's original configuration. Backup:
+C:\avia\RO\backup-presence-20261127-082531\sync.php.
+The .env.sync_quantum, quantum_ro_query.php and run_sync_quantum.ps1 hashes
+were unchanged; task configuration, WO and media sync untouched. Both files
+passed PHP lint with the runner's Oracle environment. Direct read-only helper
+check returned ROD34660 absent and34661 present, without sending confirmations.
+At08:24 the production receiver did not yet contain source_presence_checks;
+the bridge is backward compatible, but automatic warning archival requires
+the user to deploy site /app and /resources. Do not deploy server code through SSH.
+The next unmodified scheduled run at08:28:08–08:28:11 completed successfully:
+2613 rows received,2613 unchanged, status=ok, exit_code=0. No manual sync was run.
+
 При работе с WO не изменять и не перезапускать `sync_quantum`, `C:\avia\RO`, photo/archive sync, их конфигурации и credentials. Чтение существующего `C:\avia\RO\.env.sync_quantum` отдельным WO runner разрешено в рамках запуска; файл не редактируется. Не выводить его содержимое. Разрешение на WO не распространяется на RO или media.
 
 ## Unit History: установленное состояние

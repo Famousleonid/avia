@@ -142,6 +142,17 @@ class WorkorderVisibilityService
         }
     }
 
+    /** The exact complement of the active filter, matching the grey rows in this user's list. */
+    public function applyCompletedFilterForUser(Builder $query, ?User $user): void
+    {
+        $query->where(function (Builder $completed) use ($user): void {
+            $completed->whereNotNull('workorders.done_at');
+            if ($user && $this->usesSubmissionDatesOnly($user)) {
+                $completed->orWhereHas('main', fn (Builder $main) => $this->constrainToFinalSubmission($main));
+            }
+        });
+    }
+
     private function constrainToFinalSubmission(Builder $main): void
     {
         $taskNames = $this->taskNames('submitted_final_inspection_task_names');

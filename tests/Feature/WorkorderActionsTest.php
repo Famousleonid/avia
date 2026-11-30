@@ -7,6 +7,7 @@ use App\Models\ProcessName;
 use App\Models\Task;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
+use App\Models\UserFeatureAccess;
 use App\Models\Workorder;
 use App\Models\WorkorderStdProcess;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -116,6 +117,7 @@ class WorkorderActionsTest extends TestCase
     public function test_user_who_clears_approval_date_remains_on_main_row(): void
     {
         $manager = $this->createUserWithRole('Manager');
+        UserFeatureAccess::create(['feature_key' => 'marketing', 'user_id' => $manager->id]);
         $workorder = $this->createWorkorder();
         $generalTask = GeneralTask::query()->create([
             'name' => 'Approval clear '.uniqid(),
@@ -128,13 +130,13 @@ class WorkorderActionsTest extends TestCase
         ]);
 
         $this->actingAs($manager);
-        $this->postJson(route('workorders.approve.ajax', $workorder), [
+        $this->patchJson(route('marketing.workorders.approval.update', $workorder), [
             'approve_date' => '2026-09-03',
         ])->assertOk();
 
-        $this->postJson(route('workorders.approve.ajax', $workorder), [
+        $this->patchJson(route('marketing.workorders.approval.update', $workorder), [
             'approve_date' => null,
-        ])->assertOk()->assertJsonPath('approved', false);
+        ])->assertOk()->assertJsonPath('workorder.approval_date.iso', null);
 
         $main = \App\Models\Main::query()
             ->where('workorder_id', $workorder->id)
@@ -145,9 +147,10 @@ class WorkorderActionsTest extends TestCase
         $this->assertSame($manager->id, $main->user_id);
     }
 
-    public function test_manager_can_approve_workorder_and_main_record_is_created(): void
+    public function test_sales_manager_can_approve_workorder_and_main_record_is_created(): void
     {
         $manager = $this->createUserWithRole('Manager');
+        UserFeatureAccess::create(['feature_key' => 'marketing', 'user_id' => $manager->id]);
         $workorder = $this->createWorkorder();
         $generalTask = GeneralTask::query()->create([
             'name' => 'Approval',
@@ -174,15 +177,14 @@ class WorkorderActionsTest extends TestCase
             'task_id' => $approvedTask->id,
         ]);
 
-        $response = $this->actingAs($manager)->postJson(route('workorders.approve.ajax', $workorder), [
+        $response = $this->actingAs($manager)->patchJson(route('marketing.workorders.approval.update', $workorder), [
             'approve_date' => '2026-04-10',
         ]);
 
         $response->assertOk();
         $response->assertJsonPath('ok', true);
-        $response->assertJsonPath('approved', true);
-        $response->assertJsonPath('approve_name', $manager->name);
-        $response->assertJsonPath('work_stage', 'OVH in Process');
+        $response->assertJsonPath('workorder.approval_date.iso', '2026-04-10');
+        $response->assertJsonPath('workorder.status', 'OVH in Process');
 
         $workorder->refresh();
 
@@ -348,10 +350,11 @@ class WorkorderActionsTest extends TestCase
             $notApprovedResponse->getContent()
         );
 
+        UserFeatureAccess::create(['feature_key' => 'marketing', 'user_id' => $manager->id]);
         $this->actingAs($manager)
-            ->postJson(route('workorders.approve.ajax', $workorder), ['approve_date' => '2026-07-09'])
+            ->patchJson(route('marketing.workorders.approval.update', $workorder), ['approve_date' => '2026-07-09'])
             ->assertOk()
-            ->assertJsonPath('approved', true);
+            ->assertJsonPath('workorder.approval_date.iso', '2026-07-09');
 
         $approvedResponse = $this->get(route('mains.show', $workorder));
 

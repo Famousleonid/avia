@@ -1,20 +1,26 @@
-<section class="border-top px-2 py-1" aria-label="Task history">
+@if($groups->isEmpty())
+    <div class="text-muted small p-2">No saved dates for archived tasks.</div>
+@else
     <div class="table-responsive">
-        <table class="table table-sm table-dark table-bordered align-middle mb-1">
+        <table class="table table-sm table-bordered dir-table align-middle mb-0 main-archived-tasks-table">
             <thead>
-                <tr><th scope="col">General Task</th><th scope="col">Task</th><th scope="col">Start</th><th scope="col">Finish</th><th scope="col">Date updated by</th></tr>
+                <tr><th scope="col">Task</th><th scope="col">Start</th><th scope="col">Finish</th></tr>
             </thead>
-            <tbody>
-                @foreach($taskHistory as $history)
-                    <tr data-history-task-id="{{ $history->task_id }}" tabindex="-1">
-                        <td>{{ $history->task->generalTask?->name }}</td>
-                        <th scope="row">{{ $history->task->name }}</th>
-                        <td data-history-field="date_start" tabindex="-1">{{ format_project_date($history->date_start) ?? '—' }}</td>
-                        <td data-history-field="date_finish" tabindex="-1">{{ format_project_date($history->date_finish) ?? '—' }}</td>
-                        <td>{{ $history->user?->selection_name ?? '—' }}@if($history->ignore_row) <span class="text-muted">(Ignored)</span>@endif</td>
+            @foreach($groups as $history)
+                @php($first = $history->first())
+                <tbody>
+                    <tr class="main-archived-tasks-group">
+                        <th scope="rowgroup" colspan="3">{{ $first->generalTaskRelation?->name ?? $first->task->generalTask?->name ?? 'Ungrouped' }}</th>
                     </tr>
-                @endforeach
-            </tbody>
+                    @foreach($history as $row)
+                        <tr data-history-task-id="{{ $row->task_id }}">
+                            <th scope="row">{{ $row->task->name }}</th>
+                            <td class="text-nowrap">{{ format_project_date($row->date_start) ?? '—' }}</td>
+                            <td class="text-nowrap">{{ format_project_date($row->date_finish) ?? '—' }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            @endforeach
         </table>
     </div>
-</section>
+@endif

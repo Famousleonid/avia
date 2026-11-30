@@ -23,6 +23,9 @@
             )
         );
         $statusLabel = $isOldWoNotFound ? 'WO not found: old' : ($isWoNotFound ? 'WO not found' : $status);
+        if ($status === \App\Models\QuantumRoLine::SOURCE_DELETED) {
+            $statusLabel = 'Deleted in Quantum';
+        }
         $statusClass = match ($statusLabel) {
             'applied' => 'text-bg-success',
             'ECO FEE' => 'text-bg-info',

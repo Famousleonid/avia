@@ -217,7 +217,7 @@ document.addEventListener('submit', async event => {
     <div class="container-fluid project-settings-page py-3 pb-5">
         <div class="mb-3">
             <h4 class="mb-1">System Settings</h4>
-            <div class="text-muted small">Printed forms, Marketing and per-user project appearance.</div>
+            <div class="text-muted small">Printed forms and project appearance.</div>
         </div>
 
         @if(session('success'))
@@ -238,13 +238,6 @@ document.addEventListener('submit', async event => {
                     >
                         <i class="bi bi-printer"></i>
                         <span>Printed Forms</span>
-                    </a>
-                    <a
-                        href="{{ route('admin.project-settings.index', ['section' => 'marketing']) }}"
-                        class="list-group-item list-group-item-action {{ $activeSection === 'marketing' ? 'active' : '' }}"
-                    >
-                        <i class="bi bi-megaphone"></i>
-                        <span>Marketing</span>
                     </a>
                     <a
                         href="{{ route('admin.project-settings.index', ['section' => 'user-background', 'user_id' => $selectedUser?->id]) }}"
@@ -308,58 +301,6 @@ document.addEventListener('submit', async event => {
                         </div>
                         <div class="project-settings-panel-footer">
                             <button type="submit" class="btn btn-outline-primary">Save Printed Forms</button>
-                        </div>
-                    </form>
-                @elseif($activeSection === 'marketing')
-                    <form method="POST" action="{{ route('admin.project-settings.update') }}">
-                        @csrf
-                        <input type="hidden" name="settings_section" value="marketing">
-
-                        <div class="project-settings-panel-header">
-                            <h5>Marketing</h5>
-                            <div class="text-muted small mt-1">Email reminders for WO Estimate Date.</div>
-                        </div>
-                        <div class="project-settings-panel-body">
-                            <div class="mb-3">
-                                <label class="form-label fw-semibold" for="marketingWoEstimateEmailRecipients">
-                                    WO Estimate Date email recipients
-                                </label>
-                                <textarea
-                                    id="marketingWoEstimateEmailRecipients"
-                                    name="marketing_wo_estimate_email_recipients"
-                                    class="form-control @error('marketing_wo_estimate_email_recipients') is-invalid @enderror"
-                                    placeholder="sales@example.com&#10;manager@example.com"
-                                >{{ old('marketing_wo_estimate_email_recipients', $marketingWoEstimateEmailRecipientsText ?? '') }}</textarea>
-                                <div class="form-text">One or more emails separated by line breaks, commas, semicolons, or spaces.</div>
-                                @error('marketing_wo_estimate_email_recipients')
-                                    <div class="invalid-feedback">{{ $message }}</div>
-                                @enderror
-                            </div>
-
-                            <div class="row g-3 align-items-end">
-                                <div class="col-sm-4">
-                                    <label class="form-label fw-semibold" for="marketingWoEstimateEmailDelayDays">Send after days</label>
-                                    <input
-                                        id="marketingWoEstimateEmailDelayDays"
-                                        name="marketing_wo_estimate_email_delay_days"
-                                        class="form-control @error('marketing_wo_estimate_email_delay_days') is-invalid @enderror"
-                                        type="number"
-                                        min="0"
-                                        max="365"
-                                        step="1"
-                                        value="{{ old('marketing_wo_estimate_email_delay_days', $marketingWoEstimateEmailDelayDays ?? 5) }}"
-                                    >
-                                    @error('marketing_wo_estimate_email_delay_days')
-                                        <div class="invalid-feedback">{{ $message }}</div>
-                                    @enderror
-                                </div>
-                                <div class="col-sm-8 text-muted small">
-                                    If the WO is still Waiting Approval, the reminder is sent this many calendar days after WO Estimate Date.
-                                </div>
-                            </div>
-                        </div>
-                        <div class="project-settings-panel-footer">
-                            <button type="submit" class="btn btn-outline-primary">Save Marketing</button>
                         </div>
                     </form>
                 @elseif($activeSection === 'birthday-background')

@@ -3,32 +3,58 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\MarketingWoEstimateDateMail;
 use App\Models\Country;
 use App\Models\Customer;
 use App\Models\CustomerAircraft;
 use App\Models\CustomerContact;
 use App\Models\CustomerInteractionNote;
 use App\Models\CustomerMarketingProfile;
+use App\Models\Instruction;
 use App\Models\MarketingCompanyType;
 use App\Models\MarketingSegment;
+use App\Models\MarketingWoEstimateNotification;
 use App\Models\MarketingWoFile;
 use App\Models\Manual;
 use App\Models\Plane;
+use App\Models\ProjectSetting;
+use App\Models\Task;
+use App\Models\Unit;
 use App\Models\User;
+use App\Models\UserUiSetting;
 use App\Models\Workorder;
+use App\Models\WorkStage;
 use App\Services\MarketingWoEstimateNotificationService;
 use App\Services\SalesReportService;
+use App\Services\Workorders\WorkStageHistory;
+use App\Services\Workorders\WorkStageService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class MarketingController extends Controller
 {
+    private const DATE_COMPARISONS = ['lt' => '<', 'gt' => '>', 'eq' => '='];
+    private const WORKORDER_PAGE_SIZE = 50;
+    private const WORKORDER_RELATIONS = [
+        'customer:id,name', 'unit.manual.plane', 'unit.manual.planes', 'instruction', 'media', 'marketingFiles.reads',
+    ];
+
+    private const ESTIMATE_EMAIL_TEMPLATE_RULES = [
+        'subject_template' => ['present', 'nullable', 'string', 'max:255', 'not_regex:/[\r\n]/'],
+        'body_template' => ['present', 'nullable', 'string', 'max:10000'],
+    ];
+
+    private const ESTIMATE_EMAIL_DAYS_RULES = ['sometimes', 'required', 'integer', 'min:0', 'max:365'];
+
     private const ADDRESS_CATEGORY_LABELS = [
         'logistics' => 'Logistics',
         'shipping' => 'Shipping',
@@ -44,19 +70,63 @@ class MarketingController extends Controller
         'Other',
     ];
 
-    public function index(): View
+    private const COMPANY_PROFILE_SEARCH_FIELDS = [
+        'country', 'address', 'street_address', 'city', 'state_province', 'post_code', 'company_notes', 'terms_label',
+    ];
+
+    private const COMPANY_CONTACT_SEARCH_FIELDS = [
+        'first_name', 'last_name', 'position', 'email', 'email_2', 'phone', 'cell_phone', 'contact_type',
+    ];
+
+    public function __construct(private WorkStageService $workStages) {}
+
+    public function index(Request $request): View
     {
+        $countries = Country::query()->where('active', true)->orderBy('sort_order')->orderBy('name')->get(['id', 'alpha2', 'name']);
         $users = User::query()
             ->withoutReviewAccounts()
             ->with(['role', 'featureAccesses'])
             ->orderBy('name')
             ->get(['id', 'name', 'selection_name_order', 'email', 'role_id']);
+        $uiSettings = UserUiSetting::query()
+            ->where('user_id', $request->user()->id)
+            ->where('scope', 'marketing.index')
+            ->pluck('value', 'key');
+        $stageCatalog = $this->workStages->workflowStages();
+        $initialWorkordersOnlyActive = $request->has('only_active')
+            ? $request->boolean('only_active')
+            : !$request->filled('wo') && $uiSettings->get('workorders_only_active') === true;
+        $savedWorkorderFilters = $this->savedWorkorderFilters($uiSettings);
+        $initialWorkorderCustomer = isset($savedWorkorderFilters['all']['wo_customer_id'])
+            ? Customer::query()->find($savedWorkorderFilters['all']['wo_customer_id'], ['id', 'name'])
+            : null;
+        if (!$initialWorkorderCustomer) {
+            unset($savedWorkorderFilters['all']['wo_customer_id']);
+        }
+        $initialAllWorkorderFilters = $savedWorkorderFilters['all'];
+        foreach (array_keys($initialAllWorkorderFilters) as $key) {
+            if (str_ends_with($key, '_op') && !isset($initialAllWorkorderFilters[substr($key, 0, -3)])) {
+                unset($initialAllWorkorderFilters[$key]);
+            }
+        }
+        if ($initialWorkordersOnlyActive) {
+            $initialAllWorkorderFilters['only_active'] = 1;
+        }
 
         return view('admin.marketing.index', [
+            'userUiSettingsInitial' => ['marketing.index' => (object) $uiSettings->all()],
+            'initialWorkordersOnlyActive' => $initialWorkordersOnlyActive,
+            'savedWorkorderFilters' => $savedWorkorderFilters,
+            'initialWorkorderCustomer' => $initialWorkorderCustomer,
+            'initialAllWorkorderFilters' => $initialAllWorkorderFilters,
+            'initialAllWorkorders' => $this->workorderPage($initialAllWorkorderFilters, $stageCatalog),
             'companyTypes' => MarketingCompanyType::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name']),
             'segments' => MarketingSegment::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name']),
-            'countries' => Country::query()->where('active', true)->orderBy('sort_order')->orderBy('name')->get(['id', 'alpha2', 'name']),
+            'countries' => $countries,
+            'companyCountryAliases' => $countries->mapWithKeys(fn (Country $country) => [$country->id => $this->countryFilterAliases($country)]),
             'planes' => Plane::query()->orderBy('type')->get(['id', 'type']),
+            'workorderStageOptions' => $stageCatalog->pluck('name', 'workflow_key'),
+            'workorderTaskOptions' => Instruction::query()->orderBy('name')->orderBy('id')->pluck('name', 'id'),
             'componentManuals' => Manual::query()
                 ->whereHas('units')
                 ->orderBy('title')
@@ -71,6 +141,98 @@ class MarketingController extends Controller
                 ->values(),
             'lifecycleOptions' => $this->lifecycleOptions(),
             'addressCategoryLabels' => $this->addressCategoryLabels(),
+            'woEstimateEmailRecipients' => implode("\n", ProjectSetting::marketingWoEstimateEmailRecipients()),
+            'woEstimateEmailTemplates' => ProjectSetting::marketingWoEstimateEmailTemplates(),
+            'woEstimateEmailVariables' => MarketingWoEstimateDateMail::VARIABLES,
+            'woEstimateEmailDelivery' => ProjectSetting::marketingWoEstimateEmailDelivery(),
+        ]);
+    }
+
+    public function updateWoEstimateEmailSettings(
+        Request $request,
+        MarketingWoEstimateNotificationService $estimateNotifications,
+    ): JsonResponse {
+        $data = $request->validate([
+            'marketing_wo_estimate_email_recipients' => ['present', 'nullable', 'string', 'max:4000'],
+            ...self::ESTIMATE_EMAIL_TEMPLATE_RULES,
+            'send_immediately' => ['sometimes', 'required', 'boolean'],
+            'repeat_every_days' => self::ESTIMATE_EMAIL_DAYS_RULES,
+            'repeat_enabled' => ['sometimes', 'required', 'boolean'],
+        ]);
+
+        $emails = array_values(array_unique(preg_split('/[\s,;]+/', strtolower(
+            $data['marketing_wo_estimate_email_recipients'] ?? ''
+        ), -1, PREG_SPLIT_NO_EMPTY)));
+        foreach ($emails as $email) {
+            if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                throw ValidationException::withMessages([
+                    'marketing_wo_estimate_email_recipients' => "Invalid email: {$email}",
+                ]);
+            }
+        }
+
+        $delivery = ProjectSetting::marketingWoEstimateEmailDelivery();
+        $repeatDays = (int) ($data['repeat_every_days'] ?? $delivery['repeat_every_days']);
+        $repeatEnabled = $repeatDays > 0 && (bool) ($data['repeat_enabled'] ?? $delivery['repeat_enabled']);
+        $settings = DB::transaction(function () use ($estimateNotifications, $delivery, $repeatDays, $repeatEnabled, $emails, $data): ProjectSetting {
+            $settings = ProjectSetting::setMarketingWoEstimateEmailSettings(
+                $emails,
+                $data['subject_template'],
+                $data['body_template'],
+                (bool) ($data['send_immediately'] ?? $delivery['send_immediately']),
+                $repeatDays,
+                $repeatEnabled,
+            );
+            $oldInterval = $delivery['repeat_enabled'] ? $delivery['repeat_every_days'] : 0;
+            $newInterval = $repeatEnabled ? $repeatDays : 0;
+            if ($newInterval !== $oldInterval) {
+                $estimateNotifications->rescheduleRepeats($newInterval);
+            }
+
+            return $settings;
+        });
+
+        return response()->json([
+            'marketing_wo_estimate_email_recipients' => implode("\n", $emails),
+            'subject_template' => $settings->value['subject_template'],
+            'body_template' => $settings->value['body_template'],
+            'send_immediately' => $settings->value['send_immediately'],
+            'repeat_every_days' => $settings->value['repeat_every_days'],
+            'repeat_enabled' => $settings->value['repeat_enabled'],
+        ]);
+    }
+
+    public function previewWoEstimateEmail(Request $request): JsonResponse
+    {
+        $templates = $request->validate([
+            ...self::ESTIMATE_EMAIL_TEMPLATE_RULES,
+            'repeat_every_days' => self::ESTIMATE_EMAIL_DAYS_RULES,
+        ]);
+        $workorder = new Workorder([
+            'number' => 100001,
+            'wo_estimate_amount' => '4200.00',
+            'customer_po' => 'RO-100001',
+            'description' => 'Main landing gear',
+            'serial_number' => '00123',
+            'wo_terms' => 'NET 30',
+        ]);
+        $workorder->setRelation('unit', new Unit(['part_number' => '2801A0000-04']));
+        $workorder->setRelation('instruction', new Instruction(['name' => 'Overhaul']));
+
+        $notification = new MarketingWoEstimateNotification(['estimate_date' => now()->toDateString()]);
+        $notification->setRelation('workorder', $workorder);
+        $notification->setRelation('customer', new Customer(['name' => 'Example Customer']));
+
+        $mail = (new MarketingWoEstimateDateMail(
+            $notification,
+            $templates,
+            preview: true,
+            repeatDays: isset($templates['repeat_every_days']) ? (int) $templates['repeat_every_days'] : null,
+        ))->build();
+
+        return response()->json([
+            'subject' => $mail->subject,
+            'html' => view($mail->view, $mail->viewData)->render(),
         ]);
     }
 
@@ -87,6 +249,7 @@ class MarketingController extends Controller
             'follow_up' => ['nullable', Rule::in(['due', 'upcoming', 'none'])],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:75'],
+            'directory' => ['nullable', 'boolean'],
         ]);
 
         $q = trim((string) ($filters['q'] ?? ''));
@@ -101,9 +264,19 @@ class MarketingController extends Controller
                 'marketingAircraft.plane',
                 'marketingContacts',
             ])
-            ->withCount(['workorders', 'marketingContacts', 'marketingNotes'])
+            ->withCount(['workorders', 'marketingContacts'])
             ->orderBy('name')
             ->orderBy('id');
+
+        if (!empty($filters['directory'])) {
+            return response()->json([
+                'items' => $query->get()->map(fn (Customer $customer) => $this->companyTableRow($customer) + [
+                    'directory_filter' => $this->companyDirectoryFilter($customer),
+                ]),
+            ]);
+        }
+
+        $query->withCount('marketingNotes');
 
         if ($q !== '') {
             $like = '%' . $this->escapeLike($q) . '%';
@@ -111,29 +284,21 @@ class MarketingController extends Controller
             $query->where(function ($inner) use ($like) {
                 $inner->where('name', 'like', $like)
                     ->orWhereHas('marketingProfile', function ($profile) use ($like) {
-                        $profile->where('country', 'like', $like)
-                            ->orWhere('address', 'like', $like)
-                            ->orWhere('street_address', 'like', $like)
-                            ->orWhere('city', 'like', $like)
-                            ->orWhere('state_province', 'like', $like)
-                            ->orWhere('post_code', 'like', $like)
-                            ->orWhere('company_notes', 'like', $like)
-                            ->orWhereRaw('CAST(address_categories AS CHAR) LIKE ?', [$like])
-                            ->orWhere('terms_label', 'like', $like);
+                        $profile->whereRaw('CAST(address_categories AS CHAR) LIKE ?', [$like]);
+                        foreach (self::COMPANY_PROFILE_SEARCH_FIELDS as $field) {
+                            $profile->orWhere($field, 'like', $like);
+                        }
                     })
                     ->orWhereHas('marketingProfile.countryRef', function ($country) use ($like) {
                         $country->where('name', 'like', $like)
                             ->orWhere('alpha2', 'like', $like);
                     })
                     ->orWhereHas('marketingContacts', function ($contact) use ($like) {
-                        $contact->where('first_name', 'like', $like)
-                            ->orWhere('last_name', 'like', $like)
-                            ->orWhere('position', 'like', $like)
-                            ->orWhere('email', 'like', $like)
-                            ->orWhere('email_2', 'like', $like)
-                            ->orWhere('phone', 'like', $like)
-                            ->orWhere('cell_phone', 'like', $like)
-                            ->orWhere('contact_type', 'like', $like);
+                        $contact->where(function ($terms) use ($like) {
+                            foreach (self::COMPANY_CONTACT_SEARCH_FIELDS as $field) {
+                                $terms->orWhere($field, 'like', $like);
+                            }
+                        });
                     })
                     ->orWhereHas('marketingAircraft.plane', function ($plane) use ($like) {
                         $plane->where('type', 'like', $like);
@@ -504,43 +669,135 @@ class MarketingController extends Controller
 
     public function customerWorkorders(Request $request, Customer $customer): JsonResponse
     {
+        return $this->listWorkorders($request, $customer);
+    }
+
+    public function allWorkorders(Request $request): JsonResponse
+    {
+        return $this->listWorkorders($request);
+    }
+
+    private function listWorkorders(Request $request, ?Customer $customer = null): JsonResponse
+    {
         $data = $request->validate([
             'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:'.self::WORKORDER_PAGE_SIZE],
+            'only_active' => ['nullable', 'boolean'],
+            ...$this->workorderFilterRules(),
+        ]);
+
+        if ($customer) {
+            $this->ensureProfile($customer);
+        }
+
+        return response()->json($this->workorderPage($data, $this->workStages->workflowStages(), $customer));
+    }
+
+    private function workorderFilterRules(): array
+    {
+        $dateComparison = ['nullable', Rule::in(array_keys(self::DATE_COMPARISONS))];
+
+        return [
+            'wo_customer_id' => ['nullable', 'integer', 'min:1'],
             'wo_q' => ['nullable', 'string', 'max:120'],
             'wo_number' => ['nullable', 'string', 'max:60'],
-            'wo_status' => ['nullable', 'string', 'max:60'],
+            'wo_status' => ['nullable', 'string', 'max:250'],
+            'wo_stages' => ['nullable', 'string', 'max:1000'],
             'wo_ro' => ['nullable', 'string', 'max:120'],
             'wo_part' => ['nullable', 'string', 'max:120'],
             'wo_description' => ['nullable', 'string', 'max:120'],
             'wo_serial' => ['nullable', 'string', 'max:120'],
             'wo_task' => ['nullable', 'string', 'max:120'],
+            'wo_task_ids' => ['nullable', 'string', 'max:1000', 'regex:/\A[1-9]\d*(?:,[1-9]\d*)*\z/'],
             'wo_terms' => ['nullable', 'string', 'max:120'],
             'wo_estimate' => ['nullable', 'string', 'max:120'],
+            'wo_received_date' => ['nullable', 'string', 'max:60'],
+            'wo_received_date_op' => $dateComparison,
+            'wo_ecd' => ['nullable', 'string', 'max:60'],
+            'wo_ecd_op' => $dateComparison,
             'wo_estimate_date' => ['nullable', 'string', 'max:60'],
+            'wo_estimate_date_op' => $dateComparison,
             'wo_approval_date' => ['nullable', 'string', 'max:60'],
+            'wo_approval_date_op' => $dateComparison,
             'wo_invoice' => ['nullable', 'string', 'max:60'],
             'wo_invoice_date' => ['nullable', 'string', 'max:60'],
+            'wo_invoice_date_op' => $dateComparison,
             'wo_ship_date' => ['nullable', 'string', 'max:60'],
+            'wo_ship_date_op' => $dateComparison,
             'wo_awb' => ['nullable', 'string', 'max:120'],
-        ]);
+        ];
+    }
 
-        $perPage = (int) ($data['per_page'] ?? 20);
-        $profile = $this->ensureProfile($customer);
+    private function savedWorkorderFilters(Collection $uiSettings): array
+    {
+        $rules = Arr::except($this->workorderFilterRules(), ['wo_status', 'wo_task']);
+        $viewRules = [
+            'all' => Arr::except($rules, ['wo_ship_date', 'wo_ship_date_op', 'wo_awb']),
+            'customer' => Arr::except($rules, ['wo_customer_id', 'wo_received_date', 'wo_received_date_op', 'wo_ecd', 'wo_ecd_op']),
+        ];
+        $filters = [];
+        foreach ($viewRules as $view => $rules) {
+            $saved = array_intersect_key((array) $uiSettings->get('workorders_filters_'.$view), $rules);
+            $invalid = Validator::make($saved, $rules)->errors()->toArray();
+            $filters[$view] = array_filter(
+                array_diff_key($saved, $invalid),
+                fn ($value) => $value !== null && $value !== '',
+            );
+        }
 
+        return $filters;
+    }
+
+    private function workorderPage(array $data, Collection $stageCatalog, ?Customer $customer = null): array
+    {
+        $perPage = (int) ($data['per_page'] ?? self::WORKORDER_PAGE_SIZE);
+        $companyFilter = $customer?->id ?? $data['wo_customer_id'] ?? null;
         $query = Workorder::query()
-            ->where('customer_id', $customer->id)
-            ->with(['unit.manual.plane', 'unit.manual.planes', 'instruction', 'main.task', 'media', 'marketingFiles.reads'])
+            ->when($companyFilter, fn ($query) => $query->where('customer_id', $companyFilter))
+            ->when($data['only_active'] ?? false, fn ($query) => $query->notCompleted());
+        $this->applyMarketingWorkorderColumnFilters($query, $data);
+
+        $statusSearch = trim((string) ($data['wo_status'] ?? ''));
+        $stageSelection = trim((string) ($data['wo_stages'] ?? ''));
+        $globalSearch = trim((string) ($data['wo_q'] ?? ''));
+        $statusKeys = $this->matchingStageKeys($stageCatalog, $statusSearch);
+        if ($stageSelection !== '') {
+            $selectedKeys = $stageCatalog->keys()->intersect(explode(',', $stageSelection));
+            $statusKeys = $statusSearch === '' ? $selectedKeys : $statusKeys->intersect($selectedKeys);
+        }
+        $globalKeys = $this->matchingStageKeys($stageCatalog, $globalSearch);
+        $stageKeysById = null;
+
+        if ($statusKeys->isNotEmpty() || $globalKeys->isNotEmpty()) {
+            $candidates = (clone $query)->get(['workorders.id', 'workorders.approve_at']);
+            $stageKeysById = $this->workStages->keysForWorkorders($candidates);
+        }
+
+        if ($statusSearch !== '' || $stageSelection !== '') {
+            $query->whereIntegerInRaw('workorders.id', $this->workorderIdsForStages($stageKeysById, $statusKeys));
+        }
+
+        if ($globalSearch !== '') {
+            $this->applyMarketingWorkorderGlobalSearch(
+                $query, $globalSearch, $this->workorderIdsForStages($stageKeysById, $globalKeys), $customer === null
+            );
+        }
+
+        $workorders = $query
+            ->with(self::WORKORDER_RELATIONS)
             ->orderByDesc('open_at')
-            ->orderByDesc('number');
+            ->orderByDesc('number')
+            ->orderByDesc('id')
+            ->paginate($perPage, page: (int) ($data['page'] ?? 1));
+        $stages = $this->workStages->stagesForWorkorders($workorders->getCollection());
 
-        $this->applyMarketingWorkorderFilters($query, $data, $profile);
-
-        $workorders = $query->paginate($perPage);
-
-        return response()->json([
+        return [
             'items' => $workorders->getCollection()
-                ->map(fn (Workorder $workorder) => $this->workorderRow($workorder, $profile))
+                ->map(fn (Workorder $workorder) => $this->workorderRow(
+                    $workorder,
+                    $stageCatalog->get($stages->get($workorder->id)['key'] ?? ''),
+                    $stages->get($workorder->id)['date'] ?? null
+                ))
                 ->values(),
             'pagination' => [
                 'current_page' => $workorders->currentPage(),
@@ -549,7 +806,7 @@ class MarketingController extends Controller
                 'per_page' => $workorders->perPage(),
                 'total' => $workorders->total(),
             ],
-        ]);
+        ];
     }
 
     public function updateWorkorderSalesFields(
@@ -560,13 +817,11 @@ class MarketingController extends Controller
     {
         abort_if($workorder->is_draft, 404);
 
-        $hasEstimateDateInput = $request->has('estimate_date');
-        $oldEstimateDate = $workorder->wo_estimate_date?->toDateString();
-
         $data = $request->validate([
             'wo_terms' => ['nullable', 'string', 'max:120'],
             'wo_estimate_amount' => ['nullable', 'string', 'max:60'],
             'estimate_date' => ['nullable', 'string', 'max:32'],
+            'approve_date' => ['sometimes', 'nullable', 'date_format:Y-m-d,d/M/Y'],
             'sales_invoice_amount' => ['nullable', 'string', 'max:60'],
             'sales_invoice_date' => ['nullable', 'string', 'max:32'],
             'shipping_shipment_at' => ['nullable', 'string', 'max:32'],
@@ -582,28 +837,97 @@ class MarketingController extends Controller
             'shipping_awb_no' => trim((string) ($data['shipping_awb_no'] ?? '')) ?: null,
         ];
 
-        if ($hasEstimateDateInput) {
+        if (array_key_exists('estimate_date', $data)) {
             $updates['wo_estimate_date'] = $this->parseDateInput($data['estimate_date'] ?? null, 'estimate_date');
         }
 
-        $workorder->forceFill($updates)->save();
+        [$workorder, $estimateNotification] = DB::transaction(function () use ($workorder, $updates, $data, $request, $estimateNotifications): array {
+            $workorder = Workorder::whereKey($workorder->id)->whereHas('customer')->lockForUpdate()->firstOrFail();
+            $oldEstimateDate = $workorder->wo_estimate_date?->toDateString();
+            $workorder->forceFill($updates)->save();
 
-        if ($hasEstimateDateInput) {
-            $workorder->refresh();
-            $estimateNotifications->handleEstimateDateChange(
+            if (array_key_exists('approve_date', $data)) {
+                $this->applyWorkorderApproval($workorder, parse_project_date($data['approve_date']), $request->user());
+            }
+
+            return [
                 $workorder,
-                $oldEstimateDate,
-                $workorder->wo_estimate_date?->toDateString()
-            );
+                $estimateNotifications->handleEstimateDateChange($workorder, $oldEstimateDate, $workorder->wo_estimate_date?->toDateString()),
+            ];
+        });
+
+        if ($estimateNotification) {
+            DB::afterCommit(fn () => $estimateNotifications->sendNotification($estimateNotification->id));
         }
 
-        $customer = $workorder->customer()->firstOrFail();
-        $profile = $this->ensureProfile($customer);
-        $workorder->load(['unit.manual.plane', 'unit.manual.planes', 'instruction', 'main.task', 'media', 'marketingFiles.reads']);
+        $this->ensureProfile($workorder->customer()->firstOrFail());
+
+        return $this->workorderUpdateResponse($workorder);
+    }
+
+    public function updateWorkorderApproval(Request $request, Workorder $workorder): JsonResponse
+    {
+        $data = $request->validate([
+            'approve_date' => ['present', 'nullable', 'date_format:Y-m-d,d/M/Y'],
+        ]);
+        $date = parse_project_date($data['approve_date']);
+
+        $actor = $request->user();
+        $workorder = DB::transaction(function () use ($workorder, $date, $actor): Workorder {
+            $workorder = Workorder::whereKey($workorder->id)->whereHas('customer')->lockForUpdate()->firstOrFail();
+            $this->applyWorkorderApproval($workorder, $date, $actor);
+
+            return $workorder;
+        });
+
+        return $this->workorderUpdateResponse($workorder);
+    }
+
+    public function workorderStageHistory(Workorder $workorder, WorkStageHistory $history): JsonResponse
+    {
+        abort_if($workorder->is_draft, 404);
+
+        return response()->json(['items' => $history->forWorkorder($workorder)]);
+    }
+
+    private function applyWorkorderApproval(Workorder $workorder, ?string $date, User $actor): void
+    {
+        if ($workorder->approve_at?->toDateString() === $date) {
+            return;
+        }
+
+        $workorder->forceFill([
+            'approve_at' => $date,
+            'approve_name' => $date === null ? null : $actor->name,
+            'approval_changed_by' => $actor->name,
+            'approval_changed_at' => now(),
+        ])->save();
+
+        $task = Task::active()->where('name', 'Approved')->orderBy('id')->first();
+        if (! $task) {
+            return;
+        }
+
+        $main = $workorder->main()->firstOrNew(
+            ['task_id' => $task->id],
+            ['general_task_id' => $task->general_task_id],
+        );
+        if ($main->exists || $date !== null) {
+            $main->user_id = $actor->id;
+            $main->date_finish = $date;
+            $workorder->main()->save($main);
+        }
+    }
+
+    private function workorderUpdateResponse(Workorder $workorder): JsonResponse
+    {
+        $workorder->load(self::WORKORDER_RELATIONS);
+        $milestone = $this->workStages->stagesForWorkorders(collect([$workorder]))->get($workorder->id);
+        $stage = $milestone === null ? null : $this->workStages->workflowStages()->get($milestone['key']);
 
         return response()->json([
             'ok' => true,
-            'workorder' => $this->workorderRow($workorder, $profile),
+            'workorder' => $this->workorderRow($workorder, $stage, $milestone['date'] ?? null),
         ]);
     }
 
@@ -904,15 +1228,33 @@ class MarketingController extends Controller
             'profile' => $this->profileRow($customer->marketingProfile),
             'contacts' => $customer->marketingContacts->map(fn (CustomerContact $contact) => $this->contactRow($contact))->values(),
             'notes' => $customer->marketingNotes->take(30)->map(fn (CustomerInteractionNote $note) => $this->noteRow($note))->values(),
+            'directory_filter' => $this->companyDirectoryFilter($customer),
         ]);
     }
 
     private function customerRow(Customer $customer): array
     {
         $profile = $customer->marketingProfile;
-        $country = $this->countryName($profile);
         $streetAddress = (string) ($profile?->street_address ?? $profile?->address ?? '');
-        $formattedAddress = $this->formattedCompanyAddress($profile);
+
+        return $this->companyTableRow($customer) + [
+            'address' => $streetAddress,
+            'street_address' => $streetAddress,
+            'city' => (string) ($profile?->city ?? ''),
+            'state_province' => (string) ($profile?->state_province ?? ''),
+            'post_code' => (string) ($profile?->post_code ?? ''),
+            'company_notes' => (string) ($profile?->company_notes ?? ''),
+            'formatted_address' => $this->formattedCompanyAddress($profile),
+            'address_categories' => $this->addressCategories($profile),
+            'terms_label' => (string) ($profile?->terms_label ?? ''),
+            'notes_count' => (int) ($customer->marketing_notes_count ?? 0),
+            'last_contact_at' => $this->datePayload($profile?->last_contact_at),
+        ];
+    }
+
+    private function companyTableRow(Customer $customer): array
+    {
+        $profile = $customer->marketingProfile;
         $contacts = $customer->marketingContacts ?? collect();
         $primaryContact = $contacts->firstWhere('is_primary', true) ?: $contacts->first();
         $aircraft = ($customer->marketingAircraft ?? collect())
@@ -927,31 +1269,45 @@ class MarketingController extends Controller
             'id' => $customer->id,
             'name' => (string) $customer->name,
             'country_id' => $profile?->country_id,
-            'country' => $country,
-            'address' => $streetAddress,
-            'street_address' => $streetAddress,
-            'city' => (string) ($profile?->city ?? ''),
-            'state_province' => (string) ($profile?->state_province ?? ''),
-            'post_code' => (string) ($profile?->post_code ?? ''),
-            'company_notes' => (string) ($profile?->company_notes ?? ''),
-            'formatted_address' => $formattedAddress,
-            'address_categories' => $this->addressCategories($profile),
+            'country' => $this->countryName($profile),
             'company_type' => $profile?->companyType?->name,
             'company_type_id' => $profile?->company_type_id,
             'segment' => $profile?->segment?->name,
             'segment_id' => $profile?->segment_id,
-            'terms_label' => (string) ($profile?->terms_label ?? ''),
             'lifecycle_status' => (string) ($profile?->lifecycle_status ?? CustomerMarketingProfile::STATUS_EXISTING),
             'lifecycle_label' => $this->lifecycleOptions()[$profile?->lifecycle_status ?? CustomerMarketingProfile::STATUS_EXISTING] ?? 'Existing',
             'aircraft' => $aircraft,
             'aircraft_text' => $aircraft->pluck('type')->implode(', '),
             'primary_contact' => $primaryContact ? $this->contactRow($primaryContact) : null,
             'contacts_count' => (int) ($customer->marketing_contacts_count ?? $contacts->count()),
-            'notes_count' => (int) ($customer->marketing_notes_count ?? 0),
             'workorders_count' => (int) ($customer->workorders_count ?? 0),
-            'last_contact_at' => $this->datePayload($profile?->last_contact_at),
             'next_follow_up_at' => $this->datePayload($profile?->next_follow_up_at),
             'follow_up_state' => $this->followUpState($profile?->next_follow_up_at),
+        ];
+    }
+
+    private function companyDirectoryFilter(Customer $customer): array
+    {
+        $profile = $customer->marketingProfile;
+        $searchTerms = [
+            $customer->name,
+            ...array_values($profile?->only(self::COMPANY_PROFILE_SEARCH_FIELDS) ?? []),
+            $profile?->getRawOriginal('address_categories'),
+            $profile?->countryRef?->name,
+            $profile?->countryRef?->alpha2,
+        ];
+
+        foreach ($customer->marketingContacts as $contact) {
+            array_push($searchTerms, ...array_values($contact->only(self::COMPANY_CONTACT_SEARCH_FIELDS)));
+        }
+        foreach ($customer->marketingAircraft as $aircraft) {
+            $searchTerms[] = $aircraft->plane?->type;
+        }
+
+        return [
+            'search_terms' => array_values(array_unique(array_filter($searchTerms, fn ($term) => $term !== null && $term !== ''))),
+            'legacy_country' => $profile?->country_id === null ? $profile?->country : null,
+            'has_profile' => $profile !== null,
         ];
     }
 
@@ -1020,10 +1376,8 @@ class MarketingController extends Controller
         ];
     }
 
-    private function workorderRow(Workorder $workorder, CustomerMarketingProfile $profile): array
+    private function workorderRow(Workorder $workorder, ?WorkStage $stage, mixed $stageDate): array
     {
-        $isDone = $workorder->isDone();
-        $status = $isDone ? 'Complete' : ($workorder->approve_at ? 'In Process' : 'Waiting Approval');
         $media = $workorder->media ?? collect();
         $productionMedia = $media->reject(fn ($item) => $item->collection_name === MarketingWoFile::COLLECTION);
         $pdfCount = $productionMedia->filter(fn ($item) => str_contains((string) $item->mime_type, 'pdf'))->count();
@@ -1042,6 +1396,10 @@ class MarketingController extends Controller
             'id' => $workorder->id,
             'number' => $workorder->number,
             'number_label' => 'W' . $workorder->number,
+            'customer_name' => $workorder->customer?->name,
+            'received_date' => $this->datePayload($workorder->open_at),
+            'stage_date' => $this->datePayload($stage === null ? null : $stageDate),
+            'expected_completion_date' => $this->datePayload($workorder->expected_completion_date),
             'ro_number' => (string) ($workorder->customer_po ?? ''),
             'part_number' => (string) ($workorder->unit?->part_number ?? ''),
             'description' => (string) ($workorder->displayDescription() ?? $workorder->description ?? ''),
@@ -1050,10 +1408,13 @@ class MarketingController extends Controller
             'aircraft_type' => (string) ($workorder->unit?->manual?->planeTypesLabel() ?? ''),
             'task' => (string) ($workorder->instruction?->name ?? ''),
             'terms' => (string) ($workorder->wo_terms ?? ''),
-            'status' => $status,
+            'status' => $stage?->name,
+            'stage_color' => $stage?->text_color,
+            'is_complete' => $workorder->isDone(),
             'estimate_amount' => $this->moneyPayload($workorder->wo_estimate_amount),
             'estimate_date' => $this->datePayload($workorder->wo_estimate_date),
             'approval_date' => $this->datePayload($workorder->approve_at),
+            'approval_tooltip' => $workorder->approvalTooltip(),
             'sales_invoice_amount' => $this->moneyPayload($workorder->sales_invoice_amount),
             'sales_invoice_date' => $this->datePayload($workorder->sales_invoice_date),
             'shipping_shipment_at' => $this->datePayload($workorder->shipping_shipment_at),
@@ -1071,38 +1432,41 @@ class MarketingController extends Controller
         ];
     }
 
-    private function applyMarketingWorkorderFilters($query, array $filters, CustomerMarketingProfile $profile): void
+    private function applyMarketingWorkorderColumnFilters($query, array $filters): void
     {
-        $global = trim((string) ($filters['wo_q'] ?? ''));
-        if ($global !== '') {
-            $this->applyMarketingWorkorderGlobalSearch($query, $global, $profile);
-        }
-
         $this->applyMarketingWorkorderNumberFilter($query, (string) ($filters['wo_number'] ?? ''));
-        $this->applyMarketingWorkorderStatusTextFilter($query, (string) ($filters['wo_status'] ?? ''));
         $this->applyMarketingWorkorderLikeFilter($query, 'customer_po', (string) ($filters['wo_ro'] ?? ''));
         $this->applyMarketingWorkorderUnitFilter($query, 'part_number', (string) ($filters['wo_part'] ?? ''));
         $this->applyMarketingWorkorderDescriptionFilter($query, (string) ($filters['wo_description'] ?? ''));
         $this->applyMarketingWorkorderLikeFilter($query, 'serial_number', (string) ($filters['wo_serial'] ?? ''));
         $this->applyMarketingWorkorderRelationFilter($query, 'instruction', 'name', (string) ($filters['wo_task'] ?? ''));
+        if (!empty($filters['wo_task_ids'])) {
+            $query->whereIntegerInRaw('workorders.instruction_id', explode(',', $filters['wo_task_ids']));
+        }
         $this->applyMarketingWorkorderLikeFilter($query, 'wo_terms', (string) ($filters['wo_terms'] ?? ''));
         $this->applyMarketingWorkorderMoneyFilter($query, 'wo_estimate_amount', (string) ($filters['wo_estimate'] ?? ''));
-        $this->applyMarketingWorkorderDateFilter($query, 'wo_estimate_date', (string) ($filters['wo_estimate_date'] ?? ''));
-        $this->applyMarketingWorkorderDateFilter($query, 'approve_at', (string) ($filters['wo_approval_date'] ?? ''));
         $this->applyMarketingWorkorderMoneyFilter($query, 'sales_invoice_amount', (string) ($filters['wo_invoice'] ?? ''));
-        $this->applyMarketingWorkorderDateFilter($query, 'sales_invoice_date', (string) ($filters['wo_invoice_date'] ?? ''));
-        $this->applyMarketingWorkorderDateFilter($query, 'shipping_shipment_at', (string) ($filters['wo_ship_date'] ?? ''));
+        foreach ([
+            'wo_received_date' => 'open_at',
+            'wo_ecd' => 'expected_completion_date',
+            'wo_estimate_date' => 'wo_estimate_date',
+            'wo_approval_date' => 'approve_at',
+            'wo_invoice_date' => 'sales_invoice_date',
+            'wo_ship_date' => 'shipping_shipment_at',
+        ] as $filter => $column) {
+            $this->applyMarketingWorkorderDateFilter($query, $column, (string) ($filters[$filter] ?? ''), $filters[$filter.'_op'] ?? null);
+        }
         $this->applyMarketingWorkorderLikeFilter($query, 'shipping_awb_no', (string) ($filters['wo_awb'] ?? ''));
     }
 
-    private function applyMarketingWorkorderGlobalSearch($query, string $value, CustomerMarketingProfile $profile): void
+    private function applyMarketingWorkorderGlobalSearch($query, string $value, array $stageIds, bool $includeCustomer): void
     {
         $like = '%' . $this->escapeLike($value) . '%';
         $number = $this->workorderNumberSearchValue($value);
         $date = $this->parseSearchDate($value);
         $money = $this->normalizeMoneySearchValue($value);
 
-        $query->where(function ($inner) use ($like, $number, $date, $money, $value): void {
+        $query->where(function ($inner) use ($like, $number, $date, $money, $stageIds, $includeCustomer): void {
             $inner->where('customer_po', 'like', $like)
                 ->orWhere('wo_terms', 'like', $like)
                 ->orWhere('description', 'like', $like)
@@ -1118,6 +1482,10 @@ class MarketingController extends Controller
                         ->orWhere('description', 'like', $like);
                 })
                 ->orWhereHas('instruction', fn ($instruction) => $instruction->where('name', 'like', $like));
+
+            if ($includeCustomer) {
+                $inner->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', $like));
+            }
 
             if ($number !== '') {
                 $inner->orWhere('number', 'like', '%' . $this->escapeLike($number) . '%');
@@ -1136,7 +1504,9 @@ class MarketingController extends Controller
                     ->orWhere('sales_invoice_amount', 'like', $moneyLike);
             }
 
-            $this->orWhereMarketingWorkorderStatusTextMatches($inner, $value);
+            if ($stageIds !== []) {
+                $inner->orWhereIntegerInRaw('workorders.id', $stageIds);
+            }
         });
     }
 
@@ -1209,7 +1579,7 @@ class MarketingController extends Controller
         $query->where($column, 'like', '%' . $this->escapeLike($value) . '%');
     }
 
-    private function applyMarketingWorkorderDateFilter($query, string $column, string $value): void
+    private function applyMarketingWorkorderDateFilter($query, string $column, string $value, ?string $comparison): void
     {
         $value = trim($value);
         if ($value === '') {
@@ -1217,6 +1587,14 @@ class MarketingController extends Controller
         }
 
         $date = $this->parseSearchDate($value);
+        if ($comparison !== null) {
+            $normalized = strtolower(str_replace('.', '/', $value));
+            if ($date !== null && ($normalized === $date || $normalized === strtolower(format_project_date($date)))) {
+                $query->whereDate($column, self::DATE_COMPARISONS[$comparison], $date);
+            }
+            return;
+        }
+
         if ($date !== null) {
             $query->whereDate($column, $date);
             return;
@@ -1225,66 +1603,18 @@ class MarketingController extends Controller
         $query->where($column, 'like', '%' . $this->escapeLike($value) . '%');
     }
 
-    private function applyMarketingWorkorderStatusTextFilter($query, string $value): void
+    private function matchingStageKeys(Collection $stageCatalog, string $value): Collection
     {
-        $value = trim($value);
         if ($value === '') {
-            return;
+            return collect();
         }
 
-        $statuses = $this->matchingMarketingWorkorderStatuses($value);
-        if ($statuses === []) {
-            $query->whereRaw('1 = 0');
-            return;
-        }
-
-        $query->where(function ($inner) use ($statuses): void {
-            foreach ($statuses as $status) {
-                $inner->orWhere(fn ($statusQuery) => $this->applyMarketingWorkorderStatusCondition($statusQuery, $status));
-            }
-        });
+        return $stageCatalog->filter(fn (WorkStage $stage) => mb_stripos($stage->name, $value) !== false)->keys();
     }
 
-    private function orWhereMarketingWorkorderStatusTextMatches($query, string $value): void
+    private function workorderIdsForStages(?Collection $stageKeysById, Collection $keys): array
     {
-        foreach ($this->matchingMarketingWorkorderStatuses($value) as $status) {
-            $query->orWhere(fn ($statusQuery) => $this->applyMarketingWorkorderStatusCondition($statusQuery, $status));
-        }
-    }
-
-    private function applyMarketingWorkorderStatusCondition($query, string $status): void
-    {
-        if ($status === 'complete') {
-            $query->whereNotNull('workorders.done_at');
-            return;
-        }
-
-        if ($status === 'in_process') {
-            $query->whereNotNull('approve_at')->notCompleted();
-            return;
-        }
-
-        if ($status === 'waiting_approval') {
-            $query->whereNull('approve_at')->notCompleted();
-        }
-    }
-
-    private function matchingMarketingWorkorderStatuses(string $value): array
-    {
-        $needle = strtolower(trim($value));
-        if ($needle === '') {
-            return [];
-        }
-
-        return collect([
-            'complete' => 'complete',
-            'in_process' => 'in process',
-            'waiting_approval' => 'waiting approval',
-        ])
-            ->filter(fn (string $label): bool => str_contains($label, $needle))
-            ->keys()
-            ->values()
-            ->all();
+        return $stageKeysById?->filter(fn (?string $key) => $keys->containsStrict($key))->keys()->all() ?? [];
     }
 
     private function workorderNumberSearchValue(string $value): string

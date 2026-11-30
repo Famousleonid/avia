@@ -1,7 +1,7 @@
 @extends('admin.master')
 @section('style')
 <style>
-.stock-page{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:hidden;color:var(--avia-text,#212529)}
+.stock-page{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:hidden;color:var(--avia-text,#212529);background-color:var(--avia-surface,#fff)}
 .stock-page header,.stock-page form{display:flex;gap:12px;align-items:center;flex-wrap:wrap;flex-shrink:0}
 .stock-page h1{font-size:20px;margin:0}.stock-updated{margin-left:auto;font-size:12px;color:var(--bs-secondary-color)}
 .stock-page form{align-items:end}.stock-field{flex:1 1 220px;max-width:440px}.stock-field label{display:block;font-size:12px;margin-bottom:4px}

@@ -37,6 +37,7 @@ return [
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'model'   => env('OPENAI_MODEL', 'gpt-5.4'),
+        'chat_model' => env('OPENAI_CHAT_MODEL'),
         /** Имя ассистента в чате (латиница, чтобы было понятно всем; для русского ответа модель всё равно ответит по-русски). */
         'agent_name' => env('OPENAI_AGENT_NAME', 'Avi'),
         /** Ласковое имя в шутливых сообщениях при сбое API (sprintf, один аргумент — agent_nickname). */

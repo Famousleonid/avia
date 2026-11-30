@@ -1,0 +1,49 @@
+.work-estimate-card,
+.work-estimate-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.work-estimate-toolbar {
+    flex: 0 0 auto;
+}
+
+.work-estimate-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+}
+
+.work-estimate-fields {
+    min-width: 0;
+}
+
+.work-estimate-table {
+    max-height: min(64dvh, 40rem);
+    overflow: auto;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.work-estimate-table table {
+    min-width: 58rem;
+    table-layout: fixed;
+}
+
+.work-estimate-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    white-space: nowrap;
+}
+
+.work-estimate-table .estimate-part { width: 10rem; }
+.work-estimate-table .estimate-quantity { width: 5.2rem; }
+.work-estimate-table .estimate-condition { width: 5.4rem; }
+.work-estimate-table .estimate-category { width: 8rem; }
+.work-estimate-table .estimate-money { width: 8.3rem; }
+.work-estimate-table .estimate-remove { width: 2.8rem; }

@@ -1,16 +1,17 @@
 @php
     $availableTravelerTemplates = \App\Services\TravelerProcessTemplates::forTdr($current_tdr)
         ->with('steps.process.process_name')->orderBy('name')->get();
-    $appliedTravelerTemplates = \Illuminate\Support\Facades\DB::table('tdr_traveler_template_applications')
-        ->where('tdr_id', $current_tdr->id)->get()
-        ->filter(fn ($application) => \App\Services\TravelerProcessTemplates::applicationHasProcesses($application))
-        ->pluck('template_id')->all();
     $autoTemplate = $availableTravelerTemplates->count() === 1 ? $availableTravelerTemplates->first() : null;
-    $canApplyTemplate = $autoTemplate && !in_array($autoTemplate->id, $appliedTravelerTemplates);
-    $templateBlockedReason = $canApplyTemplate ? '' : ($availableTravelerTemplates->count() > 1
-        ? __('Multiple active templates: keep one active template for this P/N in the manual.')
-        : ($autoTemplate ? __('Processes from the previous template application still remain. The template cannot be applied again until all those processes are removed.')
-            : __('No active template for this P/N')));
+    $previousApplication = $autoTemplate ? \Illuminate\Support\Facades\DB::table('tdr_traveler_template_applications')
+        ->where('tdr_id', $current_tdr->id)->where('template_id', $autoTemplate->id)->first() : null;
+    $blockedApplication = $previousApplication ? \App\Services\TravelerProcessTemplates::previousApplicationBlock($previousApplication) : null;
+    $templateBlockedReason = $blockedApplication['message'] ?? null;
+    if (!$autoTemplate) {
+        $templateBlockedReason = $availableTravelerTemplates->count() > 1
+            ? __('Multiple active templates: keep one active template for this P/N in the manual.')
+            : __('No active template for this P/N');
+    }
+    $canApplyTemplate = $templateBlockedReason === null;
 @endphp
 <style>
     @property --traveler-border-angle {
@@ -53,6 +54,7 @@
 <div class="position-relative" data-traveler-picker data-template-id="{{ $autoTemplate?->id }}" data-tdr-id="{{ $current_tdr->id }}" data-url="{{ route('tdr.traveler-template.apply', $current_tdr) }}">
     <button type="button" class="btn btn-sm btn-outline-info text-nowrap traveler-template-apply {{ $availableTravelerTemplates->count() === 1 ? 'traveler-template-apply--available' : '' }} {{ $canApplyTemplate ? '' : 'opacity-50' }}" data-template-apply
             data-blocked-reason="{{ $templateBlockedReason }}" @if(!$canApplyTemplate) aria-disabled="true" @endif
+            data-blocking-process-ids="{{ implode(',', $blockedApplication['process_ids'] ?? []) }}"
             title="{{ $templateBlockedReason ?: $autoTemplate?->name }}">Apply template (<span class="traveler-template-count">{{ $availableTravelerTemplates->count() }}</span>)</button>
     <div class="text-danger small mt-1 d-none" role="alert" data-template-error></div>
     <script type="application/json" data-template-data>{!! $availableTravelerTemplates->toJson(JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) !!}</script>

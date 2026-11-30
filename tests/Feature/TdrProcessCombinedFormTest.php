@@ -311,6 +311,92 @@ class TdrProcessCombinedFormTest extends TestCase
         $this->assertSame('Technician first description', $row->fresh()->descriptionForSpecification($ids[0]));
     }
 
+    public function test_delete_selected_targets_the_checked_specification_and_whole_visual_row(): void
+    {
+        [$admin, $tdr, $name] = $this->createFormContext();
+        $first = Process::create(['process_names_id' => $name->id, 'process' => 'Selected specification']);
+        $second = Process::create(['process_names_id' => $name->id, 'process' => 'Retained specification']);
+        $split = $tdr->tdrProcesses()->create([
+            'process_names_id' => $name->id,
+            'processes' => [$first->id, $second->id],
+            'specification_descriptions' => [$first->id => 'Delete', $second->id => 'Keep'],
+        ]);
+        $whole = $tdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => [], 'repair_order' => 'QA-RO']);
+        $untouched = $tdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => []]);
+        $this->actingAs($admin)->get(route('tdr-processes.processesBody', $tdr))->assertOk()
+            ->assertSee('data-delete-selected-processes', false)
+            ->assertSee('data-specification-id="'.$first->id.'"', false)
+            ->assertSee('data-specification-id="'.$second->id.'"', false);
+
+        $url = route('tdr-processes.destroy-selected', $tdr);
+        $this->deleteJson($url, ['rows' => [['tdr_process_id' => $split->id]]])->assertUnprocessable();
+        $this->deleteJson($url, ['rows' => [
+            ['tdr_process_id' => $split->id, 'specification_id' => $first->id],
+            ['tdr_process_id' => $whole->id],
+        ]])->assertNoContent();
+
+        $this->assertSame([$second->id], $split->fresh()->processes);
+        $this->assertSame([$second->id => 'Keep'], $split->fresh()->specification_descriptions);
+        $this->assertModelMissing($whole);
+        $this->assertModelExists($untouched);
+        $this->get(route('tdr-processes.processesBody', $tdr))->assertOk()
+            ->assertDontSee('Selected specification')->assertSee('Retained specification');
+    }
+
+    public function test_delete_selected_rejects_foreign_stale_and_locked_rows_as_one_batch(): void
+    {
+        [$admin, $tdr, $name] = $this->createFormContext();
+        [, $otherTdr] = $this->createFormContext();
+        $regular = $tdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => []]);
+        $foreign = $otherTdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => []]);
+        $grouped = $tdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => [], 'in_traveler' => true, 'traveler_group' => 1]);
+        $withRo = $tdr->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => [], 'repair_order' => 'QA-RO']);
+        $url = route('tdr-processes.destroy-selected', $tdr);
+        $this->actingAs($admin);
+        foreach ([$foreign->id, $grouped->id, max($foreign->id, $withRo->id) + 100] as $blockedId) {
+            $this->deleteJson($url, ['rows' => [['tdr_process_id' => $regular->id], ['tdr_process_id' => $blockedId]]])->assertUnprocessable();
+            $this->assertModelExists($regular);
+        }
+        foreach (['Technician', 'Team Leader'] as $role) {
+            $user = $this->createUserWithRole($role);
+            $this->actingAs($user)->withSession(['auth.version' => $user->auth_version, 'password_hash_web' => $user->getAuthPassword()]);
+            $this->deleteJson($url, ['rows' => [['tdr_process_id' => $regular->id], ['tdr_process_id' => $withRo->id]]])->assertForbidden();
+            $this->assertModelExists($regular);
+        }
+        $this->assertModelExists($withRo);
+        $this->assertModelExists($grouped);
+        $this->assertModelExists($foreign);
+    }
+
+    public function test_delete_selected_requires_explicit_selection_of_a_linked_ec_row_that_would_be_removed(): void
+    {
+        [$admin, $tdr] = $this->createFormContext();
+        $ril = ProcessName::whereIdentityName('RIL')->first() ?? ProcessName::create(['name' => 'RIL', 'process_sheet_name' => 'OTHER']);
+        $ec = ProcessName::whereIdentityName('EC')->first() ?? ProcessName::create(['name' => 'EC', 'process_sheet_name' => 'EC']);
+        $first = Process::create(['process_names_id' => $ril->id, 'process' => 'First EC specification']);
+        $second = Process::create(['process_names_id' => $ril->id, 'process' => 'Second EC specification']);
+        $source = $tdr->tdrProcesses()->create(['process_names_id' => $ril->id, 'processes' => [$first->id, $second->id]]);
+        $companion = $tdr->tdrProcesses()->create(['process_names_id' => $ec->id, 'processes' => [$first->id, $second->id], 'standalone_ec_only' => false]);
+        $standalone = $tdr->tdrProcesses()->create(['process_names_id' => $ec->id, 'processes' => [$first->id], 'standalone_ec_only' => true]);
+        $url = route('tdr-processes.destroy-selected', $tdr);
+        $this->actingAs($admin);
+
+        $this->deleteJson($url, ['rows' => [['tdr_process_id' => $companion->id]]])->assertUnprocessable()
+            ->assertJsonPath('ec_row_id', $companion->id)
+            ->assertJsonPath('linked_rows', [['process_id' => $source->id, 'specification_ids' => [$first->id, $second->id]]])
+            ->assertJsonPath('message', 'EC is still linked to RIL. Uncheck the EC box in the Traveler column to delete the other selected rows.');
+        $this->deleteJson($url, ['rows' => [['tdr_process_id' => $source->id, 'specification_id' => $first->id]]])->assertNoContent();
+        $this->assertSame([$second->id], $companion->fresh()->processes);
+        $lastSpec = ['tdr_process_id' => $source->id, 'specification_id' => $second->id];
+        $this->deleteJson($url, ['rows' => [$lastSpec]])->assertUnprocessable()->assertJsonPath('ec_row_id', $companion->id);
+        $this->assertModelExists($source);
+        $this->assertModelExists($companion);
+        $this->deleteJson($url, ['rows' => [$lastSpec, ['tdr_process_id' => $companion->id]]])->assertNoContent();
+        $this->assertModelMissing($source);
+        $this->assertModelMissing($companion);
+        $this->assertSame([$first->id], $standalone->fresh()->processes);
+    }
+
     private function createFormContext(): array
     {
         $admin = $this->createUserWithRole('Admin');

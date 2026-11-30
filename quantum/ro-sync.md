@@ -91,6 +91,28 @@ prepared script as a completed production restoration.
 
 ## 2026-11-18 W108054 / R9662: historical serial mismatch and separate STD routing
 
+24/Nov/2026 read-only follow-up (direct Oracle and production): R9669 detail34474
+is still generic PN NDT / REF N6 / no serial, Sent17Nov, Returned24Nov, qty1/1;
+detail34473 is PN NDT / REF N1 with the same dates. Production sources4895/4897
+are applied to STD NDT965 (R9669/vendor6/Sent17Nov/Returned24Nov), refreshed
+at16:43:10 UTC. Individual STAY DRAG1172-0201/HM429 TDR2843 NDT-6 process5871
+has no RO/vendor/dates; no Oracle RO detail for this P/N exists in this WO.
+Thus the detail's empty Main RO is a routing/identity distinction, not a
+missing Quantum import: the generic NDT order does not identify that part.
+Do not assume or copy R9669 into process5871 without verifying its scope.
+
+R9669 scope investigation24/Nov/2026: Oracle detail34474 / WOB742471 is
+W108054, generic PN NDT, REF N6. REPAIR_NOTES requests HFEC per the process
+number on the process sheet and CMM32-21-15; it contains neither1172-0201
+nor HM429. Detail34473 / N1 similarly requests MPI. Both BOM notes/remarks,
+RO header notes, shop findings and final remarks are empty. Kit view links
+both service lines only to parent PN1172C0000-02 (NLG Main Drag Strut), with
+no serial. No exact1172-0201 BOM row exists for W108054 in this check.
+IMAGE_LIST contains no rows, so it provides no attached process sheet.
+Therefore Quantum confirms WO/method but does not establish the individual
+1-120A/HM429 identity; obtain the referenced process sheet or vendor report.
+SELECT queries: quantum/log/r9669-*-20261124.json. No writes performed.
+
 Read-only production SELECT and deployed `inspectMapping` verified WO542,
 PIN PINTLE1172-0037, TDR2827/SN L697. Cad plating process5862 was created by
 Petrukhin Serhii on14/Oct/2026 12:45:31 (activity48738), with description
@@ -258,7 +280,60 @@ php sync.php --days=90
 php sync.php --since="2026-05-29 14:01:00"
 ```
 
+## 2026-11-26 W108037 / R9732: replaced detail leaves a stale warning
+
+Read-only production and direct Oracle check at approximately 17:10 Toronto:
+staging5087/source rod:34660 retains PN2821-0111, SN368, CHR, unresolved
+P/N mismatch, last_seen_at26Nov11:28:10. Oracle no longer contains ROD34660.
+Current R9732 has ROD34661/WOB746269 for W108037, PN2822-0111, CHR,
+last_modified26Nov11:31:02. Staging5088 was applied26Nov11:35:02 to
+tdr_processes7017 (Chrome stripping), TDR3036/component6136, Main Fitting RH,
+IPL14-210B, PN2822-0111, SN368; RO R9732 and sent26Nov2026 are present,
+returned date empty. Current ROD34658/34659 with PN2821-0111 belong to
+W108036 (MOUT/CHR), not W108037. Thus the corrected current detail applied;
+the old warning remains because staging is upsert-only and absence from the
+Oracle result does not dismiss the former source. The old line's recent
+applied_at17:05:02 is a failed retry, not a new source observation or success.
+No production or Oracle data/code was changed. Evidence in
+quantum/log/wo108037-r9732-20261126-{queries.json,result.jsonl} and the ignored
+storage/app/codex/audit-108037-pn.json production snapshot.
+
 ## Staging Rules
+
+Local implementation27/Nov/2026 adds explicit source-deletion confirmation for
+unresolved/error warnings. State returns exact positive ROD IDs with encrypted,
+15-minute version tokens (line ID, ROD, source hash, last receiving run). The
+bridge separately SELECTs QCTL.RO_DETAIL by those IDs in chunks of500, without
+the export's joins/date/REF/vendor filters; any query/fetch error discards all
+deletion confirmations. The receiving transaction stages rows first, then locks
+and checks each confirmation: a newly received row, changed hash/run, expired
+or invalid token, or no-longer-problematic status prevents archival. A confirmed
+absence sets source_deleted only, preserving raw payload, last_seen, prior
+apply_message/time/hash and target snapshots. activity_log records deletion and
+reappearance. The parser skips archived sources; actual reappearance through
+upsert requeues pending, retaining remap safety. Needs attention/counts no longer
+include these rows, while buffer history labels them Deleted in Quantum.
+No target RO/vendor/date changes, no row deletion and no migration. Both site
+(/app,/resources) and bridge (/RO, including quantum_ro_presence.php) updates
+are required; old clients remain compatible and cannot archive by omission.
+Initially local only. On27/Nov the user subsequently authorized the bridge
+update: installed the runner patch and presence helper with backup; existing
+config/query/runner/task preserved. Scheduled08:28 run succeeded with2613rows.
+Site receiver was still old at08:24; site /app,/resources deployment remains
+with the user. See bridge-operations.md for verified deployment details.
+Post-user-deploy read-only verification27/Nov08:31: receiver and history label
+are installed. W108037 unresolved count=0; old5087/rod34660 is retained with
+original payload present, original mismatch text and last_seen26Nov11:28:10.
+It is already dismissed with message Dismissed by user, updated26Nov17:14:48,
+not source_deleted. No activity_log events were found for that model/ID.
+Therefore this case confirms preserved history and no warning, but does not
+prove a new automatic deletion transition: manually dismissed rows are excluded
+from presence checks intentionally. Current5088/rod34661 remains applied to7017,
+R9732 sent26Nov, no return. Do not restore/requeue5087 just to exercise production.
+Validation:60 relevant tests/521assertions passed (presence protocol, existing
+RO query/state/apply and Quantum buffer search/counts). One separately attempted
+VendorTracking page test expects aiAssistantToggle to be absent and fails on
+the existing AI button; no AI/UI behavior was changed for this task.
 
 ```text
 Stage Quantum rows only.
@@ -1085,3 +1160,47 @@ Quantum buffer WO navigation (28/Oct/2026): WO columns in both Needs attention
 and Latest received link to mains.show using the actual AVIA workorder ID.
 Resolve numbers in one batch for the rendered rows, including search and
 pagination; missing AVIA workorders remain plain text.
+
+## 2026-11-24 W108054: complete direct RO ledger
+
+Direct Oracle SELECT: WOO8372/W108054, customer OGMA, PN1172C0000-02,
+NLG Main Drag Strut, main SN02302, entry06Oct2026, display WIP.
+Six RO headers/seven linked detail lines: R9519/34063 NDT REF N1,
+MPI+FPI requested, qty2/2 Sent20Oct Returned23Oct; R9662/34453
+1172-0037 CP qty1/1 Sent17Nov Returned24Nov; R9668/34467 generic
+CAD Removal CR qty1/1 Sent17Nov Returned24Nov; R9669/34473 NDT N1
+MPI and34474 NDT N6 HFEC eachqty1/1 Sent17Nov Returned24Nov;
+R9686/34548 1172-0037 CR (cad removal+bake) qty1/1 Sent19Nov Returned24Nov;
+R9692/34556 1172-0037 CHR (chrome removal+bake) qty1/0 Sent20Nov,
+no return. R9519/R9669 vendor SkyService F.B.O. Inc.; R9662/R9668/R9686
+Micro Custom Tools; R9692 Masterchrome Co. Ltd. Generic service lines
+have no individual serial; do not infer their part scope from WO linkage.
+R9662 now has received STOCK157262/RCD114304 with SN L696, matching kit
+stock identity. R9686 received STOCK157287/RCD114329 has L697, as does
+its kit row and R9692 kit row. This is a confirmed serial difference,
+not proof of a typo or a single continuous physical-part sequence.
+All seven SHOP_FINDINGS/FINAL_REMARKS fields are empty; work descriptions
+come from REPAIR_NOTES and returns from LAST_DELIVERY_DATE/QTY_REPAIRED,
+not a vendor completion certificate. Queries/results:
+quantum/log/wo108054-ro-20261124-{queries.json,result.jsonl},
+quantum/log/wo108054-serial-20261124-queries.json. No writes to Oracle/production.
+W108054 production reconciliation24/Nov/2026 13:16 Toronto (18:16 UTC):
+WO542 has three repair TDRs:2827 PIN1172-0037/L697/IPL1-190B;
+2843 STAY1172-0201/HM429/IPL1-120A;2926 BOLT HINGE POINT1172-0001/HM748/IPL1-50A.
+All seven Oracle source lines are present, last_seen13:13:10, with matching
+Sent/Returned/received quantities. Current targets: R9686 -> PIN Cad stripping5849
+19Nov/24Nov; R9692 -> PIN Chrome stripping5850 20Nov/NULL. R9662 source4877 is
+now unresolved (serial L696 vs L697), retaining historical PIN Cad plating5862
+R9662/17Nov/NULL; source has24Nov return but target does not. This supersedes
+the earlier applied-source status: new return triggered the serial guard.
+R9668 source4890 is dismissed (unsupported CAD Removal), with no target.
+R9669 N1/N6 sources4897/4895 both map to single STD NDT965, R9669/17Nov/24Nov.
+R9519 source4487 remains applied in source metadata but its old target values
+R9519/20Oct/23Oct were replaced on17Nov10:40:02 (activity65931) by R9669.
+R9519 remains in source/audit, not the current Main STD row. Current read-only
+inspectMapping explicitly confirms this drift. STD CAD966 is blank RO/dates.
+STAY's four individual processes and BOLT's six Traveler processes all have
+blank RO/Sent/Returned; neither P/N occurs among this WO's seven Oracle RO lines.
+PIN NDT1/4/6, Shot peening and Chrome plating are blank; Stress Relief is
+AT/17Nov/17Nov entered by Serhii Petrukhin, not Quantum. Production was read
+only: saved local evidence storage/app/codex/audit-108054-{production,history,mapping}.json.

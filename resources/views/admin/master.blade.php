@@ -161,7 +161,7 @@
 
 </head>
 
-<body class="p-0 m-0 g-0 {{ !empty($userProjectBackgroundUrl) ? 'has-user-project-background' : '' }} {{ !empty($birthdayBackgroundState['active']) ? 'has-birthday-background' : '' }} {{ !empty($birthdayBackgroundState['caption']) ? 'has-birthday-banner' : '' }}">
+<body class="p-0 m-0 g-0 {{ !empty($userProjectBackgroundUrl) ? 'has-user-project-background' : '' }} {{ !empty($birthdayBackgroundState['active']) ? 'has-birthday-background' : '' }}">
 @if(!empty($birthdayBackgroundEligible))
     @if(!empty($birthdayBackgroundState['active']))
         <style>body.has-birthday-background .content { --birthday-background: url('{{ $birthdayBackgroundState['url'] }}'); }</style>
@@ -312,6 +312,7 @@
 
                 input._projectDatePicker = flatpickr(input, {
                     allowInput: true,
+                    inline: input.hasAttribute('data-project-date-inline'),
                     dateFormat: shortYear ? 'd/M/y' : 'd/M/Y',
                     defaultDate: parseInput(input.value) || null,
                     disableMobile: true,

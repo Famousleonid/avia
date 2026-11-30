@@ -43,16 +43,67 @@
         const id = Number(root.dataset.templateId);
         return JSON.parse(root.querySelector('[data-template-data]').textContent).find(item => item.id === id);
     }
+
+    function showBlockedApplication(button, root) {
+        const panel = button.closest('.processes-modal-body')
+            ?? button.closest('#content-part-processes')?.querySelector('.processes-modal-body');
+        const ids = new Set((button.dataset.blockingProcessIds || '').split(',').filter(Boolean));
+        const templateRows = () => Array.from(panel?.querySelectorAll('.tdr-processes-table > tbody > tr[data-id]') ?? [])
+            .filter(row => ids.has(row.dataset.id));
+        const selectableBoxes = rows => rows.map(row => row.querySelector('.traveler-row-checkbox:not(:disabled)[data-in-traveler="0"]'))
+            .filter(Boolean);
+        const rows = templateRows();
+        const numbers = rows.map(row => row.querySelector('.process-row-number-cell')?.textContent.trim())
+            .filter(Boolean).map(number => '#' + number);
+        let message = button.dataset.blockedReason;
+        if (numbers.length) message += ' Rows: ' + numbers.join(', ') + '.';
+        const selectableCount = selectableBoxes(rows).length;
+        const protectedCount = rows.length - selectableCount;
+        if (protectedCount) {
+            message += ' Traveler and RO restrictions apply to ' + protectedCount + ' of these rows.';
+        }
+        if (typeof window.showNotification !== 'function') {
+            error(root, message);
+            return;
+        }
+
+        const content = el('div');
+        content.append(el('div', '', message));
+        if (selectableCount) {
+            const action = el('button', 'btn btn-sm btn-outline-warning mt-2 text-wrap', 'Select previous template rows');
+            action.type = 'button';
+            action.dataset.selectPreviousTemplateRows = '';
+            content.append(action);
+        }
+        window.showNotification(content.innerHTML, 'warning');
+        if (!selectableCount) return;
+
+        const action = document.querySelector('.notify-status [data-select-previous-template-rows], .custom-notification [data-select-previous-template-rows]');
+        action?.addEventListener('click', () => {
+            if (!button.isConnected || !panel?.getClientRects().length) {
+                window.showNotification('Open Apply template in the current Part Processes table to select its rows.', 'warning');
+                return;
+            }
+
+            const selected = new Set(selectableBoxes(templateRows()));
+            if (!selected.size) {
+                window.showNotification('The previous template has no rows available for selection.', 'warning');
+                return;
+            }
+            panel.querySelectorAll('.traveler-row-checkbox').forEach(box => { box.checked = selected.has(box); });
+            // One ungrouped checkbox event updates the shared Traveler and Delete selected controls.
+            selected.values().next().value.dispatchEvent(new Event('change', {bubbles: true}));
+            action.closest('.notify-status, .custom-notification')?.querySelector('.btn-close')?.click();
+            button.closest('.processes-toolbar')?.querySelector('[data-delete-selected-processes]')?.focus({preventScroll: true});
+        }, {once: true});
+    }
+
     document.addEventListener('click', async event => {
         const button = event.target.closest('[data-template-apply]');
         if (!button || button.disabled) return;
         const root = button.closest('[data-traveler-picker]');
         if (button.dataset.blockedReason) {
-            if (typeof window.showNotification === 'function') {
-                window.showNotification(button.dataset.blockedReason, 'warning');
-            } else {
-                error(root, button.dataset.blockedReason);
-            }
+            showBlockedApplication(button, root);
             return;
         }
         const template = pickerTemplate(root);

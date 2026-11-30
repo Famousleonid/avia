@@ -333,6 +333,14 @@
      data-traveler-ungroup-url="{{ route('tdr-processes.traveler-ungroup', ['tdrId' => $current_tdr->id]) }}">
     <div class="processes-toolbar gap-2">
         @include('admin.tdr-processes.partials.traveler-template-picker')
+        <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" hidden disabled
+                data-delete-selected-processes="{{ route('tdr-processes.destroy-selected', $current_tdr) }}"
+                data-confirm-message="{{ __('Delete the :count selected process rows?') }}"
+                data-delete-label="{{ __('Delete') }}"
+                data-blocked-message="{{ __('Clear the selected Traveler rows or use UnGroup before deleting them.') }}"
+                data-error-message="{{ __('Could not delete the selected process rows.') }}">
+            {{ __('Delete selected') }} (<span data-delete-selected-count>0</span>)
+        </button>
         <button type="button"
                 class="btn btn-sm btn-outline-info text-nowrap"
                 data-combined-form-button
@@ -538,7 +546,8 @@
                         @if(is_array($processData) && !empty($processData))
                             @foreach($processData as $process)
                                 @php $processVisualRowNumber++; @endphp
-                                <tr data-id="{{ $tdrProcessRow->id }}" data-fig-traveler-group="{{ $inTr ? (int) ($tdrProcessRow->traveler_group ?: 1) : 0 }}" class="{{ trim($trClass) }}">
+                                <tr data-id="{{ $tdrProcessRow->id }}" data-part-process-specification-id="{{ $process }}"
+                                    data-fig-traveler-group="{{ $inTr ? (int) ($tdrProcessRow->traveler_group ?: 1) : 0 }}" class="{{ trim($trClass) }}">
                                     <td class="process-row-number-cell">{{ $processVisualRowNumber }}</td>
                                     <td class="text-center">{{ $processName }}</td>
                                     <td class="ps-2">
@@ -546,8 +555,11 @@
                                         <span class="process-cell-text">@if($proc){{ $proc->process }}@if($tdrProcessRow->ec) ( EC ) @endif @endif</span>
                                     </td>
                                     <td class="text-center process-description-cell">{{ $tdrProcessRow->description ?? '' }}</td>
-                                    @php $showTravelerCheckbox = empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
-                                    @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', ['showTravelerCheckbox' => $showTravelerCheckbox])
+                                    @php $showTravelerCheckbox = !$inTr || empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
+                                    @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', [
+                                        'showTravelerCheckbox' => $showTravelerCheckbox,
+                                        'travelerSpecificationId' => $process,
+                                    ])
                                     <td class="text-center process-action-cell">
                                         @if($processStructureLocked)
                                             <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>

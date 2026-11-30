@@ -15,8 +15,10 @@
             <input type="checkbox"
                    class="form-check-input traveler-row-checkbox"
                    value="{{ $tdrProcessRow->id }}"
+                   aria-label="{{ __('Select process row :number', ['number' => $processVisualRowNumber]) }}"
                    data-in-traveler="{{ $inTr ? '1' : '0' }}"
                    data-traveler-group="{{ $travelerGroup }}"
+                   @if(isset($travelerSpecificationId)) data-specification-id="{{ $travelerSpecificationId }}" @endif
                    @if($travelerSelectionLocked) disabled aria-disabled="true" data-process-ro-locked="grouping" @endif
                    @if($travelerGroupLocked) data-traveler-ro-locked="1" @endif>
             @if($inTr)

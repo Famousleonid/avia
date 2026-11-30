@@ -29,6 +29,7 @@ use App\Http\Controllers\Admin\StdProcessAuditController;
 use App\Http\Controllers\Admin\TaskController;
 use App\Http\Controllers\Admin\TdrController;
 use App\Http\Controllers\Admin\TdrPrintFormController;
+use App\Http\Controllers\Admin\WorkEstimateController;
 use App\Http\Controllers\Admin\TdrUnitInspectionController;
 use App\Http\Controllers\Admin\TdrProcessController;
 use App\Http\Controllers\Admin\ToolController;
@@ -306,15 +307,27 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::post('/tools/save', [ToolController::class, 'save'])->name('tools.save');
     Route::middleware('can:feature.marketing')->group(function () {
         Route::get('/marketing', [MarketingController::class, 'index'])->name('marketing.index');
+        Route::patch('/marketing/settings/wo-estimate-email', [MarketingController::class, 'updateWoEstimateEmailSettings'])
+            ->name('marketing.settings.wo-estimate-email.update');
+        Route::post('/marketing/settings/wo-estimate-email/preview', [MarketingController::class, 'previewWoEstimateEmail'])
+            ->name('marketing.settings.wo-estimate-email.preview');
         Route::get('/marketing/customers', [MarketingController::class, 'customers'])->name('marketing.customers.index');
         Route::get('/marketing/cities', [MarketingController::class, 'cities'])->name('marketing.cities');
         Route::post('/marketing/customers', [MarketingController::class, 'storeCustomer'])->name('marketing.customers.store');
         Route::get('/marketing/customers/{customer}', [MarketingController::class, 'showCustomer'])->name('marketing.customers.show');
         Route::patch('/marketing/customers/{customer}/profile', [MarketingController::class, 'updateProfile'])->name('marketing.customers.profile.update');
         Route::get('/marketing/customers/{customer}/workorders', [MarketingController::class, 'customerWorkorders'])->name('marketing.customers.workorders');
+        Route::get('/marketing/workorders', [MarketingController::class, 'allWorkorders'])->name('marketing.workorders.index');
+        Route::get('/marketing/workorders/{workorder}/stage-history', [MarketingController::class, 'workorderStageHistory'])
+            ->name('marketing.workorders.stage-history');
         Route::patch('/marketing/workorders/{workorder}/sales-fields', [MarketingController::class, 'updateWorkorderSalesFields'])->name('marketing.workorders.sales-fields.update');
+        Route::patch('/marketing/workorders/{workorder}/approval', [MarketingController::class, 'updateWorkorderApproval'])->name('marketing.workorders.approval.update');
         Route::get('/marketing/workorders/{workorder}/files', [MarketingWoFileController::class, 'index'])->name('marketing.workorders.files.index');
         Route::post('/marketing/workorders/{workorder}/files', [MarketingWoFileController::class, 'store'])->name('marketing.workorders.files.store');
+        Route::post('/marketing/workorders/{workorder}/files/notifications', [MarketingWoFileController::class, 'notifyRecipients'])
+            ->name('marketing.workorders.files.notify');
+        Route::get('/marketing/workorders/{workorder}/files/{marketingWoFile}/open', [MarketingWoFileController::class, 'open'])
+            ->withoutMiddleware('desktop')->name('marketing.workorders.files.open');
         Route::get('/marketing/workorders/{workorder}/files/{marketingWoFile}/preview', [MarketingWoFileController::class, 'preview'])->name('marketing.workorders.files.preview');
         Route::get('/marketing/workorders/{workorder}/files/{marketingWoFile}/download', [MarketingWoFileController::class, 'download'])->name('marketing.workorders.files.download');
         Route::delete('/marketing/workorders/{workorder}/files/{marketingWoFile}', [MarketingWoFileController::class, 'destroy'])->name('marketing.workorders.files.destroy');
@@ -332,6 +345,7 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::resource('/mains', MainController::class)->only(['store', 'update']);
     Route::get('/mains/resolve-workorder-number', [MainController::class, 'resolveWorkorderNumber'])->name('mains.resolve-workorder-number');
     Route::get('/mains/{workorder}', [MainController::class, 'show'])->name('mains.show');
+    Route::get('/mains/{workorder}/archived-tasks', [MainController::class, 'archivedTasks'])->name('mains.archived-tasks');
     Route::get('/mains/{workorder}/task-history/{task}', [MainController::class, 'taskHistory'])
         ->whereNumber('task')->name('mains.task-history');
     Route::get('/mains/{workorder}/photos', [MainController::class, 'photos'])->name('mains.photos');
@@ -350,7 +364,6 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::patch('/workorders/{workorder}/manuals/usage', [WorkorderController::class, 'updateManualUsage'])->name('workorders.manuals.usage');
     Route::delete('/workorders/{workorder}/force', [WorkorderController::class, 'forceDestroy'])->name('workorders.forceDestroy');
 
-    Route::post('/workorders/{workorder}/approve', [WorkorderController::class, 'approveAjax'])->name('workorders.approve.ajax');
         Route::post('workorders/{workorder}/inspection', [WorkorderController::class, 'updateInspect'])->name('workorders.inspection');
         Route::get('/workorders/{id}/photos', [WorkorderController::class, 'photos'])->name('workorders.photos');
         Route::get('/workorders/download/{id}/all', [WorkorderController::class, 'downloadAllGrouped'])->name('workorders.downloadAllGrouped');
@@ -374,6 +387,13 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/edit-form/{id}', [TdrController::class, 'editForm'])->name('tdrs.editForm');
 
         Route::get('tdrs/show/{id}', [TdrController::class, 'show'])->name('tdrs.show');
+        Route::middleware('can:workorders.estimate,workorder')->prefix('tdrs/{workorder}/work-estimate')->name('tdrs.work-estimate.')->group(function () {
+            Route::get('/', [WorkEstimateController::class, 'edit'])->name('edit');
+            Route::put('/', [WorkEstimateController::class, 'update'])->name('update');
+            Route::get('/pdf', [WorkEstimateController::class, 'pdf'])->name('pdf');
+            Route::get('/preview', [WorkEstimateController::class, 'pdf'])->defaults('inline', true)->name('preview');
+            Route::get('/print', [WorkEstimateController::class, 'print'])->name('print');
+        });
         Route::get('tdrs/show/{id}/fragments', [TdrController::class, 'showFragments'])->name('tdrs.show.fragments');
         Route::post('workorders/{workorder}/tdrs/order', [TdrController::class, 'reorder'])->name('tdrs.reorder');
         Route::get('tdrs/{workorder}/service-bulletin-log', [ServiceBulletinLogController::class, 'show'])->name('tdrs.serviceBulletinLog');
@@ -791,6 +811,7 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/tdr/{tdrId}/create-processes', [TdrProcessController::class, 'createProcesses'])->name('tdr-processes.createProcesses');
     Route::get('/tdr/{tdrId}/processes', [TdrProcessController::class, 'processes'])->name('tdr-processes.processes');
     Route::get('/tdr/{tdrId}/processes-body', [TdrProcessController::class, 'processesBodyPartial'])->name('tdr-processes.processesBody');
+    Route::delete('/tdr/{tdr}/processes/selected', [TdrProcessController::class, 'destroySelected'])->name('tdr-processes.destroy-selected');
     Route::get('tdr-processes/edit-form/{id}', [TdrProcessController::class, 'editFormPartial'])->name('tdr-processes.editForm');
     Route::post('/tdr/{tdrId}/combined-form', [TdrProcessController::class, 'combinedForm'])->name('tdr-processes.combinedForm');
     Route::get('/tdr/{tdrId}/package-forms', [TdrProcessController::class, 'packageForms'])->name('tdr-processes.packageForms');
@@ -885,6 +906,8 @@ Route::middleware(['auth', 'verified', 'desktop'])->prefix('admin')->group(funct
     Route::get('/ai-agent/history', [AiAgentController::class, 'history'])->name('admin.ai.history');
     Route::post('/ai-agent/chat', [AiAgentController::class, 'chat'])->name('admin.ai.chat');
     Route::post('/ai-agent/reset', [AiAgentController::class, 'reset'])->name('admin.ai.reset');
+    Route::post('/notification-rules/email-preview', [NotificationEventRuleController::class, 'previewEmail'])
+        ->name('admin.notification-rules.email-preview');
     Route::resource('/notification-rules', NotificationEventRuleController::class)
         ->except(['show', 'create', 'edit'])
         ->names('admin.notification-rules');

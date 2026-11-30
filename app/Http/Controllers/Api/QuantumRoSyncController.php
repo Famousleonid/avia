@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\QuantumRoLine;
 use App\Models\QuantumRoSyncRun;
+use App\Services\QuantumRoSourcePresence;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -66,6 +67,7 @@ class QuantumRoSyncController extends Controller
                 'staged_lines' => QuantumRoLine::query()->count(),
                 'unresolved_ro_numbers' => $unresolvedRoNumbers,
                 'tracked_ref_ro_numbers' => $trackedRefRoNumbers,
+                'source_presence_checks' => app(QuantumRoSourcePresence::class)->checks(),
             ],
         ]);
     }
@@ -82,8 +84,11 @@ class QuantumRoSyncController extends Controller
             'run.started_at' => ['nullable', 'string', 'max:40'],
             'run.finished_at' => ['nullable', 'string', 'max:40'],
             'run.filters' => ['nullable', 'array'],
-            'rows' => ['required', 'array', 'max:10000'],
+            'rows' => ['present', 'array', 'max:10000'],
             'rows.*' => ['required', 'array'],
+            'deleted_source_rows' => ['sometimes', 'array', 'max:10000'],
+            'deleted_source_rows.*.rod_auto_key' => ['required', 'integer', 'min:1'],
+            'deleted_source_rows.*.token' => ['required', 'string', 'max:4096'],
         ]);
 
         if ($validator->fails()) {
@@ -96,8 +101,9 @@ class QuantumRoSyncController extends Controller
         $rows = $request->input('rows', []);
         $runInput = $request->input('run', []);
         $now = now();
+        $deletedSourceRows = $request->input('deleted_source_rows', []);
 
-        $stats = DB::transaction(function () use ($rows, $runInput, $now): array {
+        $stats = DB::transaction(function () use ($rows, $runInput, $now, $deletedSourceRows): array {
             $run = QuantumRoSyncRun::create([
                 'source' => 'quantum',
                 'bridge_id' => $this->cleanString($runInput['bridge_id'] ?? null),
@@ -125,6 +131,7 @@ class QuantumRoSyncController extends Controller
 
                 $existing = QuantumRoLine::query()
                     ->where('source_uid', $line['source_uid'])
+                    ->lockForUpdate()
                     ->first();
 
                 if (! $existing) {
@@ -134,6 +141,7 @@ class QuantumRoSyncController extends Controller
                     continue;
                 }
 
+                app(QuantumRoSourcePresence::class)->restore($existing);
                 if ($existing->source_hash === $line['source_hash']) {
                     $existing->forceFill([
                         'last_sync_run_id' => $run->id,
@@ -147,6 +155,8 @@ class QuantumRoSyncController extends Controller
                 $existing->forceFill($line)->save();
                 $updated++;
             }
+
+            $deletedCount = app(QuantumRoSourcePresence::class)->confirmDeleted($deletedSourceRows, $run->id);
 
             $run->forceFill([
                 'status' => 'completed',
@@ -165,6 +175,7 @@ class QuantumRoSyncController extends Controller
                 'rows_updated' => $updated,
                 'rows_unchanged' => $unchanged,
                 'first_returned_dates' => $firstReturnedDates,
+                'warnings_archived' => $deletedCount,
             ];
         });
 

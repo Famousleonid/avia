@@ -221,8 +221,11 @@ class LibraryWorkStagesTest extends TestCase
             ->assertDontSee('data-main-task-id="'.$task->id.'"', false)
             ->assertDontSee('data-history-task-id="'.$task->id.'"', false);
         $this->get(route('mains.task-history', [$wo, $task]))->assertNotFound();
+        $this->get(route('mains.archived-tasks', $wo))->assertOk()
+            ->assertSeeInOrder(['Final Test', 'Final inspection', '19/Nov/2026']);
         $other = $this->createWorkorder();
         $this->get(route('mains.task-history', [$other, $task]))->assertNotFound();
+        $this->get(route('mains.archived-tasks', $other))->assertOk()->assertSee('No saved dates for archived tasks.');
         $this->assertSame($task->id, $history->fresh()->task->id);
         $this->assertSame('2026-11-19', $history->fresh()->date_finish->toDateString());
         $this->patchJson(route('tasks.restore', $task))->assertNotFound();
@@ -232,5 +235,41 @@ class LibraryWorkStagesTest extends TestCase
         $this->actingAs($technician)->withSession([
             'auth.version' => $technician->auth_version, 'password_hash_web' => $technician->getAuthPassword(),
         ])->get(route('mains.task-history', [$wo, $task]))->assertForbidden();
+    }
+
+    public function test_main_archive_shows_only_saved_dates_from_the_current_workorder_to_administrators(): void
+    {
+        $group = GeneralTask::create(['name' => 'Historic group', 'sort_order' => 10]);
+        $currentGroup = GeneralTask::create(['name' => 'Current group', 'sort_order' => 20]);
+        $archive = Task::create(['name' => 'Archived step with dates', 'general_task_id' => $currentGroup->id]);
+        $undated = Task::create(['name' => 'Undated archive step', 'general_task_id' => $group->id]);
+        $active = Task::create(['name' => 'Current step', 'general_task_id' => $currentGroup->id]);
+        $archive->forceFill(['archived_at' => now()])->save();
+        $undated->forceFill(['archived_at' => now()])->save();
+        $wo = $this->createWorkorder();
+        $other = $this->createWorkorder();
+
+        Main::create(['workorder_id' => $wo->id, 'general_task_id' => $group->id, 'task_id' => $archive->id,
+            'date_start' => '2026-01-15', 'date_finish' => '2026-01-16']);
+        Main::create(['workorder_id' => $wo->id, 'general_task_id' => $group->id, 'task_id' => $undated->id]);
+        Main::create(['workorder_id' => $wo->id, 'general_task_id' => $currentGroup->id, 'task_id' => $active->id, 'date_finish' => '2026-01-17']);
+        Main::create(['workorder_id' => $other->id, 'general_task_id' => $group->id, 'task_id' => $archive->id, 'date_finish' => '2026-04-02']);
+
+        foreach ([['Admin', false], ['Admin', true], ['Manager', false], ['Technician', true], ['Team Leader', false]] as [$role, $isAdmin]) {
+            $user = $this->createUserWithRole($role, ['is_admin' => $isAdmin])->refresh();
+            $this->actingAs($user)->withSession([
+                'auth.version' => $user->auth_version, 'password_hash_web' => $user->getAuthPassword(),
+            ]);
+            $main = $this->get(route('mains.show', $wo))->assertOk()->assertDontSee($archive->name);
+            $history = $this->get(route('mains.archived-tasks', $wo));
+            if ($role === 'Admin') {
+                $main->assertSee('data-main-archived-tasks', false);
+                $history->assertOk()->assertSeeInOrder([$group->name, $archive->name, '15/Jan/2026', '16/Jan/2026'])
+                    ->assertDontSee($undated->name)->assertDontSee($active->name)->assertDontSee('02/Apr/2026');
+            } else {
+                $main->assertDontSee('data-main-archived-tasks', false)->assertDontSee('js/mains/archived-tasks.js');
+                $history->assertForbidden();
+            }
+        }
     }
 }

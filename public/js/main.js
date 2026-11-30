@@ -438,7 +438,7 @@
  *   showNotification('Warning message', 'warning')
  */
 function showNotification(message, type = 'info', duration = 4000) {
-    if (type === 'error' || type === 'danger') duration = Math.max(10000, duration);
+    if (type === 'warning' || type === 'error' || type === 'danger') duration = Math.max(10000, duration);
     if (typeof window.notify === 'function') {
         window.notify(message, type, duration);
         return;
@@ -581,7 +581,7 @@ window.showNotification = showNotification;
 
 
 window.notify = function (message, type = 'info', durationMs = 6000) {
-    if (type === 'error' || type === 'danger') durationMs = Math.max(10000, durationMs);
+    if (type === 'warning' || type === 'error' || type === 'danger') durationMs = Math.max(10000, durationMs);
     // убираем предыдущие (как у тебя)
     document.querySelectorAll('.notify-status').forEach(el => el.remove());
 

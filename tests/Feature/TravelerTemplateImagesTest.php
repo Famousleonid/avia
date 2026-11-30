@@ -146,13 +146,26 @@ class TravelerTemplateImagesTest extends TestCase
             }
             $step->delete();
         }
-        $name = ProcessName::firstOrCreate(['name' => 'INSPECT'], ['process_sheet_name' => 'Inspection']);
-        $process = Process::create(['process_names_id' => $name->id, 'process' => 'Visual']);
-        $f['template']->steps()->create([
-            'process_id' => $process->id, 'sort_order' => 0, 'traveler_group' => null,
-            'description' => 'Inspection stage: receiving',
-        ]);
-        $this->assertSame(1, substr_count($this->get($url)->assertOk()->getContent(), '<strong>Outcoming inspection</strong>'));
+        foreach (['INSPECT', 'Outcoming Inspection', 'Outgoing inspection'] as $label) {
+            $name = ProcessName::firstOrCreate(['name' => $label], ['process_sheet_name' => 'Inspection']);
+            $process = Process::create(['process_names_id' => $name->id, 'process' => 'Visual']);
+            $step = $f['template']->steps()->create([
+                'process_id' => $process->id, 'sort_order' => 0, 'traveler_group' => null,
+                'description' => 'Inspection stage: receiving',
+            ]);
+            foreach ([null, 1] as $group) {
+                $step->update(['traveler_group' => $group]);
+                $html = $this->get($url)->assertOk()->assertSee('Inspection stage: receiving')->getContent();
+                $this->assertSame(1, substr_count($html, '<strong>Outcoming inspection</strong>'), $label);
+                $dom = new \DOMDocument();
+                @$dom->loadHTML($html);
+                $xpath = new \DOMXPath($dom);
+                $row = $xpath->query('//tr[td/strong[text()="Outcoming inspection"]]')->item(0);
+                $this->assertSame('N/A', trim($xpath->query('./td[4]', $row)->item(0)->textContent));
+                $this->assertSame('AT', trim($xpath->query('./td[5]', $row)->item(0)->textContent));
+            }
+            $step->delete();
+        }
     }
 
     public function test_upload_rejects_invalid_files_stale_revision_and_foreign_manual(): void

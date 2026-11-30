@@ -16,6 +16,9 @@ class NotificationEventRule extends Model
         'repeat_every_minutes',
         'title_template',
         'message_template',
+        'email_subject_template',
+        'email_body_template',
+        'email_body_rich_template',
         'respect_user_preferences',
         'exclude_actor',
         'conditions',
@@ -29,6 +32,7 @@ class NotificationEventRule extends Model
         'exclude_actor' => 'boolean',
         'conditions' => 'array',
         'repeat_every_minutes' => 'integer',
+        'email_body_rich_template' => 'array',
     ];
 
     public function recipients(): HasMany

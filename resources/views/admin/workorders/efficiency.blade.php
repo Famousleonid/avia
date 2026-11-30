@@ -32,7 +32,7 @@ html[data-bs-theme=light] .efficiency-table td{background:#fff}html[data-bs-them
         </select>
     </form>
     @if($partNumber)
-        <p class="efficiency-note">Disassembly · Working days, Ontario (after Start through Finish; weekends and public holidays excluded). If either Disassembly date is missing: WO Open date → WO Submitted to inspection, or Post Disassembly inspection if no submission date is available. Incomplete or invalid ranges and skipped steps are excluded from averages.</p>
+        <p class="efficiency-note">Disassembly · Ontario working days after the start date through the finish date. Start: first photo outside As received, or the WO Open date if there is no such photo. Finish: WO Submitted to inspection, or Post Disassembly inspection if no submission date is available. Incomplete or invalid ranges are excluded from averages.</p>
         @if($workorders->isEmpty())
             <p>No overhaul workorders found.</p>
         @else
@@ -50,7 +50,7 @@ html[data-bs-theme=light] .efficiency-table td{background:#fff}html[data-bs-them
                                         @if($cell['days'] !== null)
                                             <span class="eff-number">{{ $cell['days'] }} <small>{{ $cell['days'] === 1 ? 'day' : 'days' }}</small></span>
                                         @else
-                                            <span class="eff-workorder-status">{{ $cell['note'] === 'Skipped' ? 'Skipped' : ($cell['note'] === 'Dates not completed' ? 'Not completed' : 'Invalid dates') }}</span>
+                                            <span class="eff-workorder-status">{{ $cell['note'] === 'Dates not completed' ? 'Not completed' : 'Invalid dates' }}</span>
                                         @endif
                                     </div>
                                 @endif

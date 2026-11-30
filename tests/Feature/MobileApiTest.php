@@ -497,6 +497,32 @@ class MobileApiTest extends TestCase
             ->assertConflict();
     }
 
+    public function test_mobile_final_inspection_updates_completion_for_authorized_user(): void
+    {
+        $technician = $this->createUserWithRole('Technician');
+        $manager = $this->createUserWithRole('Manager');
+        $workorder = $this->createWorkorder(['user_id' => $technician->id]);
+        $group = GeneralTask::create(['name' => 'Assembly inspections']);
+        $task = Task::create([
+            'name' => '3. Final Inspection',
+            'general_task_id' => $group->id,
+            'task_has_start_date' => false,
+        ]);
+        $url = route('api.mobile.workorders.tasks.dates', [$workorder->id, $task->id]);
+
+        $this->withMobileToken($technician)->putJson($url, ['date_finish' => '2026-11-21'])->assertForbidden();
+        $this->assertNull($workorder->fresh()->done_at);
+
+        $this->withMobileToken($manager)->putJson($url, ['date_finish' => '2026-11-21', 'ignore_row' => true])->assertOk();
+        $this->assertNull($workorder->fresh()->done_at);
+        $this->withMobileToken($manager)->putJson($url, ['date_finish' => '2026-11-21', 'ignore_row' => false])->assertOk();
+        $this->assertSame('2026-11-21', $workorder->fresh()->doneDate()->toDateString());
+        $this->assertSame($manager->id, (int) $workorder->fresh()->done_user_id);
+
+        $this->withMobileToken($manager)->putJson($url, ['date_finish' => null])->assertOk();
+        $this->assertNull($workorder->fresh()->done_at);
+    }
+
     public function test_mobile_api_task_dates_expose_explicit_permissions_and_preserve_dates_when_toggling_ignore_row(): void
     {
         $user = $this->createUserWithRole('Technician');

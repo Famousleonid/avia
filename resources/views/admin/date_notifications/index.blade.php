@@ -24,27 +24,6 @@
             padding-bottom: 7rem !important;
         }
 
-        .date-notification-page .card-body,
-        .date-notification-page .accordion,
-        .date-notification-page .accordion-collapse,
-        .date-notification-page .accordion-body {
-            overflow: visible;
-        }
-
-        .date-notification-page select[multiple] {
-            min-height: 150px;
-        }
-
-        .date-notification-page .recipient-check-list {
-            min-height: 150px;
-            max-height: 150px;
-            overflow-y: auto;
-        }
-
-        .date-notification-page .recipient-check-list .form-check:not(:last-child) {
-            margin-bottom: 0.35rem;
-        }
-
         .date-notification-page .accordion-button {
             align-items: flex-start;
             gap: 0.75rem;
@@ -63,36 +42,38 @@
         }
 
         .date-notification-page .accordion-title-summary {
+            display: -webkit-box;
+            -webkit-line-clamp: 1;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
             font-size: 13px;
             word-break: break-word;
         }
     </style>
+    @include('admin.notification_recipients.styles')
 @endsection
 
 @section('content')
     @php
-        $createOpen = $errors->any() || $notifications->isEmpty();
+        $invalidForm = $errors->any() ? old('_date_notification_form', 'new') : null;
+        $activeForm = $invalidForm ?? request()->query('reminder');
+        $createOpen = $activeForm === 'new' || $notifications->isEmpty();
+        $recipientOptions = [
+            'roles' => $roles->pluck('name', 'id')->all(),
+            'users' => $users->pluck('selection_name', 'id')->all(),
+            'dynamic' => ['all_users' => 'All users', 'system_admins' => 'System admins'],
+        ];
 
-        $recipientSummary = function ($notification) use ($roles, $users) {
-            $roleNames = $roles->pluck('name', 'id');
-            $userNames = $users->pluck('name', 'id');
+        $recipientSummary = fn ($notification) => $notification->recipients->map(function ($recipient) use ($recipientOptions) {
+            $group = match ($recipient->recipient_type) {
+                'role' => 'roles',
+                'user' => 'users',
+                'dynamic' => 'dynamic',
+                default => '',
+            };
 
-            return $notification->recipients->map(function ($recipient) use ($roleNames, $userNames) {
-                if ($recipient->recipient_type === 'role') {
-                    return $roleNames[(int) $recipient->recipient_value] ?? $recipient->recipient_value;
-                }
-
-                if ($recipient->recipient_type === 'user') {
-                    return $userNames[(int) $recipient->recipient_value] ?? $recipient->recipient_value;
-                }
-
-                return match ($recipient->recipient_value) {
-                    'all_users' => 'All users',
-                    'system_admins' => 'System admins',
-                    default => $recipient->recipient_value,
-                };
-            })->implode(', ');
-        };
+            return $recipientOptions[$group][$recipient->recipient_value] ?? $recipient->recipient_value;
+        })->implode(', ');
 
         $dateSummary = function ($notification) {
             $baseDate = \Carbon\Carbon::create(
@@ -107,7 +88,7 @@
         };
     @endphp
 
-    <div class="container-fluid date-notification-page py-3 pb-5">
+    <div class="container-fluid date-notification-page notification-recipient-page py-3 pb-5">
         <div class="d-flex justify-content-between align-items-center mb-3">
             <div>
                 <h4 class="mb-1">Date Notifications</h4>
@@ -126,7 +107,9 @@
                 <div class="accordion" id="dateNotificationsAccordion">
                     <div class="accordion-item bg-transparent border-secondary mb-2">
                         <h2 class="accordion-header">
-                            <button class="accordion-button {{ $createOpen ? '' : 'collapsed' }} bg-transparent text-light" type="button" data-bs-toggle="collapse" data-bs-target="#dateNotificationCreate" aria-expanded="{{ $createOpen ? 'true' : 'false' }}">
+                            <button class="accordion-button {{ $createOpen ? '' : 'collapsed' }} bg-transparent" type="button"
+                                    data-bs-toggle="collapse" data-bs-target="#dateNotificationCreate" aria-controls="dateNotificationCreate"
+                                    aria-expanded="{{ $createOpen ? 'true' : 'false' }}" data-notification-section="new">
                                 <span class="badge bg-primary">New</span>
                                 <span class="accordion-title">
                                     <span class="accordion-title-main">
@@ -140,14 +123,16 @@
                         </h2>
                         <div id="dateNotificationCreate" class="accordion-collapse collapse {{ $createOpen ? 'show' : '' }}" data-bs-parent="#dateNotificationsAccordion">
                             <div class="accordion-body">
-                                <form method="POST" action="{{ route('admin.date-notifications.store') }}">
+                                <form method="POST" action="{{ route('admin.date-notifications.store') }}"
+                                      data-notification-draft @if($invalidForm === 'new') data-restored-draft @endif>
                                     @csrf
                                     @include('admin.date_notifications.partials.form', [
                                         'notification' => null,
                                         'roles' => $roles,
                                         'users' => $users,
                                     ])
-                                    <button class="btn btn-outline-primary mt-3" type="submit">Save Notification</button>
+                                    <button class="btn {{ $invalidForm === 'new' ? 'btn-warning' : 'btn-outline-primary' }} mt-3"
+                                            type="submit" data-notification-save>Save Notification</button>
                                 </form>
                             </div>
                         </div>
@@ -157,11 +142,16 @@
                         @php
                             $collapseId = 'dateNotificationCollapse' . $notification->id;
                             $saveFormId = 'dateNotificationForm' . $notification->id;
+                            $restored = $invalidForm === (string) $notification->id;
+                            $expanded = $activeForm === (string) $notification->id;
                         @endphp
 
                         <div class="accordion-item bg-transparent border-secondary mb-2">
                             <h2 class="accordion-header">
-                                <button class="accordion-button collapsed bg-transparent text-light" type="button" data-bs-toggle="collapse" data-bs-target="#{{ $collapseId }}">
+                                <button class="accordion-button {{ $expanded ? '' : 'collapsed' }} bg-transparent" type="button"
+                                        data-bs-toggle="collapse" data-bs-target="#{{ $collapseId }}" aria-controls="{{ $collapseId }}"
+                                        aria-expanded="{{ $expanded ? 'true' : 'false' }}"
+                                        data-notification-section="{{ $notification->id }}">
                                     <span class="badge bg-{{ $notification->enabled ? 'success' : 'secondary' }}">
                                         {{ $notification->enabled ? 'On' : 'Off' }}
                                     </span>
@@ -174,9 +164,10 @@
                                     </span>
                                 </button>
                             </h2>
-                            <div id="{{ $collapseId }}" class="accordion-collapse collapse" data-bs-parent="#dateNotificationsAccordion">
+                            <div id="{{ $collapseId }}" class="accordion-collapse collapse {{ $expanded ? 'show' : '' }}" data-bs-parent="#dateNotificationsAccordion">
                                 <div class="accordion-body">
-                                    <form id="{{ $saveFormId }}" method="POST" action="{{ route('admin.date-notifications.update', $notification) }}">
+                                    <form id="{{ $saveFormId }}" method="POST" action="{{ route('admin.date-notifications.update', $notification) }}"
+                                          data-notification-draft @if($restored) data-restored-draft @endif>
                                         @csrf
                                         @method('PUT')
                                         @include('admin.date_notifications.partials.form', [
@@ -187,7 +178,8 @@
                                     </form>
 
                                     <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
-                                        <button class="btn btn-outline-primary" type="submit" form="{{ $saveFormId }}">Save Changes</button>
+                                        <button class="btn {{ $restored ? 'btn-warning' : 'btn-outline-primary' }}" type="submit"
+                                                form="{{ $saveFormId }}" data-notification-save>Save Changes</button>
 
                                         <form method="POST" action="{{ route('admin.date-notifications.destroy', $notification) }}">
                                             @csrf
@@ -213,6 +205,14 @@
     </div>
 
     @include('components.delete')
+    <script>
+        (() => {
+            const accordion = document.getElementById('dateNotificationsAccordion');
+            @include('admin.notification_recipients.scripts')
+            @include('admin.notification_recipients.draft-guard')
+            installNotificationDraftGuard('reminder');
+        })();
+    </script>
 @endsection
 
 @section('scripts')

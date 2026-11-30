@@ -14,6 +14,7 @@ class ProcessSequenceNotifier
 {
     public function __construct(
         private NotificationEventRuleResolver $resolver,
+        private NotificationEventEmailDelivery $emailDelivery,
     ) {}
 
     public function notifyReady(TdrProcess|WorkorderStdProcess|null $nextProcess, TdrProcess|WorkorderStdProcess $completedProcess): void
@@ -97,6 +98,7 @@ class ProcessSequenceNotifier
         foreach ($rules as $rule) {
             $ruleMsg = $this->resolver->renderMessage($rule, $msg);
             $recipients = $this->resolver->recipients($rule, $nextProcess, $ruleMsg);
+            $this->emailDelivery->enqueue($rule, $nextProcess, $ruleMsg, 0);
 
             foreach ($recipients as $recipient) {
                 $this->sendOnce($rule, $nextProcess, $recipient, $ruleMsg);
@@ -115,6 +117,15 @@ class ProcessSequenceNotifier
         ]);
 
         if ($log->exists && $log->last_sent_at) {
+            return;
+        }
+
+        if ($rule->respect_user_preferences && ! $this->resolver->canReceiveEventNotification($recipient, $msg)) {
+            // Keep the process eligible for reminders if the recipient later unmutes it.
+            if (! $log->exists) {
+                $log->save();
+            }
+
             return;
         }
 

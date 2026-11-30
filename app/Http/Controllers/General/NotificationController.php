@@ -206,6 +206,13 @@ class NotificationController extends Controller
     private function notificationData(mixed $raw): array
     {
         $data = is_array($raw) ? $raw : (json_decode((string) $raw, true) ?: []);
+        if (($data['type'] ?? null) === 'marketing_file') {
+            $workorderId = filter_var(data_get($data, 'ui.workorder_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $fileId = filter_var(data_get($data, 'ui.marketing_wo_file_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($workorderId && $fileId) {
+                $data['url'] = route('marketing.workorders.files.open', [$workorderId, $fileId]);
+            }
+        }
 
         return $this->withWorkorderMeta($data);
     }

@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class QuantumRoLine extends Model
 {
+    public const SOURCE_DELETED = 'source_deleted';
+
     protected $fillable = [
         'last_sync_run_id',
         'source_uid',

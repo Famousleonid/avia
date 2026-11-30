@@ -4,20 +4,27 @@ namespace Tests\Feature;
 
 use App\Models\Component;
 use App\Models\EventLog;
+use App\Models\NotificationEventEmail;
 use App\Models\NotificationEventRule;
 use App\Models\ProcessName;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
+use App\Models\Unit;
 use App\Models\WorkorderStdProcess;
 use App\Notifications\NewMessageNotification;
 use App\Services\Events\BirthdayInTwoDaysEvent;
 use App\Services\Events\BirthdayTodayEvent;
+use App\Services\Events\EventDefinition;
 use App\Services\Events\EventRunner;
 use App\Services\Events\ProcessReadyForNextReminderEvent;
 use App\Services\Events\TdrProcessOverdueStartEvent;
 use App\Services\WorkorderNotifyService;
+use App\Services\NotificationEventEmailDelivery;
+use App\Services\NotificationEventRuleResolver;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Mail;
 use Spatie\Activitylog\Models\Activity;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -26,6 +33,268 @@ class NotificationRulesTest extends TestCase
 {
     use DatabaseTransactions;
     use BuildsDomainData;
+
+    public function test_event_email_form_validates_addresses_and_preserves_them_for_legacy_updates(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $saved = $this->actingAs($admin)->postJson(route('admin.notification-rules.store'), [
+            'event_key' => 'workorder.shipping_log_updated',
+            'enabled' => 1,
+            'recipient_dynamic' => ['workorder_technician'],
+            'recipient_email_addresses' => "one@example.test\nTWO@example.test;one@example.test, two@example.test",
+            'email_subject_template' => 'Shipping {workorder_no}',
+            'email_body_template' => "Current owner: {owner_name}\n{shipping_changed_fields}",
+        ])->assertOk()->assertJson(['saved' => true]);
+
+        $rule = NotificationEventRule::where('event_key', 'workorder.shipping_log_updated')->firstOrFail();
+        $route = route('admin.notification-rules.update', $rule);
+        $saved->assertJsonPath('update_url', $route)->assertJsonPath('enabled', true);
+        $emails = fn () => $rule->recipients()->where('recipient_type', 'email')->orderBy('id')->pluck('recipient_value')->all();
+        $this->assertSame(['one@example.test', 'TWO@example.test'], $emails());
+        $this->assertSame('Shipping {workorder_no}', $rule->email_subject_template);
+        $this->assertSame("Current owner: {owner_name}\n{shipping_changed_fields}", $rule->email_body_template);
+
+        $data = ['event_key' => $rule->event_key, 'enabled' => 1, 'recipient_dynamic' => ['workorder_technician']];
+        $this->putJson($route, $data + ['recipient_email_addresses' => "one@example.test\nbroken-address"])
+            ->assertUnprocessable()->assertJsonValidationErrors('recipient_email_addresses');
+        $this->assertSame(['one@example.test', 'TWO@example.test'], $emails());
+
+        $this->put($route, $data)->assertRedirect(route('admin.notification-rules.index', ['event' => $rule->event_key]));
+        $this->assertSame(['one@example.test', 'TWO@example.test'], $emails());
+        $this->assertSame('Shipping {workorder_no}', $rule->fresh()->email_subject_template);
+        $this->putJson($route, array_replace($data, ['enabled' => 0, 'recipient_email_addresses' => '']))
+            ->assertOk()->assertJsonPath('update_url', $route)->assertJsonPath('enabled', false);
+        $this->assertSame([], $emails());
+    }
+
+    public function test_rich_email_preview_and_delivery_share_safe_formatting_and_plain_text(): void
+    {
+        config(['mail.default' => 'array', 'mail.from.address' => 'info@aviatechnik.ca']);
+        $admin = $this->createUserWithRole('Admin');
+        $this->actingAs($admin);
+        $event = 'workorder.approved';
+        $workorder = $this->createWorkorder();
+        $runs = [
+            ['text' => 'Approved {work', 'color' => '#1d4ed8', 'size' => 24, 'bold' => true],
+            ['text' => "order_no}\n", 'bold' => false],
+            ['text' => '<img src=https://example.test/image> & {actor_name}'],
+        ];
+        $draft = [
+            'event_key' => $event,
+            'email_subject_template' => 'Approved WO {workorder_no}',
+            'email_body_rich_template' => json_encode($runs),
+        ];
+        $previewRoute = route('admin.notification-rules.email-preview');
+        $before = NotificationEventRule::where('event_key', $event)->first();
+        $preview = $this->postJson($previewRoute, $draft)
+            ->assertOk()->assertJsonPath('subject', 'Approved WO 108001')->json();
+        $this->assertSame($before?->getAttributes(), NotificationEventRule::where('event_key', $event)->first()?->getAttributes());
+        $this->assertDatabaseMissing('notification_event_emails', ['event_key' => $event]);
+        $this->assertStringContainsString('style="color:#1d4ed8;font-size:24px;font-weight:700">Approved 108001</span>', $preview['html']);
+        $this->assertStringContainsString('&lt;img src=https://example.test/image&gt; &amp; Alex Morgan', $preview['html']);
+        $this->assertStringNotContainsString('<img ', $preview['html']);
+        $this->assertSame("Approved 108001\n<img src=https://example.test/image> & Alex Morgan", $preview['body']);
+
+        $bad = $draft;
+        $bad['email_body_rich_template'] = json_encode([['text' => 'Invalid color', 'color' => 'red; background: orange']]);
+        $this->postJson($previewRoute, $bad)->assertUnprocessable()
+            ->assertJsonValidationErrors('email_body_rich_template.0.color');
+
+        $this->postJson(route('admin.notification-rules.store'), $draft + [
+            'enabled' => 1,
+            'recipient_email_addresses' => 'rich@example.test',
+        ])->assertOk();
+        $rule = NotificationEventRule::where('event_key', $event)->firstOrFail();
+        $this->assertEquals($runs, $rule->email_body_rich_template);
+        $this->assertSame(implode('', array_column($runs, 'text')), $rule->email_body_template);
+
+        $delivery = app(NotificationEventEmailDelivery::class);
+        $delivery->enqueue($rule, $workorder, [
+            'ui' => ['workorder' => ['no' => '108001'], 'actor' => ['name' => 'Alex Morgan']],
+        ]);
+        $this->assertSame(1, $delivery->sendDue());
+        $email = Mail::mailer('array')->getSymfonyTransport()->messages()->first()->getOriginalMessage();
+        $this->assertSame($preview['subject'], $email->getSubject());
+        $this->assertSame($preview['body'], $email->getTextBody());
+        $this->assertSame($preview['html'], $email->getHtmlBody());
+
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Technician'))->postJson($previewRoute, $draft)->assertForbidden();
+    }
+
+    public function test_shipping_email_uses_global_sender_and_current_workorder_owner(): void
+    {
+        Notification::fake();
+        config(['mail.default' => 'array', 'mail.from.address' => 'info@aviatechnik.ca', 'mail.from.name' => 'AVIA']);
+        $actor = $this->createUserWithRole('Shipping');
+        $previous = $this->createUserWithRole('Technician');
+        $owner = $this->createUserWithRole('Technician', ['name' => 'Current Owner']);
+        $workorder = $this->createWorkorder(['user_id' => $previous->id]);
+        $workorder->load('user');
+        $workorder->update(['user_id' => $owner->id]);
+        $rule = $this->createRule('workorder.shipping_log_updated', [
+            ['type' => 'dynamic', 'value' => 'workorder_technician'],
+            ['type' => 'email', 'value' => 'external@example.test'],
+            ['type' => 'email', 'value' => $actor->email],
+        ], [
+            'email_subject_template' => 'Shipping {workorder_no}',
+            'email_body_template' => "Owner: {owner_name}\n{shipping_changed_fields}",
+            'exclude_actor' => true,
+        ]);
+
+        app(WorkorderNotifyService::class)->shippingLogUpdated(
+            $workorder->fresh(), $actor->id, $actor->name, ['shipping_awb_no']
+        );
+        Notification::assertSentTo($owner, NewMessageNotification::class);
+        Notification::assertNotSentTo($previous, NewMessageNotification::class);
+        $this->assertSame(1, NotificationEventEmail::where('notification_event_rule_id', $rule->id)->count());
+
+        $delivery = app(NotificationEventEmailDelivery::class);
+        $this->assertSame(1, $delivery->sendDue());
+        $this->assertSame(0, $delivery->sendDue());
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $this->assertCount(1, $messages);
+        $email = $messages->first()->getOriginalMessage();
+        $this->assertSame('info@aviatechnik.ca', $email->getFrom()[0]->getAddress());
+        $this->assertSame('external@example.test', $email->getTo()[0]->getAddress());
+        $this->assertSame('Shipping '.$workorder->number, $email->getSubject());
+        $this->assertSame("Owner: Current Owner\nAWB No.", $email->getTextBody());
+    }
+
+    public function test_scheduled_email_repeats_only_after_the_rule_interval(): void
+    {
+        config(['mail.default' => 'array', 'mail.from.address' => 'info@aviatechnik.ca']);
+        $manual = $this->createManual();
+        $event = \Mockery::mock(EventDefinition::class);
+        $event->shouldReceive('key')->andReturn('manual.revision_check_due');
+        $event->shouldReceive('dueSubjects')->andReturn(collect([$manual]));
+        $event->shouldReceive('message')->with($manual)->andReturn(['text' => 'Revision check due']);
+        $event->shouldReceive('repeatEveryMinutes')->andReturn(60);
+        $rule = $this->createRule($event->key(), [
+            ['type' => 'email', 'value' => 'hr@example.test'],
+        ], ['repeat_policy' => 'minutes', 'repeat_every_minutes' => 10]);
+        $runner = app(EventRunner::class);
+        $delivery = app(NotificationEventEmailDelivery::class);
+        $log = NotificationEventEmail::where('notification_event_rule_id', $rule->id)
+            ->where('subject_id', $manual->id);
+
+        $runner->run([$event]);
+        $runner->run([$event]);
+        $this->assertSame(1, $log->count());
+        $this->assertSame(1, $delivery->sendDue());
+        $runner->run([$event]);
+        $this->assertSame(0, $delivery->sendDue());
+
+        $this->travel(11)->minutes();
+        $runner->run([$event]);
+        $this->assertSame(1, $delivery->sendDue());
+        $this->assertSame(1, $log->count());
+        $this->travelBack();
+    }
+
+    public function test_birthday_events_deliver_once_per_birthday_year_in_both_channels(): void
+    {
+        Notification::fake();
+        config(['mail.default' => 'array', 'mail.from.address' => 'info@aviatechnik.ca']);
+        $birthday = $this->createUserWithRole('Technician', ['birthday' => '1990-01-01']);
+        $recipient = $this->createUserWithRole('Manager');
+        $advance = new BirthdayInTwoDaysEvent();
+        $today = new BirthdayTodayEvent();
+        $rules = [];
+        foreach ([$advance, $today] as $event) {
+            $rules[$event->key()] = $this->createRule($event->key(), [
+                ['type' => 'user', 'value' => $recipient->id],
+                ['type' => 'email', 'value' => 'hr@example.test'],
+            ], ['repeat_policy' => 'minutes', 'repeat_every_minutes' => 10]);
+        }
+        $runner = app(EventRunner::class);
+        $delivery = app(NotificationEventEmailDelivery::class);
+
+        $this->travelTo(Carbon::parse('2025-12-30 06:00:00', config('app.timezone')));
+        $advanceRule = $rules[$advance->key()];
+        EventLog::query()->create([
+            'event_key' => $advance->key(),
+            'notification_event_rule_id' => $advanceRule->id,
+            'subject_type' => get_class($birthday),
+            'subject_id' => $birthday->id,
+            'recipient_user_id' => $recipient->id,
+            'first_sent_at' => now(),
+            'last_sent_at' => now(),
+            'sent_count' => 1,
+        ]);
+        $delivery->enqueue($advanceRule, $birthday, $advance->message($birthday), 0);
+        $this->assertSame(1, $delivery->sendDue());
+
+        $cases = [
+            '2025-12-30' => [$advance, 0, 1, 0],
+            '2026-01-01' => [$today, 1, 1, 1],
+            '2026-12-30' => [$advance, 1, 2, 2],
+            '2027-01-01' => [$today, 1, 2, 3],
+        ];
+        foreach ($cases as $date => [$event, $expectedNewEmails, $annualCount, $totalBellCount]) {
+            $this->travelTo(Carbon::parse($date.' 06:00:00', config('app.timezone')));
+            $runner->run([$event]);
+            $runner->run([$event]);
+            $this->assertSame($expectedNewEmails, $delivery->sendDue());
+            $this->travel(11)->minutes();
+            $runner->run([$event]);
+            $this->assertSame(0, $delivery->sendDue());
+
+            $rule = $rules[$event->key()];
+            $this->assertSame($annualCount, NotificationEventEmail::query()
+                ->where('notification_event_rule_id', $rule->id)
+                ->where('subject_id', $birthday->id)
+                ->whereNotNull('sent_at')
+                ->count());
+            $this->assertSame($annualCount, (int) EventLog::query()
+                ->where('notification_event_rule_id', $rule->id)
+                ->where('subject_id', $birthday->id)
+                ->value('sent_count'));
+            Notification::assertSentToTimes($recipient, NewMessageNotification::class, $totalBellCount);
+        }
+        $this->travelBack();
+    }
+
+    public function test_february_29_birthday_is_observed_on_february_28_in_non_leap_years(): void
+    {
+        $birthday = $this->createUserWithRole('Technician', ['birthday' => '1992-02-29']);
+        $advance = new BirthdayInTwoDaysEvent();
+        $today = new BirthdayTodayEvent();
+
+        $this->travelTo(Carbon::parse('2027-02-26 06:00:00', config('app.timezone')));
+        $this->assertTrue($advance->dueSubjects()->contains('id', $birthday->id));
+        $this->assertSame(35, $advance->message($birthday)['ui']['birthday']['age']);
+
+        $this->travelTo(Carbon::parse('2027-02-28 06:00:00', config('app.timezone')));
+        $this->assertTrue($today->dueSubjects()->contains('id', $birthday->id));
+        $this->assertSame(35, $today->message($birthday)['ui']['birthday']['age']);
+        $this->assertFalse($advance->dueSubjects()->contains('id', $birthday->id));
+        $this->travelBack();
+    }
+
+    public function test_email_is_deferred_on_transport_error_and_cancelled_on_disable(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $workorder = $this->createWorkorder(['user_id' => $admin->id]);
+        $rule = $this->createRule('workorder.shipping_log_updated', [
+            ['type' => 'email', 'value' => 'recipient@example.test'],
+        ]);
+        $delivery = app(NotificationEventEmailDelivery::class);
+        $message = app(NotificationEventRuleResolver::class)->renderMessage($rule, ['text' => 'Shipping updated']);
+        $delivery->enqueue($rule->load('recipients'), $workorder, $message);
+        Mail::shouldReceive('raw')->once()->andThrow(new \RuntimeException('Unavailable'));
+        $this->assertSame(0, $delivery->sendDue());
+        $queued = NotificationEventEmail::where('notification_event_rule_id', $rule->id)->firstOrFail();
+        $this->assertSame(1, (int) $queued->attempts);
+        $this->assertNull($queued->sent_at);
+        $this->assertSame(0, $delivery->sendDue());
+
+        $this->actingAs($admin)->putJson(route('admin.notification-rules.update', $rule), [
+            'event_key' => $rule->event_key,
+            'enabled' => 0,
+        ])->assertOk();
+        $this->assertModelMissing($queued);
+    }
 
     public function test_admin_can_create_notification_event_rule(): void
     {
@@ -46,8 +315,11 @@ class NotificationRulesTest extends TestCase
             'recipient_roles' => [$admin->role_id, $manager->role_id],
         ]);
 
-        $response->assertRedirect(route('admin.notification-rules.index'));
+        $eventUrl = route('admin.notification-rules.index', ['event' => 'workorder.draft_created']);
+        $response->assertRedirect($eventUrl);
         $response->assertSessionHasNoErrors();
+        $this->get($eventUrl)->assertOk()
+            ->assertSee('id="notificationEventCollapse'.md5('workorder.draft_created').'" class="accordion-collapse collapse show"', false);
 
         $rule = NotificationEventRule::query()->where('name', 'Admin + Manager')->firstOrFail();
 
@@ -104,7 +376,7 @@ class NotificationRulesTest extends TestCase
                 'respect_user_preferences' => 1,
                 'exclude_actor' => 1,
             ])
-            ->assertRedirect(route('admin.notification-rules.index'))
+            ->assertRedirect(route('admin.notification-rules.index', ['event' => 'tdr_process.overdue_start']))
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseMissing('notification_event_rule_recipients', [
@@ -460,7 +732,7 @@ class NotificationRulesTest extends TestCase
             'respect_user_preferences' => 1,
             'exclude_actor' => 1,
             'recipient_roles' => [$admin->role_id, $manager->role_id],
-        ])->assertRedirect(route('admin.notification-rules.index'));
+        ])->assertRedirect(route('admin.notification-rules.index', ['event' => 'workorder.draft_created']));
 
         $activity = Activity::query()
             ->where('log_name', 'notification_rules')
@@ -745,7 +1017,7 @@ class NotificationRulesTest extends TestCase
         });
     }
 
-    public function test_ready_for_next_notification_repeats_until_next_sent_date_is_filled(): void
+    public function test_ready_for_next_respects_mute_and_repeats_after_unmute_until_sent(): void
     {
         Notification::fake();
 
@@ -755,6 +1027,7 @@ class NotificationRulesTest extends TestCase
             'user_id' => $recipient->id,
             'approve_at' => '2026-05-01',
         ]);
+        $recipient->update(['notification_prefs' => ['muted_workorders' => [$workorder->number]]]);
         $component = Component::query()->create([
             'manual_id' => $workorder->unit->manual_id,
             'part_number' => 'READY-' . uniqid(),
@@ -783,7 +1056,7 @@ class NotificationRulesTest extends TestCase
             'sort_order' => 2,
         ]);
 
-        $this->createRule('tdr_process.ready_for_next', [
+        $rule = $this->createRule('tdr_process.ready_for_next', [
             ['type' => 'dynamic', 'value' => 'workorder_technician'],
         ], [
             'name' => 'Next process ready repeat',
@@ -799,11 +1072,31 @@ class NotificationRulesTest extends TestCase
             ])
             ->assertOk();
 
-        Notification::assertSentToTimes($recipient, NewMessageNotification::class, 1);
+        Notification::assertNothingSent();
+        $this->assertDatabaseHas('event_logs', [
+            'notification_event_rule_id' => $rule->id,
+            'subject_type' => TdrProcess::class,
+            'subject_id' => $second->id,
+            'recipient_user_id' => $recipient->id,
+            'last_sent_at' => null,
+        ]);
 
         \Carbon\Carbon::setTestNow('2026-05-12 06:00:00');
-        app(EventRunner::class)->run([new ProcessReadyForNextReminderEvent()]);
+        $runner = app(EventRunner::class);
+        $event = new ProcessReadyForNextReminderEvent();
+        $runner->run([$event]);
+        Notification::assertNothingSent();
 
+        $recipient->update(['notification_prefs' => ['mute_all' => true]]);
+        $runner->run([$event]);
+        Notification::assertNothingSent();
+
+        $recipient->update(['notification_prefs' => []]);
+        $runner->run([$event]);
+        $runner->run([$event]);
+        Notification::assertSentToTimes($recipient, NewMessageNotification::class, 1);
+        \Carbon\Carbon::setTestNow('2026-05-13 06:00:00');
+        $runner->run([$event]);
         Notification::assertSentToTimes($recipient, NewMessageNotification::class, 2);
         Notification::assertSentTo($recipient, NewMessageNotification::class, function ($notification) use ($recipient, $component) {
             $data = $notification->toDatabase($recipient);
@@ -814,9 +1107,9 @@ class NotificationRulesTest extends TestCase
                 && str_contains((string) ($data['payload']['detail_label'] ?? ''), $component->name);
         });
 
-        $second->forceFill(['date_start' => '2026-05-12'])->save();
-        \Carbon\Carbon::setTestNow('2026-05-13 06:00:00');
-        app(EventRunner::class)->run([new ProcessReadyForNextReminderEvent()]);
+        $second->forceFill(['date_start' => '2026-05-13'])->save();
+        \Carbon\Carbon::setTestNow('2026-05-14 06:00:00');
+        $runner->run([$event]);
 
         Notification::assertSentToTimes($recipient, NewMessageNotification::class, 2);
         \Carbon\Carbon::setTestNow();
@@ -835,6 +1128,16 @@ class NotificationRulesTest extends TestCase
             $workorder = $this->createWorkorder([
                 'user_id' => $recipient->id,
                 'approve_at' => now()->subMonth(),
+                'instruction_id' => $this->createOverhaulInstruction()->id,
+                'scope_type' => Unit::SCOPE_FULL_UNIT,
+            ]);
+            $component = Component::create([
+                'manual_id' => $workorder->unit->manual_id,
+                'part_number' => uniqid('CLOSED-'),
+                'name' => 'Closed WO part',
+                'ipl_num' => '1-10',
+                'eff_code' => 'ALL',
+                'paint_list' => true,
             ]);
             $workorder->forceFill(['done_at' => now()->subWeek()->toDateString()])->save();
             if ($processClass === WorkorderStdProcess::class) {
@@ -843,11 +1146,6 @@ class NotificationRulesTest extends TestCase
                     'process_name_id' => $name->id, 'ignore_row' => false,
                 ]);
             } else {
-                $component = Component::create([
-                    'manual_id' => $workorder->unit->manual_id,
-                    'part_number' => 'CLOSED-' . uniqid(), 'name' => 'Closed WO part',
-                    'ipl_num' => '1-10', 'eff_code' => 'ALL',
-                ]);
                 $tdr = Tdr::create([
                     'workorder_id' => $workorder->id, 'component_id' => $component->id, 'qty' => 1,
                 ]);
@@ -938,6 +1236,19 @@ class NotificationRulesTest extends TestCase
         $workorder = $this->createWorkorder([
             'user_id' => $recipient->id,
             'approve_at' => '2026-05-01',
+            'instruction_id' => $this->createOverhaulInstruction()->id,
+            'scope_type' => Unit::SCOPE_FULL_UNIT,
+        ]);
+        Component::create([
+            'manual_id' => $workorder->unit->manual_id,
+            'part_number' => uniqid('STD-'),
+            'name' => 'STD sequence part',
+            'ipl_num' => '1-10',
+            'eff_code' => 'ALL',
+            'stress_relief_list' => true,
+            'ndt_list' => true,
+            'cad_list' => true,
+            'paint_list' => true,
         ]);
         $stressName = $this->createProcessName('STD Stress relief List');
         $ndtName = $this->createProcessName('STD NDT List');

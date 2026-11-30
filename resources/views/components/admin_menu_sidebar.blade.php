@@ -235,7 +235,7 @@
             </li>
 
             <li class="nav-item press-spinner">
-                <a href="{{route('builders.index')}}" class="nav-link"><i class="bi bi-dot"></i> <span>Builders</span></a>
+                <a href="{{route('builders.index')}}" class="nav-link"><i class="bi bi-dot"></i> <span>{{ config('directories.builders.title') }}</span></a>
             </li>
 
             <li class="nav-item press-spinner">

@@ -7,6 +7,7 @@ return [
         'create'  => ['Admin', 'Manager'],
         'update'  => ['Admin','Manager'],
         'manageManuals' => ['Admin', 'Manager'],
+        'estimate' => ['Admin'],
         'delete'  => ['Admin'],
         'approve' => ['Admin','Manager'],
 

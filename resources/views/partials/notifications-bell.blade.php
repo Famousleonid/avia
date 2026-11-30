@@ -362,12 +362,12 @@
                 const time = escapeHtml(n.created_at_human);
                 const msg = buildMessage(n);
                 const url = n.url ? escapeHtml(n.url) : '';
+                const linkTarget = n.type === 'marketing_file' ? ' target="_blank" rel="noopener"' : '';
                 const severity = String(n.severity || 'info').replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'info';
 
                 return `
 <div class="px-3 py-2 border-bottom notif-row sev-${severity} ${url ? 'notif-row-clickable' : ''}"
-     data-notif-id="${id}"
-     ${url ? `data-url="${url}"` : ''}>
+     data-notif-id="${id}">
   <div class="d-flex justify-content-between align-items-start gap-2">
     <div class="w-100">
       <div class="d-flex align-items-center justify-content-between small">
@@ -377,7 +377,7 @@
       ${msg ? `<div class="small mt-1">${msg}</div>` : ``}
     </div>
     <div class="d-flex flex-column gap-1">
-      ${url ? `<a class="btn btn-sm btn-outline-primary" href="${url}">Open</a>` : ``}
+      ${url ? `<a class="btn btn-sm btn-outline-primary js-notif-open" href="${url}"${linkTarget}>Open</a>` : ``}
       <button class="btn btn-sm btn-outline-secondary js-mark-read" type="button">Read</button>
     </div>
   </div>
@@ -458,10 +458,7 @@
                 row.addEventListener('click', (e) => {
                     if (e.target.closest('a, button')) return;
 
-                    const url = row.dataset.url;
-                    if (url) {
-                        window.location.href = url;
-                    }
+                    row.querySelector('.js-notif-open')?.click();
                 });
             });
         }

@@ -134,6 +134,7 @@ class NotificationEventRegistry
                     'part_number',
                     'customer_name',
                     'shipping_changed_fields',
+                    'owner_name',
                 ],
             ],
             'user.birthday_2days' => [

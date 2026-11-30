@@ -70,6 +70,7 @@
                         $payload = is_array($n->payload ?? null) ? $n->payload : [];
                         $isProcessReady = ($n->type ?? null) === 'workorder' && ($n->event ?? null) === 'process_ready_for_next';
                         $isDraftCreated = ($n->type ?? null) === 'workorder' && ($n->event ?? null) === 'draft_created';
+                        $isMarketingFile = ($n->type ?? null) === 'marketing_file';
                         $woNo = data_get($ui, 'workorder.no') ?? data_get($payload, 'workorder_no');
                         $woOwner = data_get($ui, 'workorder.owner_name')
                             ?? data_get($ui, 'workorder.user_name')
@@ -122,9 +123,9 @@
                                             Previous process <span class="notif-chip-info">{{ $previousName }}</span> was returned.
                                         @endif
                                     </div>
-                                @elseif($isDraftCreated && $text && $url)
+                                @elseif(($isDraftCreated || $isMarketingFile) && $text && $url)
                                     <div class="notif-text text-light small mt-1">
-                                        <a href="{{ $url }}" class="text-info text-decoration-none" data-spinner>{{ $text }}</a>
+                                        <a href="{{ $url }}" class="text-info text-decoration-none"@if($isMarketingFile) target="_blank" rel="noopener"@else data-spinner @endif>{{ $text }}</a>
                                     </div>
                                 @elseif($text)
                                     <div class="notif-text text-light small mt-1">

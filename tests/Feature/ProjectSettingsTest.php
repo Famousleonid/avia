@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\MarketingWoEstimateNotification;
 use App\Models\PrintMark;
 use App\Models\ProjectSetting;
 use App\Models\User;
@@ -30,50 +29,41 @@ class ProjectSettingsTest extends TestCase
     public function test_system_admin_can_open_and_update_project_settings(): void
     {
         $admin = $this->createUserWithRole('Admin', ['is_admin' => true]);
-        $customer = $this->createCustomer(['name' => 'Settings Reminder Customer']);
-        $workorder = $this->createWorkorder([
-            'customer_id' => $customer->id,
-            'number' => 108001,
-            'wo_estimate_date' => '2026-07-01',
-        ]);
-        $notification = MarketingWoEstimateNotification::query()->create([
-            'workorder_id' => $workorder->id,
-            'customer_id' => $customer->id,
-            'estimate_date' => '2026-07-01',
-            'triggered_at' => '2026-07-01 08:00:00',
-            'due_at' => '2026-07-02 08:00:00',
-        ]);
+        ProjectSetting::setMarketingWoEstimateEmailSettings(['sales@example.test'], 'Original subject');
 
         $this->signIn($admin)
             ->get(route('admin.project-settings.index'))
             ->assertOk()
             ->assertSee('System Settings')
             ->assertSee('Printed Forms')
-            ->assertSee('Marketing')
             ->assertSee('Fon for user')
             ->assertSee('QR code mark')
-            ->assertDontSee('WO Estimate Date email recipients');
+            ->assertDontSee('id="marketingWoEstimateEmailRecipients"', false)
+            ->assertDontSee('sales@example.test');
 
         $this->signIn($admin)
             ->get(route('admin.project-settings.index', ['section' => 'marketing']))
             ->assertOk()
-            ->assertSee('WO Estimate Date email recipients');
+            ->assertSee('Printed Forms')
+            ->assertDontSee('sales@example.test');
+
+        $this->post(route('admin.project-settings.update'), [
+            'settings_section' => 'marketing',
+            'marketing_wo_estimate_email_recipients' => 'other@example.test',
+            'marketing_wo_estimate_email_delay_days' => '3',
+        ])->assertUnprocessable();
 
         $this->signIn($admin)
             ->post(route('admin.project-settings.update'), [
                 'print_forms_qr_enabled' => '0',
-                'marketing_wo_estimate_email_recipients' => "sales@example.test\nManager@Example.Test",
+                'marketing_wo_estimate_email_recipients' => 'other@example.test',
                 'marketing_wo_estimate_email_delay_days' => '3',
             ])
             ->assertRedirect(route('admin.project-settings.index'));
 
         $this->assertFalse(ProjectSetting::boolean(ProjectSetting::PRINT_FORMS_QR_ENABLED, true));
-        $this->assertSame(['sales@example.test', 'manager@example.test'], ProjectSetting::marketingWoEstimateEmailRecipients());
-        $this->assertSame(3, ProjectSetting::marketingWoEstimateEmailDelayDays());
-        $this->assertDatabaseHas('marketing_wo_estimate_notifications', [
-            'id' => $notification->id,
-            'due_at' => '2026-07-04 00:00:00',
-        ]);
+        $this->assertSame(['sales@example.test'], ProjectSetting::marketingWoEstimateEmailRecipients());
+        $this->assertSame('Original subject', ProjectSetting::marketingWoEstimateEmailTemplates()['subject_template']);
     }
 
     public function test_admin_role_without_is_admin_cannot_open_project_settings(): void

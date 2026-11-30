@@ -10,6 +10,7 @@ use App\Models\ProcessName;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\Task;
+use App\Models\UserFeatureAccess;
 use App\Models\UserUiSetting;
 use App\Models\Workorder;
 use App\Models\WorkStage;
@@ -154,6 +155,49 @@ class WorkordersIndexTest extends TestCase
         $response->assertJsonPath('loaded_count', 1);
         $response->assertSee((string) $ownWorkorder->number);
         $response->assertDontSee((string) $otherWorkorder->number);
+    }
+
+    public function test_hidden_technician_filter_is_ignored_for_technician_and_team_leader(): void
+    {
+        foreach (['Technician', 'Team Leader'] as $role) {
+            $this->app['session']->flush();
+            $actor = $this->createUserWithRole($role);
+            $other = $this->createUserWithRole('Technician');
+            $own = $this->createWorkorder(['user_id' => $actor->id]);
+            $foreign = $this->createWorkorder(['user_id' => $other->id]);
+            $done = $this->createWorkorder(['user_id' => $other->id]);
+            $done->forceFill(['done_at' => now()])->save();
+            $params = ['technik_id' => $other->id, 'only_my' => 0, 'only_active' => 1];
+            $this->actingAs($actor)->get(route('workorders.index', $params))
+                ->assertOk()
+                ->assertDontSee('id="technikFilter"', false)
+                ->assertViewHas('filters', fn ($filters) => $filters['technik_id'] === '')
+                ->assertSee((string) $own->number)
+                ->assertSee((string) $foreign->number)
+                ->assertViewHas('workorders', fn ($rows) => !collect($rows)->contains('id', $done->id));
+            $this->getJson(route('workorders.index', $params + ['fragment' => 1]))
+                ->assertOk()->assertSee((string) $own->number)->assertSee((string) $foreign->number)
+                ->assertDontSee((string) $done->number);
+            $params['only_my'] = 1;
+            $this->getJson(route('workorders.index', $params + ['fragment' => 1]))
+                ->assertOk()->assertJsonPath('total_count', 1)
+                ->assertSee((string) $own->number)->assertDontSee((string) $foreign->number);
+        }
+    }
+
+    public function test_visible_technician_filter_remains_available_to_admin_and_manager(): void
+    {
+        foreach (['Admin', 'Manager'] as $role) {
+            $this->app['session']->flush();
+            $actor = $this->createUserWithRole($role);
+            $other = $this->createUserWithRole('Technician');
+            $own = $this->createWorkorder(['user_id' => $actor->id]);
+            $foreign = $this->createWorkorder(['user_id' => $other->id]);
+            $this->actingAs($actor)->getJson(route('workorders.index', [
+                'technik_id' => $other->id, 'only_my' => 0, 'fragment' => 1,
+            ]))->assertOk()->assertJsonPath('total_count', 1)
+                ->assertSee((string) $foreign->number)->assertDontSee((string) $own->number);
+        }
     }
 
     public function test_approved_filter_returns_only_approved_workorders(): void
@@ -326,6 +370,7 @@ class WorkordersIndexTest extends TestCase
         $allowedResponse->assertDontSee('id="quickOpenSearchStatus"', false);
         $allowedResponse->assertDontSee('Open WO...', false);
 
+        $this->flushSession(); // Switching accounts must not reuse the preceding password/session hash.
         $systemAdminResponse = $this->actingAs($systemAdmin)->get(route('workorders.index'));
 
         $systemAdminResponse->assertOk();
@@ -333,6 +378,7 @@ class WorkordersIndexTest extends TestCase
         $systemAdminResponse->assertSee('id="quickOpenSearchInput"', false);
         $systemAdminResponse->assertSee('id="clearQuickOpenSearch"', false);
 
+        $this->flushSession();
         $adminWithoutFlagResponse = $this->actingAs($adminWithoutFlag)->get(route('workorders.index'));
 
         $adminWithoutFlagResponse->assertOk();
@@ -340,6 +386,7 @@ class WorkordersIndexTest extends TestCase
         $adminWithoutFlagResponse->assertDontSee('id="quickOpenSearchInput"', false);
         $adminWithoutFlagResponse->assertDontSee('id="clearQuickOpenSearch"', false);
 
+        $this->flushSession();
         $managerResponse = $this->actingAs($manager)->get(route('workorders.index'));
 
         $managerResponse->assertOk();
@@ -624,6 +671,74 @@ class WorkordersIndexTest extends TestCase
             ->assertOk()->assertJsonPath('total_count', 2)->assertSee((string) $submitted->number);
     }
 
+    public function test_complete_filter_is_admin_only_and_preserves_other_roles_active_filter(): void
+    {
+        $tech = $this->createUserWithRole('Technician');
+        $group = GeneralTask::create(['name' => 'Completion test stage']);
+        $task = Task::create(['name' => 'WO Submitted for Final Inspection', 'general_task_id' => $group->id]);
+        $active = $this->createWorkorder(['user_id' => $tech->id]);
+        $done = $this->createWorkorder(['user_id' => $tech->id]);
+        $done->forceFill(['done_at' => '2026-11-20'])->save();
+        $submitted = $this->createWorkorder(['user_id' => $tech->id]);
+        $submission = Main::create(['workorder_id' => $submitted->id, 'task_id' => $task->id,
+            'general_task_id' => $group->id, 'date_finish' => '2026-11-20', 'ignore_row' => false]);
+        foreach (['Admin', 'Manager', 'Shipping', 'Technician', 'Team Leader'] as $role) {
+            $user = $role === 'Technician' ? $tech : $this->createUserWithRole($role);
+            $this->flushSession();
+            $this->actingAs($user);
+            $shop = in_array($role, ['Technician', 'Team Leader'], true);
+            $isAdmin = $role === 'Admin';
+            $page = $this->get(route('workorders.index', ['only_complete' => 1]))->assertOk();
+            if ($isAdmin) {
+                $page->assertSee('id="woComplete"', false);
+                $admin = $user;
+            } else {
+                $page->assertDontSee('id="woComplete"', false);
+            }
+            $this->getJson(route('workorders.index', ['fragment' => 1, 'only_complete' => 1]))
+                ->assertOk()->assertJsonPath('total_count', $isAdmin ? 1 : 3);
+            $response = $this->getJson(route('workorders.index', ['fragment' => 1, 'only_complete' => 1, 'only_active' => 1]))
+                ->assertOk()->assertJsonPath('total_count', $isAdmin || $shop ? 1 : 2);
+            $html = $response->json('html');
+            $this->assertSame($isAdmin, str_contains($html, 'data-id="'.$done->id.'"'));
+            $this->assertSame(!$isAdmin, str_contains($html, 'data-id="'.$active->id.'"'));
+            $this->assertSame(!$isAdmin && !$shop, str_contains($html, 'data-id="'.$submitted->id.'"'));
+        }
+        $old = Task::create(['name' => '2. WO Submitted for Final Inspection', 'general_task_id' => $group->id]);
+        $old->forceFill(['archived_at' => now()])->save();
+        Main::create(['workorder_id' => $submitted->id, 'task_id' => $old->id,
+            'general_task_id' => $group->id, 'date_finish' => '2026-11-10']);
+        $submission->update(['date_finish' => null]);
+        $this->flushSession();
+        $this->actingAs($admin);
+        $this->getJson(route('workorders.index', ['fragment' => 1, 'only_complete' => 1]))->assertOk()->assertJsonPath('total_count', 1);
+    }
+
+    public function test_complete_filter_combines_with_search_my_and_cursor_pagination(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $other = $this->createUserWithRole('Technician');
+        $template = $this->createWorkorder(['user_id' => $admin->id, 'description' => 'CompleteNeedle']);
+        foreach (range(1, 12) as $index) {
+            $wo = $this->createWorkorder(['user_id' => $admin->id, 'unit_id' => $template->unit_id,
+                'customer_id' => $template->customer_id, 'instruction_id' => $template->instruction_id, 'description' => 'CompleteNeedle']);
+            $wo->forceFill(['done_at' => '2026-11-20'])->save();
+        }
+        $foreign = $this->createWorkorder(['user_id' => $other->id, 'description' => 'CompleteNeedle']);
+        $foreign->forceFill(['done_at' => '2026-11-20'])->save();
+        $params = ['fragment' => 1, 'only_complete' => 1, 'only_my' => 1, 'q' => 'CompleteNeedle', 'per_page' => 10];
+        $first = $this->actingAs($admin)->getJson(route('workorders.index', $params))
+            ->assertOk()->assertJsonPath('total_count', 12)->assertJsonPath('loaded_count', 10)->assertJsonPath('has_more', true);
+        $second = $this->getJson(route('workorders.index', array_merge($params, ['cursor' => $first->json('next_cursor')])))
+            ->assertOk()->assertJsonPath('total_count', 12)->assertJsonPath('loaded_count', 2)->assertJsonPath('has_more', false);
+        foreach ([$first, $second] as $response) {
+            $this->assertStringNotContainsString('data-status="active"', $response->json('html'));
+            $this->assertStringNotContainsString('data-id="'.$foreign->id.'"', $response->json('html'));
+        }
+        $this->getJson(route('workorders.index', array_merge($params, ['q' => 'NeverMatches'])))
+            ->assertOk()->assertJsonPath('total_count', 0);
+    }
+
     public function test_saving_or_clearing_an_old_task_preserves_workorder_completion(): void
     {
         $admin = $this->createUserWithRole('Admin');
@@ -700,6 +815,8 @@ class WorkordersIndexTest extends TestCase
 
         $this->get($index)->assertOk()->assertSee('col-stages no-print', false);
         $assertStage('');
+        $active = route('workorders.index', ['fragment' => 1, 'q' => $workorder->number, 'only_active' => 1]);
+        $complete = route('workorders.index', ['fragment' => 1, 'q' => $workorder->number, 'only_complete' => 1]);
         $rows = [];
         foreach ($stages as $name => $label) {
             if ($name === 'approve_at') {
@@ -717,6 +834,20 @@ class WorkordersIndexTest extends TestCase
             ])->assertOk();
             $rows[] = $saved->json('main_id');
             $assertStage($label);
+            if ($name === 'Final Inspection') {
+                $workorder->refresh();
+                $this->assertSame('2026-11-20', $workorder->doneDate()->toDateString());
+                $this->assertSame($admin->id, (int) $workorder->done_user_id);
+                $this->getJson($active)->assertOk()->assertJsonPath('total_count', 0);
+                $closed = $this->getJson($complete)->assertOk()->assertJsonPath('total_count', 1);
+                $this->assertStringContainsString('data-status="Completed"', $closed->json('html'));
+
+                $this->patchJson(route('mains.update', $saved->json('main_id')), ['date_finish' => '2026-11-19'])
+                    ->assertOk();
+                $this->assertSame('2026-11-19', $workorder->fresh()->doneDate()->toDateString());
+            } else {
+                $this->assertNull($workorder->fresh()->done_at);
+            }
         }
 
         $expected = array_reverse(['', ...array_slice(array_values($stages), 0, -1)]);
@@ -727,7 +858,11 @@ class WorkordersIndexTest extends TestCase
                 $this->patchJson(route('mains.update', $row), ['date_finish' => null])->assertOk();
             }
             $assertStage($expected[$index]);
+            $this->assertNull($workorder->fresh()->done_at);
         }
+        $this->assertNull($workorder->fresh()->done_user_id);
+        $this->getJson($active)->assertOk()->assertJsonPath('total_count', 1);
+        $this->getJson($complete)->assertOk()->assertJsonPath('total_count', 0);
     }
 
     public function test_workorder_stage_uses_catalog_label_and_legacy_dates_until_current_date_is_cleared(): void
@@ -755,10 +890,11 @@ class WorkordersIndexTest extends TestCase
         $emptyStage = $this->getJson($url)->assertOk()->assertDontSee('Quality check complete');
         $this->assertTrue(str_contains($emptyStage->json('html'), '<td class="wo-stage no-print text-start work-stage-color"></td>'));
 
-        $this->postJson(route('workorders.approve.ajax', $wo), ['approve_date' => '2026-11-04'])
-            ->assertOk()->assertJsonPath('work_stage', 'OVH in Process')->assertJsonPath('work_stage_color', '#cde1d4');
-        $this->postJson(route('workorders.approve.ajax', $wo), ['approve_date' => null])
-            ->assertOk()->assertJsonPath('work_stage', null)->assertJsonPath('work_stage_color', null);
+        UserFeatureAccess::create(['feature_key' => 'marketing', 'user_id' => $admin->id]);
+        $this->patchJson(route('marketing.workorders.approval.update', $wo), ['approve_date' => '2026-11-04'])
+            ->assertOk()->assertJsonPath('workorder.status', 'OVH in Process')->assertJsonPath('workorder.stage_color', '#cde1d4');
+        $this->patchJson(route('marketing.workorders.approval.update', $wo), ['approve_date' => null])
+            ->assertOk()->assertJsonPath('workorder.status', null)->assertJsonPath('workorder.stage_color', null);
 
         foreach (['Technician', 'Team Leader'] as $role) {
             $user = $this->createUserWithRole($role);
@@ -869,71 +1005,20 @@ class WorkordersIndexTest extends TestCase
         $nextResponse->assertJsonStructure(['html', 'next_cursor', 'has_more']);
     }
 
-    public function test_tdr_part_search_finds_multiple_workorders_without_duplicates_and_keeps_filters(): void
+    public function test_removed_tdr_search_is_ignored_and_regular_search_still_works(): void
     {
         $admin = $this->createUserWithRole('Admin');
         $first = $this->createWorkorder(['user_id' => $admin->id]);
-        $second = $this->createWorkorder(['user_id' => $admin->id]);
-        $unrelated = $this->createWorkorder(['user_id' => $admin->id, 'serial_number' => 'TDR-ONLY-877']);
-        $part = Component::query()->create([
-            'manual_id' => $first->unit->manual_id, 'part_number' => 'TDR-ONLY-877',
-            'assy_part_number' => 'ASSEMBLY-SEARCH-887', 'name' => 'Search part', 'ipl_num' => '1-10',
-        ]);
-        foreach ([$first, $first, $second] as $wo) {
-            Tdr::query()->create(['workorder_id' => $wo->id, 'component_id' => $part->id,
-                'serial_number' => 'SN-TDR-9989', 'assy_serial_number' => 'SN-ASSY-889', 'qty' => 1,
-                'use_tdr' => true, 'use_process_forms' => true]);
-        }
-        // Archived manual parts must remain searchable in historical workorders.
-        $otherPart = Component::query()->create([
-            'manual_id' => $first->unit->manual_id, 'part_number' => 'UNMATCHED-PART',
-            'name' => 'Not a search result', 'ipl_num' => '9-99',
-        ]);
-        Tdr::query()->create(['workorder_id' => $first->id, 'component_id' => $otherPart->id,
-            'serial_number' => 'UNMATCHED-SERIAL', 'qty' => 1, 'use_tdr' => true]);
-        $part->delete();
-        foreach (['TDR-ONLY-877', 'ASSEMBLY-SEARCH-887', 'SN-TDR-9989', 'SN-ASSY-889'] as $term) {
-            $response = $this->actingAs($admin)->getJson(route('workorders.index', ['tdr_q' => $term]));
-            $response->assertOk()->assertJsonPath('total_count', 2)->assertJsonPath('loaded_count', 2);
-            $this->assertStringContainsString('data-id="'.$first->id.'"', $response->json('html'));
-            $this->assertStringContainsString('data-id="'.$second->id.'"', $response->json('html'));
-            $this->assertStringNotContainsString('data-id="'.$unrelated->id.'"', $response->json('html'));
-            $this->assertSame(3, substr_count($response->json('html'), 'data-matched-tdr='));
-            foreach (['P/N: TDR-ONLY-877', 'Search part', 'S/N: SN-TDR-9989', 'IPL: 1-10',
-                'ASSEMBLY-SEARCH-887', 'SN-ASSY-889'] as $detail) {
-                $this->assertStringContainsString($detail, $response->json('html'));
-            }
-            $this->assertStringNotContainsString('UNMATCHED-PART', $response->json('html'));
-            $this->assertStringContainsString(route('tdrs.show', $first->id), $response->json('html'));
-        }
-        $this->actingAs($admin)->get(route('workorders.index', ['tdr_q' => 'TDR-ONLY-877']))
-            ->assertOk()->assertSee('data-matched-tdr=', false)->assertSee('Search part');
-        $this->actingAs($admin)->getJson(route('workorders.index'))
-            ->assertOk()->assertDontSee('data-matched-tdr=', false);
-        $this->actingAs($admin)->getJson(route('workorders.index', [
-            'tdr_q' => 'TDR-ONLY-877', 'q' => $first->number, 'number_only' => 1,
+        $this->createWorkorder(['user_id' => $admin->id]);
+        $this->actingAs($admin);
+        $this->get(route('workorders.index', ['tdr_q' => 'NO-SUCH-PART']))
+            ->assertOk()->assertDontSee('id="tdrSearchInput"', false)
+            ->assertDontSee('data-matched-tdr=', false)->assertSee('id="searchInput"', false);
+        $this->getJson(route('workorders.index', ['tdr_q' => 'NO-SUCH-PART']))
+            ->assertOk()->assertJsonPath('total_count', 2);
+        $this->getJson(route('workorders.index', [
+            'tdr_q' => 'NO-SUCH-PART', 'q' => $first->number, 'number_only' => 1,
         ]))->assertOk()->assertJsonPath('total_count', 1);
-        $this->actingAs($admin)->getJson(route('workorders.index', ['tdr_q' => 'NO-SUCH-TDR-PART']))
-            ->assertOk()->assertJsonPath('total_count', 0);
-    }
-
-    public function test_tdr_search_treats_wildcards_literally_and_searches_beyond_first_page(): void
-    {
-        $admin = $this->createUserWithRole('Admin');
-        $part = Component::query()->create([
-            'manual_id' => $this->createManual()->id, 'part_number' => 'PN%_SEARCH',
-            'name' => 'Literal search part', 'ipl_num' => '1-10',
-        ]);
-        for ($i = 0; $i < 11; $i++) {
-            $wo = $this->createWorkorder(['user_id' => $admin->id]);
-            Tdr::query()->create(['workorder_id' => $wo->id, 'component_id' => $part->id,
-                'serial_number' => 'LITERAL-SERIAL', 'qty' => 1, 'use_tdr' => true]);
-        }
-        $params = ['tdr_q' => '%_', 'per_page' => 10];
-        $first = $this->actingAs($admin)->getJson(route('workorders.index', $params));
-        $first->assertOk()->assertJsonPath('total_count', 11)->assertJsonPath('loaded_count', 10)->assertJsonPath('has_more', true);
-        $this->actingAs($admin)->getJson(route('workorders.index', $params + ['cursor' => $first->json('next_cursor')]))
-            ->assertOk()->assertJsonPath('total_count', 11)->assertJsonPath('loaded_count', 1)->assertJsonPath('has_more', false);
     }
 
     private function createEcTdrProcess($workorder, ProcessName $processName, array $attributes = []): TdrProcess

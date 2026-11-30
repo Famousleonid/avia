@@ -315,6 +315,7 @@
                                         $instructionValue = (string)($current_workorder->instruction->name ?? '—');
                                         $customerValue = (string)($current_workorder->customer->name ?? '—');
                                         $technikValue = (string)($current_workorder->user->selection_name ?? '—');
+                                        $technicianChain = app(\App\Services\Workorders\TechnicianHistory::class)->chain($current_workorder);
                                         $additionalLibs = collect($additionalManualLibValues ?? [])
                                             ->map(fn ($lib) => trim((string) $lib))
                                             ->filter()
@@ -446,6 +447,15 @@
                                                     <span id="manualDrawingsCountBadge" class="dir-top-count-badge bg-info {{ $manualDrawingCount ? '' : 'd-none' }}" aria-live="polite">{{ $manualDrawingCount ?: '' }}</span>
                                                 </button>
                                                 @endif
+                                                @unless($isDraftMain)
+                                                    @can('workorders.estimate', $current_workorder)
+                                                        <x-paper-button text="Estimate" aria-label="{{ __('Work Estimate') }}"
+                                                                        :href="route('tdrs.work-estimate.edit', $current_workorder)"
+                                                                        size="landscape-compact" font-size="bold 42px" color="outline-info"
+                                                                        class="d-inline-flex flex-shrink-0 w-auto h-auto ms-1" target="_blank" rel="noopener"
+                                                                        data-main-action="estimate" data-tippy-content="{{ __('Work Estimate') }}"/>
+                                                    @endcan
+                                                @endunless
                                             </div>
 
                                             <span class="dir-top-desc ms-5 text-white font-bold " style="font-size: 1.3rem"
@@ -477,9 +487,16 @@
                                                     <span class="dir-top-k">Component PN:</span>
                                                     <span class="dir-top-v">{{ $pnValue }}</span>
                                                 </div>
-                                                <div class="dir-top-line">
+                                                <div class="dir-top-line main-technician-line">
                                                     <span class="dir-top-k">Technik:</span>
                                                     <span class="dir-top-v">{{ $technikValue }}</span>
+                                                    @if($technicianChain->isNotEmpty())
+                                                        <button type="button" class="btn btn-outline-info main-technician-history"
+                                                                title="Technician history" aria-label="Technician history"
+                                                                data-bs-toggle="modal" data-bs-target="#technicianHistoryModal">
+                                                            T({{ $technicianChain->pluck('from_user_id')->merge($technicianChain->pluck('to_user_id'))->unique()->count() }})
+                                                        </button>
+                                                    @endif
                                                 </div>
                                             </div>
                                             <div class="dir-top-cell">
@@ -545,7 +562,7 @@
                         <button type="button" class="main-tab-btn" data-main-tab="parts" role="tab">Parts / Processes</button>
                         <button type="button" class="main-tab-btn" data-main-tab="bushings" role="tab">Bushing / Processes</button>
                         @if(auth()->user()?->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader']))
-                            <button type="button" class="main-tab-btn" data-main-tab="ro" role="tab" aria-controls="main-ro-panel">RO</button>
+                            <button type="button" class="main-tab-btn" id="main-ro-tab" data-main-tab="ro" role="tab" aria-controls="main-ro-panel">RO Envelope</button>
                         @endif
                     </div>
 
@@ -678,7 +695,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                                    @if($lockDates) data-fp-locked @endif>
                                                                             @if($isIgnored || $lockDates)
                                                                                 <span class="lock-icon text-warning"
-                                                                                      data-tippy-content="{{ $isApprovedTask ? 'Edit in the Workorder section' : 'This row is ignored' }}">
+                                                                                      data-tippy-content="{{ $isApprovedTask ? 'Edit in Sales → WO → Approval Date' : 'This row is ignored' }}">
                                                                                   <i class="bi bi-lock-fill"></i>
                                                                             </span>
                                                                             @endif
@@ -701,7 +718,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                       class="js-main-inline-ajax js-ajax"
                                                                       data-gt-id="{{ $gt->id }}"
                                                                       data-success="Finish date saved"
-                                                                      @if($isApprovedTask) data-tippy-content="Edit in the Workorder section"@endif
+                                                                      @if($isApprovedTask) data-tippy-content="Edit in Sales → WO → Approval Date"@endif
                                                                 >
                                                                     @csrf
                                                                     @if($main)
@@ -730,7 +747,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
 
                                                                     @if($isIgnored || $lockDates)
                                                                         <span class="lock-icon text-warning"
-                                                                              data-tippy-content="{{ $isApprovedTask ? 'Edit in the Workorder section' : 'This row is ignored' }}">
+                                                                              data-tippy-content="{{ $isApprovedTask ? 'Edit in Sales → WO → Approval Date' : 'This row is ignored' }}">
                                                                               <i class="bi bi-lock-fill"></i>
                                                                         </span>
                                                                     @endif
@@ -762,6 +779,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                             @endphp
                                             <div class="wo-notes-box main-notes-block flex-shrink-0"
                                                  data-appearance-url="{{ $notesAppearanceAvailable ? route('workorders.notes.appearance', $current_workorder) : '' }}"
+                                                 @if($user->roleIs('Admin')) data-main-archived-tasks="{{ route('mains.archived-tasks', $current_workorder) }}" @endif
                                                  data-appearance="{{ json_encode($current_workorder->notes_appearance ?? []) }}">
                                                 {{-- Header --}}
                                                 <div class="wo-notes-head">
@@ -769,6 +787,15 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                         <div class="wo-notes-title">Workorder Notes</div>
                                                         @if($notesAppearanceAvailable)
                                                         <button type="button" class="btn btn-outline-info btn-sm wo-notes-tools-toggle" aria-label="Text formatting" title="Text formatting" aria-expanded="false" aria-controls="wo-notes-tools"><i class="bi bi-brush" aria-hidden="true"></i></button>
+                                                        @endif
+                                                        @if($user->roleIs('Admin'))
+                                                            <button type="button" class="btn btn-sm btn-outline-info text-nowrap flex-shrink-0" id="main-archived-tasks-toggle"
+                                                                    aria-expanded="false" aria-controls="main-archived-tasks-panel" data-no-spinner>
+                                                                Archived Tasks <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                                                <span class="spinner-border spinner-border-sm ms-1" data-archive-loading aria-hidden="true" hidden></span>
+                                                            </button>
+                                                        @endif
+                                                        @if($notesAppearanceAvailable)
                                                         <div id="wo-notes-tools" class="wo-notes-tools" inert><div class="wo-notes-tools-clip"><div class="wo-notes-tools-inner">
                                                         <button type="button" class="btn btn-outline-secondary btn-sm wo-notes-bold" aria-label="Bold" title="Bold" aria-pressed="false"><strong>B</strong></button>
                                                         @foreach(['#ff3333' => 'Bright red', '#00e676' => 'Bright green', '#ffff00' => 'Bright yellow'] as $noteColor => $noteColorName)
@@ -801,6 +828,13 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                         @endif
                                                     </div>
                                                 </div>
+
+                                                @if($user->roleIs('Admin'))
+                                                    <div id="main-archived-tasks-panel" class="main-archived-tasks-panel" role="region"
+                                                         aria-labelledby="main-archived-tasks-toggle" inert>
+                                                        <div class="main-archived-tasks-body" data-archive-content></div>
+                                                    </div>
+                                                @endif
 
                                                 {{-- Body --}}
                                                 <div class="wo-notes-body p-2 pt-1">
@@ -1474,7 +1508,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
 
                     </div>
                     @if(auth()->user()?->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader']))
-                    <section id="main-ro-panel" class="main-ro-panel border border-info" role="tabpanel" aria-label="Quantum RO"
+                    <section id="main-ro-panel" class="main-ro-panel border border-info" role="tabpanel" aria-labelledby="main-ro-tab"
                              data-ro-url="{{ route('mains.quantum-ro-lines', $current_workorder) }}">
                         <div class="main-ro-content" data-ro-content aria-live="polite"></div>
                     </section>
@@ -1534,6 +1568,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     @include('components.delete')
 
     @include('admin.mains.partials.modals')
+    @include('admin.mains.partials.technician-history', ['workorder' => $current_workorder])
     @if($manual_id)
         @include('admin.mains.partials.manual-drawings')
     @endif
@@ -1686,6 +1721,9 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     <script src="{{ asset('js/mains/process-dates.js') }}?v={{ filemtime(public_path('js/mains/process-dates.js')) }}"></script>
     @if($showTasks)
         <script src="{{ asset('js/mains/general-tasks.js') }}?v={{ filemtime(public_path('js/mains/general-tasks.js')) }}"></script>
+    @endif
+    @if($user->roleIs('Admin'))
+        <script src="{{ asset('js/mains/archived-tasks.js') }}?v={{ filemtime(public_path('js/mains/archived-tasks.js')) }}" defer></script>
     @endif
 
     {{-- Parts / PO / TDRS / Training --}}

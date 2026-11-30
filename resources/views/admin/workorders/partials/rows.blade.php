@@ -8,6 +8,7 @@
 @forelse ($workorders as $workorder)
     @php
         $isDone = $workorder->isDoneInList();
+        $approvalTooltip = $workorder->approvalTooltip();
         $ec = $ecStatuses[$workorder->id] ?? null;
         $ecState = $ec['state'] ?? 'none';
 
@@ -63,29 +64,13 @@
         </td>
 
         <td class="text-center no-print">
-            @hasanyrole('Admin|Manager')
-            <a href="#"
-               class="approve-btn"
-               data-id="{{ $workorder->id }}"
-               data-approve-at="{{ $workorder->approve_at ? $workorder->approve_at->format('Y-m-d') : '' }}"
-               data-approve-title="{{ $workorder->approve_at ? ((format_project_date($workorder->approve_at) ?? '') . ' ' . $workorder->approve_name) : '' }}"
-               onclick="return false;">
+            <span class="wo-approval-status" @if($approvalTooltip) tabindex="0" data-approval-tooltip data-bs-title="{{ $approvalTooltip }}" @endif>
                 @if($workorder->approve_at)
-                    <img class="approve-icon"
-                         src="{{ asset('img/ok.png') }}" width="20"
-                         title="{{ format_project_date($workorder->approve_at) }} {{ $workorder->approve_name }}">
+                    <img src="{{ asset('img/ok.png') }}" width="20" alt="Approved">
                 @else
-                    <img class="approve-icon" src="{{ asset('img/icon_no.png') }}" width="12">
+                    <img src="{{ asset('img/icon_no.png') }}" width="12" alt="Awaiting approval">
                 @endif
-            </a>
-            @else
-                @if($workorder->approve_at)
-                    <img src="{{ asset('img/ok.png') }}" width="20"
-                         title="{{ format_project_date($workorder->approve_at) }} {{ $workorder->approve_name }}">
-                @else
-                    <img src="{{ asset('img/icon_no.png') }}" width="12">
-                @endif
-                @endhasanyrole
+            </span>
         </td>
 
         <td class="text-center no-print" title="{{ $ecTitle }}">
@@ -203,24 +188,6 @@
         </td>
         @endrole
     </tr>
-    @if(isset($matchedTdrs) && $matchedTdrs->has($workorder->id))
-        <tr class="wo-matched-parts" data-workorder-parts="{{ $workorder->id }}">
-            <td colspan="{{ $colspan }}" class="text-start">
-                <div class="small text-muted mb-1">Matching TDR parts</div>
-                @foreach($matchedTdrs->get($workorder->id) as $matchedTdr)
-                    <div class="d-flex flex-wrap align-items-baseline gap-2 py-1" data-matched-tdr="{{ $matchedTdr->id }}">
-                        <a href="{{ route('tdrs.show', $workorder->id) }}" data-spinner class="text-info">P/N: {{ $matchedTdr->component?->part_number ?: '—' }}</a>
-                        <span>{{ $matchedTdr->component?->name ?: '—' }}</span>
-                        <span>S/N: {{ $matchedTdr->serial_number ?: '—' }}</span>
-                        <span>IPL: {{ $matchedTdr->component?->ipl_num ?: '—' }}</span>
-                        @if($matchedTdr->component?->assy_part_number || $matchedTdr->assy_serial_number)
-                            <span class="text-muted">Assembly P/N: {{ $matchedTdr->component?->assy_part_number ?: '—' }} · S/N: {{ $matchedTdr->assy_serial_number ?: '—' }}</span>
-                        @endif
-                    </div>
-                @endforeach
-            </td>
-        </tr>
-    @endif
 @empty
     <tr class="wo-empty-row">
         <td colspan="{{ $colspan }}" class="text-center text-muted py-4">

@@ -194,6 +194,7 @@ class AiAgentService
         return <<<'PROMPT'
 - If the user wants a list of workorders matching text, use searchWorkorders (all WO fields + related customer/unit/instruction/user). Format each line as: `[WO <number>](open_url) — description…` (link text = WO number only). Optionally add a second markdown link to open the Workorder table with search pre-filled if origin is in context (`…/workorders?q=…`). Missing photos does not affect workorder status or whether it is closed.
 - If the user asks who/when created, added, changed, removed, or deleted something, asks for an audit trail/history/logs, or combines audit criteria such as WO + CMM + P/N + person + date, use searchActivityLogs. Pass every supplied criterion because filters are combined with AND; search the full matching history before answering. For a TDR Add Part search, use `workorder_number`, `area: components`, and `event: created`; add P/N when supplied. For manual/CMM Parts, use `manual_number`, `area: components`, and normally `event: created`. Use exact P/N matching unless a partial search is explicitly requested. For current WO/CMM, use its human number from context. Report actor, date/time, event, WO/CMM number, P/N, and changed fields when present; never expose internal ids. If no match exists, say so plainly and do not guess.
+- For Approval Date history, including who approved a workorder or set, changed, or cleared its approval date, use searchActivityLogs with `area: workorder_approval`. Pass the requested WO number or the current WO number from context when the question is about the open workorder. If a single WO is needed and its number is unavailable, ask for it. Leave `event` unset for a complete history. For all changes, follow `next_before_activity_id` as `before_activity_id` with the same filters until complete. Show the WO, actor, logged date/time, and Approval Date before and after for each entry. A recorded null means empty, and a false recorded flag means the value is unavailable in that entry. Use only the recorded actor and label incomplete or missing history explicitly. For navigation, use Main → Logs → Approve date or System → Log from the navigation map.
 - If the user asks which manuals/CMMs need revision checks soon, are due, overdue, or asks for top 10/15/20 manuals with less than X days before revision check, use listManualRevisionChecksDue. Format each result as `[<manual_number>](manual_url) — <title>, rev <last_revision_number if present>, last check <last_checked_at or never>, due <next_due_at>, <days_until_due> days`.
 - If the user asks how many workorders a named technician has with a named customer, how many are Overhaul/Repair/other instruction types, asks for active/completed counts, or asks for workorder performance statistics, use getWorkorderStatistics with `mode: summary`. Pass `status: active` for active WO and `status: completed` for completed WO. Technician + customer + instruction filters are an intersection. When the user asks about technicians as a group or a top-X technician ranking, pass `shop_roles_only: true`: in this workshop both Technician and Team Leader roles carry technician workorders. Report the total and instruction breakdown; do not guess from ordinary search results.
 - If the user asks for top X workorders by time from Open Date until submission for Final Inspection, use getWorkorderStatistics with `mode: turnaround`, pass X as `limit`, and choose `ranking: longest` unless the user explicitly asks for shortest/fastest. Explain that the metric is calendar days to the latest non-ignored Submitted for Final Inspection date because the workflow stores no time of day.
@@ -454,13 +455,18 @@ PROMPT;
     protected function callOpenAi(array $input, array $tools, ?string $previousResponseId = null): array
     {
         $apiKey = config('services.openai.api_key');
-        $model = config('services.openai.model', 'gpt-5.4');
+        $chatModel = trim((string) config('services.openai.chat_model'));
+        $model = $chatModel !== '' ? $chatModel : config('services.openai.model', 'gpt-5.4');
 
         $payload = [
             'model' => $model,
             'input' => $input,
             'tools' => $tools,
         ];
+        if ($model === 'gpt-6.2-sol') {
+            $payload['reasoning'] = ['effort' => 'low'];
+        }
+
         if (!empty($previousResponseId)) {
             $payload['previous_response_id'] = $previousResponseId;
         }

@@ -20,6 +20,7 @@ use App\Models\WoBushingBatch;
 use App\Models\WoBushingProcess;
 use App\Models\Workorder;
 use App\Services\MachiningWorkorderQueueRelease;
+use App\Services\Workorders\FinalInspectionCompletion;
 use App\Services\Workorders\WorkorderVisibilityService;
 use App\Services\WorkorderStdListProcessesService;
 use App\Support\WoBushingProcessColumnKey;
@@ -162,21 +163,22 @@ class MainController extends Controller
         if ($task->name === 'Approved') {
             if ($request->ajax() || $request->expectsJson()) {
                 return response()->json([
-                    'message' => 'Edit the approval date in the Workorder section.',
+                    'message' => 'Edit the approval date in Sales → WO → Approval Date.',
                     'errors' => [
-                        'date_finish' => ['Edit the approval date in the Workorder section.'],
+                        'date_finish' => ['Edit the approval date in Sales → WO → Approval Date.'],
                     ],
                 ], 422);
             }
 
             return back()->withErrors([
-                'date_finish' => 'Edit the approval date in the Workorder section.',
+                'date_finish' => 'Edit the approval date in Sales → WO → Approval Date.',
             ]);
         }
 
         $main = Main::query()
             ->where('workorder_id', $data['workorder_id'])
             ->where('task_id', $task->id)
+            ->when($task->workflowName() === Task::FINAL_INSPECTION, fn ($query) => $query->latest('id'))
             ->first();
         abort_if($main?->ignore_row, 403, 'This task row was ignored.');
 
@@ -213,7 +215,7 @@ class MainController extends Controller
 
         $main->date_start       = $resolved['date_start'];
         $main->date_finish      = $resolved['date_finish'];
-        $main->save();
+        $main = app(FinalInspectionCompletion::class)->saveTask($main, $task, $user, $hasFinish);
 
         if ($request->ajax() || $request->expectsJson()) {
             return response()->json([
@@ -236,6 +238,7 @@ class MainController extends Controller
         $current_workorder = Workorder::withDrafts()
             ->with([
                 'customer', 'user', 'instruction',
+                'technicianTransfers',
                 'unit.manual.media',
             ])
             ->findOrFail($workorder->id);
@@ -670,10 +673,34 @@ class MainController extends Controller
         ));
     }
 
+    public function archivedTasks(Request $request, Workorder $workorder)
+    {
+        abort_unless($request->user()->roleIs('Admin'), 403);
+
+        $groups = Main::query()->where('workorder_id', $workorder->id)
+            ->where(fn ($dates) => $dates->whereNotNull('date_start')->orWhereNotNull('date_finish'))
+            ->whereHas('task')
+            ->where(fn ($archived) => $archived
+                ->whereHas('task', fn ($task) => $task->where(fn ($state) => $state->whereNotNull('archived_at')
+                    ->orWhereHas('generalTask', fn ($group) => $group->whereNotNull('catalog_removed_at'))))
+                ->orWhereHas('generalTaskRelation', fn ($group) => $group->whereNotNull('catalog_removed_at')))
+            ->with(['task:id,name,general_task_id,sort_order', 'task.generalTask:id,name,sort_order', 'generalTaskRelation:id,name,sort_order'])
+            ->get(['id', 'task_id', 'general_task_id', 'date_start', 'date_finish'])
+            ->sortBy(fn (Main $row) => [
+                $row->generalTaskRelation?->sort_order ?? $row->task->generalTask?->sort_order ?? PHP_INT_MAX,
+                $row->task->sort_order,
+                $row->id,
+            ])
+            ->groupBy(fn (Main $row) => $row->generalTaskRelation?->id ?? $row->task->generalTask?->id ?? 0);
+
+        return response()->view('admin.mains.partials.task-history', ['groups' => $groups])
+            ->header('Cache-Control', 'no-store');
+    }
+
     public function taskHistory(Request $request, Workorder $workorder, int $task)
     {
         abort_unless($request->user()->roleIs(['Admin', 'Manager']), 403);
-        // Retain the old URL for cached clients, but never display retired WO dates.
+        // Cached QA links must not open the separate administrator-only archive.
         abort(404);
     }
 
@@ -849,15 +876,15 @@ class MainController extends Controller
         if ($taskName === 'Approved') {
             if ($request->ajax() || $request->expectsJson()) {
                 return response()->json([
-                    'message' => 'This task is locked and cannot be edited.',
+                    'message' => 'Edit the approval date in Sales → WO → Approval Date.',
                     'errors' => [
-                        'date_finish' => ['This task is locked and cannot be edited.'],
+                        'date_finish' => ['Edit the approval date in Sales → WO → Approval Date.'],
                     ],
                 ], 422);
             }
 
             return back()->withErrors([
-                'date_finish' => 'This task is locked and cannot be edited.',
+                'date_finish' => 'Edit the approval date in Sales → WO → Approval Date.',
             ]);
         }
 
@@ -892,7 +919,7 @@ class MainController extends Controller
             $main->user_id = auth()->id();
         }
 
-        $main->save();
+        $main = app(FinalInspectionCompletion::class)->saveTask($main, $task, $user, $hasFinish);
 
         if ($request->ajax() || $request->expectsJson()) {
             return response()->json([

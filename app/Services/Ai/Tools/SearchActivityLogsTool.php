@@ -19,6 +19,12 @@ use Spatie\Activitylog\Models\Activity;
 
 class SearchActivityLogsTool
 {
+    private const APPROVAL_AREA = 'workorder_approval';
+
+    private const AREAS = [
+        'all', 'parts', 'bushings', 'bushing_documents', 'workorders', self::APPROVAL_AREA,
+        'components', 'processes', 'manuals', 'users', 'trainings',
+    ];
 
     public function run(User $user, array $args): array
     {
@@ -71,7 +77,8 @@ class SearchActivityLogsTool
             return $this->emptyResult($filters, 'No matching user was found.');
         }
 
-        $workorderSubjectIds = $workorder
+        $approvalHistory = $filters['area'] === self::APPROVAL_AREA;
+        $workorderSubjectIds = $workorder && !$approvalHistory
             ? $this->subjectIdsForWorkorder((int) $workorder->id)
             : [];
         if ($workorder && in_array($filters['area'], ['bushings', 'bushing_documents'], true)) {
@@ -86,6 +93,9 @@ class SearchActivityLogsTool
 
         $query = Activity::query()->latest('id');
 
+        if ($filters['before_activity_id'] > 0) {
+            $query->where('id', '<', $filters['before_activity_id']);
+        }
         if ($filters['actor'] !== '') {
             $query->where('causer_type', User::class)->whereIn('causer_id', $actorIds);
         }
@@ -113,7 +123,9 @@ class SearchActivityLogsTool
 
         $this->applyAreaFilter($query, $filters['area']);
 
-        if ($workorder) {
+        if ($workorder && $approvalHistory) {
+            $query->where('subject_id', $workorder->id);
+        } elseif ($workorder) {
             $this->applyWorkorderFilter($query, (int) $workorder->id, $workorderSubjectIds);
         }
 
@@ -137,11 +149,15 @@ class SearchActivityLogsTool
         $activities = collect();
         $hasMore = false;
         foreach ($query->cursor() as $activity) {
-            if ($workorder && ! $this->activityMatchesWorkorder(
+            if ($workorder && !$approvalHistory && ! $this->activityMatchesWorkorder(
                 $activity,
                 (int) $workorder->id,
                 $workorderSubjectIds
             )) {
+                continue;
+            }
+
+            if ($approvalHistory && $this->approvalChange($activity, $this->properties($activity)) === null) {
                 continue;
             }
 
@@ -178,6 +194,7 @@ class SearchActivityLogsTool
             'filters' => $this->publicFilters($filters, $workorder, $manual),
             'count' => $activities->count(),
             'has_more' => $hasMore,
+            'next_before_activity_id' => $hasMore ? (int) $activities->last()->id : null,
             'matches' => $activities
                 ->map(fn (Activity $activity): array => $this->formatActivity($activity, $context))
                 ->all(),
@@ -230,8 +247,8 @@ class SearchActivityLogsTool
                     ],
                     'area' => [
                         'type' => 'string',
-                        'enum' => ['all', 'parts', 'bushings', 'bushing_documents', 'workorders', 'components', 'processes', 'manuals', 'users', 'trainings'],
-                        'description' => 'Use bushing_documents for who uploaded/replaced Bushing Processes Files images/PDFs, with P/N and optionally WO/manual, without event filter (legacy uploads have no event). Files are shared across WOs. Use parts for general TDR/parts history.',
+                        'enum' => self::AREAS,
+                        'description' => 'Use workorder_approval for who set, changed or cleared Approval Date and its saved before/after values. Use bushing_documents for who uploaded/replaced Bushing Processes Files images/PDFs, with P/N and optionally WO/manual, without event filter (legacy uploads have no event). Files are shared across WOs. Use parts for general TDR/parts history.',
                     ],
                     'text' => [
                         'type' => 'string',
@@ -248,6 +265,10 @@ class SearchActivityLogsTool
                     'limit' => [
                         'type' => 'integer',
                         'description' => 'Maximum results, 1 to 100.',
+                    ],
+                    'before_activity_id' => [
+                        'type' => 'integer',
+                        'description' => 'For the next page only, pass next_before_activity_id from the previous response with the same filters. Never show this cursor to the user.',
                     ],
                 ],
                 'additionalProperties' => false,
@@ -268,7 +289,7 @@ class SearchActivityLogsTool
         }
 
         $area = strtolower(trim((string) ($args['area'] ?? 'all')));
-        if (! in_array($area, ['all', 'parts', 'bushings', 'bushing_documents', 'workorders', 'components', 'processes', 'manuals', 'users', 'trainings'], true)) {
+        if (! in_array($area, self::AREAS, true)) {
             $area = 'all';
         }
 
@@ -288,6 +309,7 @@ class SearchActivityLogsTool
             'date_from' => $dateFrom === false ? null : $dateFrom,
             'date_to' => $dateTo === false ? null : $dateTo,
             'limit' => max(1, min(100, (int) ($args['limit'] ?? 20))),
+            'before_activity_id' => max(0, (int) ($args['before_activity_id'] ?? 0)),
             'error' => $error,
         ];
     }
@@ -481,6 +503,10 @@ class SearchActivityLogsTool
                     ->orWhere('description', 'like', 'Bushing document %'),
                 'bushing_documents' => $query->where('log_name', 'component')->whereIn('description', ['Bushing document added', 'Bushing document replaced']),
                 'workorders' => $query->where('log_name', 'workorder'),
+                self::APPROVAL_AREA => $query->where('log_name', 'workorder')
+                    ->where('subject_type', Workorder::class)
+                    ->whereIn('event', ['created', 'updated'])
+                    ->where('properties', 'like', '%"approve_at"%'),
                 'components' => $query->whereIn('log_name', ['component', 'component_assembly']),
                 'processes' => $query->whereIn('log_name', ['tdr_process', 'workorder_std_process', 'process']),
                 'manuals' => $query->whereIn('log_name', ['manual', 'component', 'std_process']),
@@ -717,8 +743,9 @@ class SearchActivityLogsTool
             ->map(fn (int $id) => $context['workorders']->get($id))
             ->filter()
             ->first();
-        $actor = $context['actors']->get((int) $activity->causer_id);
+        $actor = $activity->causer_type === User::class ? $context['actors']->get((int) $activity->causer_id) : null;
         $changedFields = $this->changedFieldLabels($properties);
+        $approvalChange = $this->approvalChange($activity, $properties);
 
         return [
             'occurred_at' => (format_project_date($activity->created_at) ?? '') . ' ' . $activity->created_at?->format('H:i:s'),
@@ -732,6 +759,7 @@ class SearchActivityLogsTool
             'manual_numbers' => $manualNumbers->all(),
             'part_numbers' => $partNumbers->all(),
             'changed_fields' => $changedFields,
+            ...($approvalChange === null ? [] : ['approval_change' => $approvalChange]),
             'attachment' => in_array($activity->description, ['Bushing document added', 'Bushing document replaced'], true) ? [
                 'scope' => 'Shared part document across all workorders; this is upload/replacement history, not part creation.',
                 'action' => $activity->description === 'Bushing document added' ? 'uploaded' : 'replaced',
@@ -743,10 +771,44 @@ class SearchActivityLogsTool
         ];
     }
 
+    private function approvalChange(Activity $activity, array $properties): ?array
+    {
+        if ($activity->subject_type !== Workorder::class || $activity->log_name !== 'workorder'
+            || !in_array($activity->event, ['created', 'updated'], true)) {
+            return null;
+        }
+
+        [$old, $new] = $this->changeSnapshots($properties);
+        $beforeRecorded = array_key_exists('approve_at', $old);
+        $afterRecorded = array_key_exists('approve_at', $new);
+        $before = $old['approve_at'] ?? null;
+        $after = $new['approve_at'] ?? null;
+
+        if ((!$beforeRecorded && !$afterRecorded)
+            || ($activity->event === 'created' && $after === null)
+            || ($beforeRecorded && $afterRecorded && $before === $after)) {
+            return null;
+        }
+
+        return [
+            'before' => $before,
+            'after' => $after,
+            'before_recorded' => $beforeRecorded,
+            'after_recorded' => $afterRecorded,
+        ];
+    }
+
+    private function changeSnapshots(array $properties): array
+    {
+        return [
+            (array) ($properties['old'] ?? data_get($properties, 'changes.old', [])),
+            (array) ($properties['attributes'] ?? $properties['new'] ?? data_get($properties, 'changes.attributes', [])),
+        ];
+    }
+
     private function changedFieldLabels(array $properties): array
     {
-        $old = (array) ($properties['old'] ?? data_get($properties, 'changes.old', []));
-        $new = (array) ($properties['attributes'] ?? $properties['new'] ?? data_get($properties, 'changes.attributes', []));
+        [$old, $new] = $this->changeSnapshots($properties);
         $labels = [
             'workorder_id' => 'workorder',
             'manual_id' => 'CMM manual',
@@ -760,6 +822,7 @@ class SearchActivityLogsTool
             'bushing_save' => 'bushing selection',
             'date_start' => 'start date',
             'date_finish' => 'finish date',
+            'approve_at' => 'Approval Date',
             'name' => 'name',
         ];
 
@@ -898,6 +961,7 @@ class SearchActivityLogsTool
             'filters' => $this->publicFilters($filters, null, null),
             'count' => 0,
             'has_more' => false,
+            'next_before_activity_id' => null,
             'matches' => [],
             'note' => $note,
         ];

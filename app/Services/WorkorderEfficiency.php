@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Main;
 use App\Models\Workorder;
+use App\Services\Media\WorkorderPhotoStorageService;
+use Carbon\CarbonImmutable;
 
 class WorkorderEfficiency
 {
@@ -37,34 +39,32 @@ class WorkorderEfficiency
             ->whereHas('unit', fn ($q) => $q->whereIn('part_number', $matchingNumbers))
             ->when(!$partNumber, fn ($q) => $q->whereRaw('1 = 0'))
             ->orderBy('number')->orderBy('id')->get();
-        $taskNames = ['2. Disassembly', '3. WO Submitted to inspection', 'WO Submitted to inspection', 'Post Disassembly inspection'];
-        $stages = Main::with('task:id,name')->whereIn('workorder_id', $workorders->modelKeys())
-            ->whereHas('task', fn ($q) => $q->whereIn('name', $taskNames))
-            ->orderByDesc('id')->get()->groupBy('workorder_id');
+        $submissionNames = ['3. WO Submitted to inspection', 'WO Submitted to inspection'];
+        $inspectionName = 'Post Disassembly inspection';
+        $workorderIds = $workorders->modelKeys();
+        $stages = $workorders->isEmpty() ? collect() : Main::with('task:id,name')->whereIntegerInRaw('workorder_id', $workorderIds)
+            ->whereHas('task', fn ($q) => $q->whereIn('name', [...$submissionNames, $inspectionName]))
+            ->orderByDesc('id')->get(['id', 'workorder_id', 'task_id', 'date_finish', 'ignore_row'])->groupBy('workorder_id');
+        $firstPhotos = $workorders->isEmpty() ? collect() : WorkorderPhotoStorageService::photosOutsideReceiving($workorderIds)
+            ->selectRaw('model_id, MIN(created_at) as first_photo_at')
+            ->groupBy('model_id')->pluck('first_photo_at', 'model_id');
         $rows = [];
         $allDays = [];
         foreach ($workorders as $wo) {
             $key = $wo->user_id ?: 0;
             $rows[$key] ??= ['name' => $wo->user?->selection_name ?: 'Unassigned', 'cells' => [], 'days' => []];
-            $woStages = $stages->get($wo->id, collect());
-            $stage = $woStages->first(fn ($row) => $row->task->name === '2. Disassembly');
+            $inspectionStages = $stages->get($wo->id, collect())->unique('task_id')
+                ->filter(fn ($row) => !$row->ignore_row && $row->date_finish);
+            $inspection = $inspectionStages->first(fn ($row) => in_array($row->task->name, $submissionNames, true))
+                ?? $inspectionStages->first(fn ($row) => $row->task->name === $inspectionName);
+            $firstPhoto = $firstPhotos->get($wo->id);
+            $start = $firstPhoto === null ? $wo->open_at?->copy()->startOfDay() : CarbonImmutable::parse($firstPhoto)->startOfDay();
+            $finish = $inspection?->date_finish;
             $days = null;
             $note = 'Dates not completed';
-            $start = $stage?->date_start;
-            $finish = $stage?->date_finish;
-            $source = 'Disassembly';
-            if (!$start || !$finish) {
-                $inspectionStages = $woStages->unique('task_id')->filter(fn ($row) => !$row->ignore_row && $row->date_finish);
-                $inspection = $inspectionStages->first(fn ($row) => in_array($row->task->name, ['3. WO Submitted to inspection', 'WO Submitted to inspection'], true))
-                    ?? $inspectionStages->first(fn ($row) => $row->task->name === 'Post Disassembly inspection');
-                $start = $wo->open_at?->copy()->startOfDay();
-                $finish = $inspection?->date_finish;
-                $source = 'WO Open date → '.($inspection?->task->name ?? 'inspection');
-            } elseif ($stage->ignore_row) {
-                $note = 'Skipped';
-            }
-            if ($note !== 'Skipped' && $start && $finish) {
-                $note = $source.': '.format_project_date($start).' → '.format_project_date($finish);
+            if ($start && $finish) {
+                $startLabel = $firstPhoto === null ? 'WO Open date' : 'First photo';
+                $note = $startLabel.' → '.$inspection->task->name.': '.format_project_date($start).' → '.format_project_date($finish);
                 if ($finish->gte($start)) {
                     $days = $calendar->between($start, $finish);
                 } else {

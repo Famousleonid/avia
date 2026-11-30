@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\NotificationEventRule;
 use App\Models\User;
+use App\Models\Workorder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 class NotificationEventRuleResolver
 {
@@ -50,14 +52,7 @@ class NotificationEventRuleResolver
         }
 
         if ($rule->exclude_actor) {
-            $actorId = (int) (
-                $message['fromUserId']
-                ?? $message['from_user_id']
-                ?? $message['by_user_id']
-                ?? Arr::get($message, 'ui.actor.id')
-                ?? 0
-            );
-
+            $actorId = $this->actorId($message);
             if ($actorId > 0) {
                 $users = $users->reject(fn (User $user) => (int) $user->id === $actorId);
             }
@@ -67,6 +62,53 @@ class NotificationEventRuleResolver
             ->filter()
             ->unique('id')
             ->values();
+    }
+
+    public function emailAddresses(NotificationEventRule $rule, array $message): Collection
+    {
+        $addresses = $rule->recipients->where('recipient_type', 'email')->pluck('recipient_value');
+        $actorId = $this->actorId($message);
+
+        if ($addresses->isNotEmpty() && $rule->exclude_actor && $actorId > 0) {
+            $actorAddress = User::query()->whereKey($actorId)->value('email');
+            if ($actorAddress) {
+                $addresses = $addresses->reject(fn (string $address) => strcasecmp($address, $actorAddress) === 0);
+            }
+        }
+
+        return $addresses;
+    }
+
+    public function canReceiveEventNotification(User $recipient, array $message): bool
+    {
+        $prefs = $recipient->notification_prefs ?? [];
+        if (! empty($prefs['mute_all'])) {
+            return false;
+        }
+
+        $mutedWorkorders = $prefs['muted_workorders'] ?? [];
+        $mutedWorkorders = array_map('intval', is_array($mutedWorkorders) ? $mutedWorkorders : []);
+        if ($mutedWorkorders === []) {
+            return true;
+        }
+
+        // The UI saves WO numbers. Earlier preferences can also contain internal IDs.
+        $workorderId = (int) (Arr::get($message, 'ui.workorder.id') ?? Arr::get($message, 'payload.workorder_id'));
+        $workorderNumber = (int) (Arr::get($message, 'ui.workorder.no') ?? Arr::get($message, 'payload.workorder_no'));
+
+        return ! ($workorderId && in_array($workorderId, $mutedWorkorders, true))
+            && ! ($workorderNumber && in_array($workorderNumber, $mutedWorkorders, true));
+    }
+
+    private function actorId(array $message): int
+    {
+        return (int) (
+            $message['fromUserId']
+            ?? $message['from_user_id']
+            ?? $message['by_user_id']
+            ?? Arr::get($message, 'ui.actor.id')
+            ?? 0
+        );
     }
 
     protected function dynamicRecipients(string $key, mixed $subject, array $message): Collection
@@ -92,8 +134,11 @@ class NotificationEventRuleResolver
             $users->push($subject->processName->notifyUser);
         }
 
-        if ($key === 'workorder_technician') {
-            $user = $subject?->tdr?->workorder?->user ?? $subject?->workorder?->user ?? $subject?->user ?? null;
+        if ($key === 'workorder_technician' || $key === 'assigned_user') {
+            $workorder = $subject instanceof Workorder
+                ? $subject
+                : ($subject?->tdr?->workorder ?? $subject?->workorder);
+            $user = $workorder?->user_id ? User::find((int) $workorder->user_id) : null;
             if ($user) {
                 $users->push($user);
             }
@@ -118,13 +163,6 @@ class NotificationEventRuleResolver
                 ?? 0
             );
             $user = $userId > 0 ? User::find($userId) : null;
-            if ($user) {
-                $users->push($user);
-            }
-        }
-
-        if ($key === 'assigned_user') {
-            $user = $subject?->user ?? null;
             if ($user) {
                 $users->push($user);
             }
@@ -179,13 +217,76 @@ class NotificationEventRuleResolver
         return $message;
     }
 
+    public function renderEmail(NotificationEventRule $rule, array $message): array
+    {
+        return $this->emailContent($rule, $message, $this->variables($message));
+    }
+
+    public function previewEmail(NotificationEventRule $rule, array $event): array
+    {
+        $vars = [
+            'event' => $rule->event_key,
+            'type' => $event['default_severity'],
+            'workorder_id' => '123',
+            'workorder_no' => '108001',
+            'actor_name' => 'Alex Morgan',
+            'owner_name' => 'Jordan Lee',
+            'process_name' => 'Inspection',
+            'previous_process_name' => 'Cleaning',
+            'part_number' => '12345-01',
+            'serial_number' => 'SN-001',
+            'customer_name' => 'Example Aviation',
+            'start_date' => '20/Nov/2026',
+            'std_days' => '5',
+            'overdue_days' => '2',
+            'birthday_user_name' => 'Taylor Smith',
+            'birthday_age' => '30',
+            'manual_number' => '32-10-01',
+            'manual_title' => 'Landing Gear CMM',
+            'manual_revision_date' => '01/Nov/2026',
+            'manual_last_checked_at' => '15/Nov/2026',
+            'manual_next_due_at' => '30/Nov/2026',
+            'manual_days_until_due' => '2',
+            'shipping_changed_fields' => 'AWB No.',
+        ];
+        $message = [
+            'title' => $this->renderTemplate($rule->title_template ?: $event['default_title'], $vars),
+            'text' => $this->renderTemplate($rule->message_template ?: $event['default_message'], $vars),
+        ];
+        $mail = $this->emailContent($rule, $message, $vars);
+        $mail['html'] ??= NotificationEventEmailTemplate::plainPreview($mail['body']);
+
+        return $mail;
+    }
+
+    private function emailContent(NotificationEventRule $rule, array $message, array $vars): array
+    {
+        $subject = $rule->email_subject_template !== null
+            ? $this->renderTemplate($rule->email_subject_template, $vars)
+            : ($message['title'] ?? '');
+        $body = $rule->email_body_template !== null
+            ? $this->renderTemplate($rule->email_body_template, $vars)
+            : ($message['text'] ?? '');
+
+        $runs = $rule->email_body_rich_template;
+        $html = $runs && implode('', array_column($runs, 'text')) === $rule->email_body_template
+            ? NotificationEventEmailTemplate::render($rule->email_body_template, $runs, $vars)
+            : null;
+
+        return [
+            'subject' => Str::limit(trim(preg_replace('/[\r\n]+/', ' ', $subject)) ?: 'Notification', 255, ''),
+            'body' => $body,
+            'html' => $html,
+        ];
+    }
+
     protected function renderTemplate(?string $template, array $vars): ?string
     {
         if ($template === null) {
             return null;
         }
 
-        return preg_replace_callback('/\{([a-zA-Z0-9_.]+)\}/', function ($match) use ($vars) {
+        return preg_replace_callback(NotificationEventEmailTemplate::VARIABLE_PATTERN, function ($match) use ($vars) {
             return (string) ($vars[$match[1]] ?? '');
         }, $template);
     }

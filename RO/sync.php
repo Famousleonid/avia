@@ -142,7 +142,35 @@ while ($row = oci_fetch_assoc($stid)) {
     $rows[] = normalizeQuantumRow($row);
 }
 
+// A fetch error is not an empty/full successful export.
+if (oci_error($stid)) {
+    oci_free_statement($stid);
+    oci_close($conn);
+    failSync($startedAt, 'Oracle fetch failed; no rows or deletion confirmations sent');
+}
 oci_free_statement($stid);
+$deletedSourceRows = [];
+require_once __DIR__ . '/quantum_ro_presence.php';
+try {
+    $deletedSourceRows = quantumDeletedSourceRows($syncState['state']['source_presence_checks'] ?? [], function (string $sql) use ($conn): array {
+        assertReadOnlySql($sql);
+        $statement = oci_parse($conn, $sql);
+        if (! $statement) throw new RuntimeException('Presence query parse failed');
+        try {
+            if (! @oci_execute($statement, OCI_NO_AUTO_COMMIT)) throw new RuntimeException('Presence query failed');
+            $found = [];
+            while ($row = oci_fetch_assoc($statement)) $found[] = $row;
+            if (oci_error($statement)) throw new RuntimeException('Presence fetch failed');
+            return $found;
+        } finally {
+            oci_free_statement($statement);
+        }
+    });
+} catch (Throwable $error) {
+    // Keep normal sync available, but never archive on an uncertain result.
+    $deletedSourceRows = [];
+    fwrite(STDERR, "Source deletion check unavailable; warnings preserved\n");
+}
 oci_close($conn);
 $finishedAt = date('c');
 
@@ -163,7 +191,7 @@ $apiResult = sendRowsToApi($rows, [
         'ro_number' => $roNumber,
         'vendor' => $vendor,
     ],
-]);
+], $deletedSourceRows);
 
 writeSyncLog($startedAt, date('c'), [
     'filter_mode' => $filterMode,
@@ -413,7 +441,7 @@ function fetchSyncState(): ?array
     return is_array($decoded) ? $decoded : null;
 }
 
-function sendRowsToApi(array $rows, array $run): array
+function sendRowsToApi(array $rows, array $run, array $deletedSourceRows = []): array
 {
     $url = syncApiUrl();
     $token = syncApiToken();
@@ -428,6 +456,7 @@ function sendRowsToApi(array $rows, array $run): array
     $payload = json_encode([
         'run' => $run,
         'rows' => array_map('apiQuantumRow', $rows),
+        'deleted_source_rows' => $deletedSourceRows,
     ], JSON_UNESCAPED_UNICODE);
 
     if ($payload === false) {

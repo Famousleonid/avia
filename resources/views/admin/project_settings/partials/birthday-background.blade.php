@@ -3,7 +3,7 @@
     @csrf
     <div class="project-settings-panel-header">
         <h5>Birthday background</h5>
-        <div class="text-muted small mt-1">One shared image for Technician birthdays. You can replace it at any time.</div>
+        <div class="text-muted small mt-1">One shared image for Technician birthdays. It appears in the picture view opened with the airplane icon.</div>
     </div>
     <div class="project-settings-panel-body">
         <div class="user-background-grid">

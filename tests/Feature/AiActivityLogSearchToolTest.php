@@ -10,6 +10,7 @@ use App\Services\Ai\AiAgentService;
 use App\Services\Ai\Tools\SearchActivityLogsTool;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Spatie\Activitylog\Models\Activity;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -18,6 +19,90 @@ class AiActivityLogSearchToolTest extends TestCase
 {
     use BuildsDomainData;
     use DatabaseTransactions;
+
+    public function test_approval_history_returns_only_logged_approval_changes_with_both_values_and_pagination(): void
+    {
+        Notification::fake();
+        $admin = $this->createUserWithRole('Admin');
+        $seller = $this->createUserWithRole('Manager', ['name' => 'Sales Editor']);
+        $workorder = $this->createWorkorder(['number' => 890001]);
+        $other = $this->createWorkorder(['number' => 890002]);
+        $this->actingAs($seller);
+
+        $workorder->forceFill(['approve_at' => '2026-11-12', 'approve_name' => $seller->name])->save();
+        $workorder->forceFill(['approve_at' => null, 'approve_name' => null])->save();
+        $workorder->forceFill(['approve_at' => '2026-11-15', 'approve_name' => $seller->name])->save();
+        $workorder->update(['description' => 'Unrelated change']);
+        $other->forceFill(['approve_at' => '2026-11-16', 'approve_name' => $seller->name])->save();
+        activity('workorder')->performedOn($other)->causedBy($seller)->event('updated')->withProperties([
+            'workorder_id' => $workorder->id,
+            'old' => ['approve_at' => '2026-11-16'],
+            'attributes' => ['approve_at' => '2026-11-17'],
+        ])->log('Unrelated approval on another WO');
+
+        $tool = app(SearchActivityLogsTool::class);
+        $filters = ['area' => 'workorder_approval', 'workorder_number' => 'W890001', 'limit' => 2];
+        $result = $tool->run($admin, $filters);
+
+        $this->assertSame(2, $result['count']);
+        $this->assertTrue($result['has_more']);
+        $this->assertIsInt($result['next_before_activity_id']);
+        $this->assertSame(['Sales Editor', 'Sales Editor'], array_column($result['matches'], 'actor'));
+        $this->assertNotEmpty($result['matches'][0]['occurred_at']);
+        $this->assertSame([890001], $result['matches'][0]['workorder_numbers']);
+        $this->assertSame('2026-11-15', substr($result['matches'][0]['approval_change']['after'], 0, 10));
+        $this->assertSame('2026-11-12', substr($result['matches'][1]['approval_change']['before'], 0, 10));
+        $this->assertNull($result['matches'][1]['approval_change']['after']);
+        $this->assertTrue($result['matches'][1]['approval_change']['after_recorded']);
+
+        $older = $tool->run($admin, $filters + ['before_activity_id' => $result['next_before_activity_id']]);
+        $this->assertSame(1, $older['count']);
+        $this->assertFalse($older['has_more']);
+        $this->assertNull($older['matches'][0]['approval_change']['before']);
+        $this->assertTrue($older['matches'][0]['approval_change']['before_recorded']);
+        $this->assertSame('2026-11-12', substr($older['matches'][0]['approval_change']['after'], 0, 10));
+        $this->assertFalse($tool->run($seller, $filters)['ok']);
+    }
+
+    public function test_agent_can_fetch_approval_history_and_distinguish_missing_values_from_a_clear(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $workorder = $this->createWorkorder(['number' => 890003]);
+        activity('workorder')->performedOn($workorder)->event('updated')->withProperties([
+            'old' => ['approve_at' => '2026-11-12'],
+        ])->log('Legacy incomplete approval entry');
+
+        Http::fakeSequence()
+            ->push([
+                'id' => 'approval-response-1',
+                'output' => [[
+                    'type' => 'function_call',
+                    'call_id' => 'approval-call',
+                    'name' => 'searchActivityLogs',
+                    'arguments' => json_encode(['area' => 'workorder_approval', 'workorder_number' => '890003']),
+                ]],
+            ], 200)
+            ->push(['id' => 'approval-response-2', 'output_text' => 'The new date is unavailable in the log.'], 200);
+
+        $result = app(AiAgentService::class)->handle($admin, 'approval-audit-agent', 'Кто менял Approval Date на этом WO?', [
+            'current_workorder' => ['id' => $workorder->id, 'number' => $workorder->number],
+        ]);
+
+        $this->assertSame('The new date is unavailable in the log.', $result['reply']);
+        Http::assertSent(fn ($request) => str_contains((string) data_get($request->data(), 'input.0.content', ''), 'area: workorder_approval'));
+        Http::assertSent(function ($request): bool {
+            if (data_get($request->data(), 'input.0.type') !== 'function_call_output') {
+                return false;
+            }
+            $output = json_decode(data_get($request->data(), 'input.0.output'), true);
+
+            return $output['count'] === 1
+                && data_get($output, 'matches.0.actor') === 'System / unknown user'
+                && data_get($output, 'matches.0.approval_change') === [
+                    'before' => '2026-11-12', 'after' => null, 'before_recorded' => true, 'after_recorded' => false,
+                ];
+        });
+    }
 
     public function test_bushing_document_history_includes_legacy_uploads_and_replacements_for_shared_part(): void
     {

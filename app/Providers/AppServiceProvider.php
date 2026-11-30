@@ -9,10 +9,12 @@ use App\Models\User;
 use App\Observers\ComponentObserver;
 use App\Observers\TdrObserver;
 use App\Observers\WorkorderObserver;
+use App\Observers\WorkStagePhotoObserver;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use RuntimeException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -90,6 +92,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Workorder::observe(WorkorderObserver::class);
+        Media::observe(WorkStagePhotoObserver::class);
         Tdr::observe(TdrObserver::class);
         Component::observe(ComponentObserver::class);
         foreach ([\App\Models\TdrProcess::class, \App\Models\WorkorderStdProcess::class] as $processModel) {
@@ -120,9 +123,13 @@ class AppServiceProvider extends ServiceProvider
                 if ($backgroundMode !== 'off' && $backgrounds->current($user)) $backgroundUrl = $backgrounds->url($user);
                 $internetBackgroundEnabled = $backgroundMode === 'internet';
                 $internetBackgroundControls = in_array($backgroundMode, ['off', 'internet'], true);
-                $birthdayBackground = app(\App\Services\BirthdayProjectBackground::class);
-                $birthdayBackgroundEligible = $birthdayBackground->isStaff($user);
-                if ($birthdayBackgroundEligible) $birthdayBackgroundState = $birthdayBackground->state($user);
+                if ($view->name() === 'admin.master' && request()->routeIs('cabinet.index')) {
+                    $birthdayBackground = app(\App\Services\BirthdayProjectBackground::class);
+                    $birthdayBackgroundEligible = $birthdayBackground->isStaff($user);
+                    if ($birthdayBackgroundEligible) {
+                        $birthdayBackgroundState = $birthdayBackground->state($user);
+                    }
+                }
             }
 
             $view->with('userProjectBackgroundUrl', $backgroundUrl);

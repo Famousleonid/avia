@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\ProjectSetting;
 use App\Models\User;
 use App\Models\UserUiSetting;
-use App\Services\MarketingWoEstimateNotificationService;
 use App\Services\UserProjectBackground;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,8 +18,7 @@ class ProjectSettingController extends Controller
 {
     public function index(Request $request): View
     {
-        $marketingEmails = ProjectSetting::marketingWoEstimateEmailRecipients();
-        $activeSection = in_array($request->query('section'), ['printed-forms', 'marketing', 'user-background', 'birthday-background'], true)
+        $activeSection = in_array($request->query('section'), ['printed-forms', 'user-background', 'birthday-background'], true)
             ? (string) $request->query('section')
             : 'printed-forms';
         $users = User::query()
@@ -40,8 +38,6 @@ class ProjectSettingController extends Controller
             'qrEnabled' => ProjectSetting::boolean(ProjectSetting::PRINT_FORMS_QR_ENABLED, true),
             'qrForms' => app(\App\Services\PrintFormQrSettings::class)->catalog(),
             'qrFormSelections' => app(\App\Services\PrintFormQrSettings::class)->selections(),
-            'marketingWoEstimateEmailRecipientsText' => implode("\n", $marketingEmails),
-            'marketingWoEstimateEmailDelayDays' => ProjectSetting::marketingWoEstimateEmailDelayDays(),
             'users' => $users,
             'selectedUser' => $selectedUser,
             'userBackground' => $background,
@@ -54,60 +50,34 @@ class ProjectSettingController extends Controller
         ]);
     }
 
-    public function update(
-        Request $request,
-        MarketingWoEstimateNotificationService $estimateNotifications
-    ): RedirectResponse
+    public function update(Request $request): RedirectResponse
     {
         $section = (string) $request->input('settings_section', 'all');
-        abort_unless(in_array($section, ['all', 'printed-forms', 'marketing'], true), 422);
+        abort_unless(in_array($section, ['all', 'printed-forms'], true), 422);
 
-        $data = $request->validate([
+        $request->validate([
             'qr_forms_present' => ['sometimes', 'boolean'],
             'qr_forms' => ['sometimes', 'array'],
             'qr_forms.*' => ['boolean'],
-            'marketing_wo_estimate_email_recipients' => ['nullable', 'string', 'max:4000'],
-            'marketing_wo_estimate_email_delay_days' => ['nullable', 'integer', 'min:0', 'max:365'],
         ]);
 
-        if (in_array($section, ['all', 'marketing'], true)) {
-            $emails = $this->parseEmailList((string) ($data['marketing_wo_estimate_email_recipients'] ?? ''));
-            foreach ($emails as $email) {
-                if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                    return back()
-                        ->withErrors(['marketing_wo_estimate_email_recipients' => "Invalid email: {$email}"])
-                        ->withInput();
-                }
+        if ($request->boolean('qr_forms_present')) {
+            $forms = app(\App\Services\PrintFormQrSettings::class)->catalog();
+            $selections = [];
+            foreach (array_keys($forms) as $key) {
+                $selections[$key] = $request->boolean('qr_forms.'.$key);
             }
-
-            $delayDays = (int) ($data['marketing_wo_estimate_email_delay_days']
-                ?? ProjectSetting::marketingWoEstimateEmailDelayDays());
-
-            ProjectSetting::setMarketingWoEstimateEmailSettings($emails, $delayDays);
-            $estimateNotifications->reschedulePending($delayDays);
-        }
-
-        if (in_array($section, ['all', 'printed-forms'], true)) {
-            if ($request->boolean('qr_forms_present')) {
-                $forms = app(\App\Services\PrintFormQrSettings::class)->catalog();
-                $selections = [];
-                foreach ($forms as $key => $form) {
-                    $selections[$key] = $request->boolean('qr_forms.'.$key);
-                }
-                ProjectSetting::updateOrCreate(
-                    ['key' => \App\Services\PrintFormQrSettings::KEY], ['value' => $selections]
-                );
-            }
-            ProjectSetting::setBoolean(
-                ProjectSetting::PRINT_FORMS_QR_ENABLED,
-                $request->boolean('print_forms_qr_enabled')
+            ProjectSetting::updateOrCreate(
+                ['key' => \App\Services\PrintFormQrSettings::KEY], ['value' => $selections]
             );
         }
+        ProjectSetting::setBoolean(
+            ProjectSetting::PRINT_FORMS_QR_ENABLED,
+            $request->boolean('print_forms_qr_enabled')
+        );
 
         return redirect()
-            ->route('admin.project-settings.index', $section === 'all' ? [] : [
-                'section' => $section === 'printed-forms' ? 'printed-forms' : 'marketing',
-            ])
+            ->route('admin.project-settings.index', $section === 'all' ? [] : ['section' => 'printed-forms'])
             ->with('success', 'Project settings saved.');
     }
 
@@ -269,18 +239,4 @@ class ProjectSettingController extends Controller
         abort_unless($image, 404);
         return response()->file($image['path'], ['Cache-Control' => 'private, no-store']);
     }
-
-    /**
-     * @return list<string>
-     */
-    private function parseEmailList(string $value): array
-    {
-        return collect(preg_split('/[\s,;]+/', $value) ?: [])
-            ->map(fn ($email): string => strtolower(trim((string) $email)))
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-    }
-
 }

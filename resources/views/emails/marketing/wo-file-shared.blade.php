@@ -15,7 +15,7 @@
         <p><strong>Comment:</strong><br>{{ $file->comment }}</p>
     @endif
     <p style="margin:24px 0 0;">
-        <a href="{{ $openUrl }}" style="display:inline-block;padding:10px 16px;border-radius:5px;background:#0d6efd;color:#fff;text-decoration:none;">Open Marketing WO</a>
+        <a href="{{ $openUrl }}" style="display:inline-block;padding:10px 16px;border-radius:5px;background:#0d6efd;color:#fff;text-decoration:none;">Open file in AVIA</a>
     </p>
     <p style="margin:18px 0 0;color:#6c757d;font-size:13px;">The file is stored in Avia. It is not attached to this email.</p>
 </div>

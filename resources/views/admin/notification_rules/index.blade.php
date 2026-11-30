@@ -1,6 +1,7 @@
 @extends('admin.master')
 
 @section('style')
+    @include('admin.notification_recipients.styles')
     <style>
         .content {
             overflow-y: auto !important;
@@ -11,62 +12,89 @@
             height: auto !important;
             min-height: 100%;
         }
-    </style>
-@endsection
 
-@section('content')
-    @php
-        $recipientSummary = function ($rule) use ($roles, $users, $events) {
-            if (! $rule) {
-                return 'Nobody selected yet';
-            }
-
-            $roleNames = $roles->pluck('name', 'id');
-            $userNames = $users->pluck('name', 'id');
-            $dynamicLabels = $events[$rule->event_key]['dynamic_recipients'] ?? [];
-
-            $summary = $rule->recipients->map(function ($recipient) use ($roleNames, $userNames, $dynamicLabels) {
-                if ($recipient->recipient_type === 'role') {
-                    return $roleNames[(int) $recipient->recipient_value] ?? $recipient->recipient_value;
-                }
-
-                if ($recipient->recipient_type === 'user') {
-                    return $userNames[(int) $recipient->recipient_value] ?? $recipient->recipient_value;
-                }
-
-                return $dynamicLabels[$recipient->recipient_value] ?? $recipient->recipient_value;
-            })->filter()->implode(', ');
-
-            return $summary !== '' ? $summary : 'Nobody selected yet';
-        };
-    @endphp
-
-    <style>
         .notification-rule-page .card,
         .notification-rule-page .accordion-item {
             border-radius: 10px;
         }
 
-        .notification-rule-page select[multiple] {
-            min-height: 150px;
+        .notification-rule-page .recipient-email-picker {
+            width: min(32rem, calc(100% - 2rem));
         }
 
-        .notification-rule-page .recipient-check-list {
-            min-height: 150px;
-            max-height: 150px;
-            overflow-y: auto;
+        .notification-rule-page .recipient-email-editor {
+            width: min(68rem, calc(100% - 2rem));
+            max-width: min(68rem, calc(100% - 2rem));
         }
 
-        .notification-rule-page .recipient-check-list .form-check:not(:last-child) {
-            margin-bottom: 0.35rem;
+        .notification-email-layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 1rem;
+            align-items: start;
+        }
+
+        .notification-rule-page .recipient-email-editor .notification-email-body.form-control,
+        .notification-email-paper {
+            background: #fff;
+            color: #212529;
+            color-scheme: light;
+            overflow-wrap: anywhere;
+        }
+
+        .notification-email-body.form-control {
+            min-height: 11rem;
+            white-space: pre-wrap;
+            font: 16px/1.5 Arial, sans-serif;
+        }
+
+        @media (max-width: 767.98px) {
+            .notification-email-layout {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .notification-rule-page .rule-heading {
+            gap: .125rem 1rem;
+            min-width: 0;
+            overflow-wrap: anywhere;
         }
 
         .notification-rule-page .rule-summary {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 1;
+            overflow: hidden;
             font-size: 13px;
         }
     </style>
+@endsection
 
-    <div class="container-fluid notification-rule-page py-3 pb-5">
+@section('scripts')
+    <script defer src="{{ asset('js/notification-event-email-editor.js') }}?v={{ filemtime(public_path('js/notification-event-email-editor.js')) }}"></script>
+@endsection
+
+@section('content')
+    @php
+        $activeEvent = old('event_key') ?? request()->query('event');
+        $roleNames = $roles->pluck('name', 'id')->all();
+        $userNames = $users->pluck('selection_name', 'id')->all();
+        $recipientSummary = function ($rule, $dynamicLabels) use ($roleNames, $userNames) {
+            $summary = $rule?->recipients->map(function ($recipient) use ($roleNames, $userNames, $dynamicLabels) {
+                $labels = match ($recipient->recipient_type) {
+                    'role' => $roleNames,
+                    'user' => $userNames,
+                    default => $dynamicLabels,
+                };
+
+                return $labels[$recipient->recipient_value] ?? $recipient->recipient_value;
+            })->filter()->implode(', ');
+
+            return $summary ?: 'Nobody selected yet';
+        };
+    @endphp
+
+    <div class="container-fluid notification-rule-page notification-recipient-page py-3 pb-5">
         <div class="d-flex justify-content-between align-items-center mb-3">
             <div>
                 <h4 class="mb-1">Notification Events</h4>
@@ -87,58 +115,38 @@
                         @php
                             $rule = $rulesByEvent[$eventKey] ?? null;
                             $collapseId = 'notificationEventCollapse' . md5($eventKey);
-                            $saveFormId = 'notificationRuleForm' . md5($eventKey);
+                            $restoreInput = old('event_key') === $eventKey;
+                            $expanded = $activeEvent === $eventKey;
                         @endphp
 
                         <div class="accordion-item bg-transparent border-secondary mb-2">
                             <h2 class="accordion-header">
-                                <button class="accordion-button collapsed bg-transparent text-light" type="button" data-bs-toggle="collapse" data-bs-target="#{{ $collapseId }}">
-                                    <span class="me-2 badge bg-{{ $rule?->enabled ? 'success' : 'secondary' }}">
+                                <button class="accordion-button bg-transparent {{ $expanded ? '' : 'collapsed' }}"
+                                        type="button" data-bs-toggle="collapse" data-bs-target="#{{ $collapseId }}"
+                                        aria-controls="{{ $collapseId }}" aria-expanded="{{ $expanded ? 'true' : 'false' }}"
+                                        data-rule-event="{{ $eventKey }}" data-notification-section="{{ $eventKey }}">
+                                    <span class="me-2 badge bg-{{ $rule?->enabled ? 'success' : 'secondary' }}" data-rule-status>
                                         {{ $rule?->enabled ? 'On' : 'Off' }}
                                     </span>
-                                    <span class="me-3">{{ $meta['label'] ?? $eventKey }}</span>
-                                    <span class="text-muted small rule-summary">{{ $recipientSummary($rule) }}</span>
+                                    <span class="rule-heading d-flex flex-wrap align-items-baseline">
+                                        <span>{{ $meta['label'] ?? $eventKey }}</span>
+                                        <span class="text-muted small rule-summary">{{ $recipientSummary($rule, $meta['dynamic_recipients'] ?? []) }}</span>
+                                    </span>
                                 </button>
                             </h2>
-                            <div id="{{ $collapseId }}" class="accordion-collapse collapse" data-bs-parent="#notificationEventsAccordion">
+                            <div id="{{ $collapseId }}" class="accordion-collapse collapse {{ $expanded ? 'show' : '' }}" data-bs-parent="#notificationEventsAccordion">
                                 <div class="accordion-body">
-                                    <form id="{{ $saveFormId }}" method="POST" action="{{ $rule ? route('admin.notification-rules.update', $rule) : route('admin.notification-rules.store') }}">
+                                    <form data-notification-rule data-notification-draft data-no-spinner @if($restoreInput) data-restored-draft @endif
+                                          method="POST" action="{{ $rule ? route('admin.notification-rules.update', $rule) : route('admin.notification-rules.store') }}">
                                         @csrf
                                         @if($rule)
                                             @method('PUT')
                                         @endif
 
-                                        @include('admin.notification_rules.partials.form', [
-                                            'rule' => $rule,
-                                            'eventKey' => $eventKey,
-                                            'events' => $events,
-                                            'roles' => $roles,
-                                            'users' => $users,
-                                        ])
-
+                                        @include('admin.notification_rules.partials.form')
+                                        <button class="btn {{ $restoreInput ? 'btn-warning' : 'btn-outline-primary' }} mt-3"
+                                                type="submit" data-notification-save>Save</button>
                                     </form>
-
-                                    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
-                                        <button class="btn btn-outline-primary" type="submit" form="{{ $saveFormId }}">
-                                            Save Notification
-                                        </button>
-
-                                            @if($rule)
-                                                <form method="POST" action="{{ route('admin.notification-rules.destroy', $rule) }}" class="mb-0">
-                                                    @csrf
-                                                    @method('DELETE')
-                                                    <button class="btn btn-outline-danger"
-                                                            type="button"
-                                                            data-bs-toggle="modal"
-                                                            data-bs-target="#useConfirmDelete"
-                                                            data-title="Reset Notification"
-                                                            data-message="Reset this notification to the default empty state?"
-                                                            data-confirm-label="Reset">
-                                                        Reset Notification
-                                                    </button>
-                                                </form>
-                                            @endif
-                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -147,47 +155,48 @@
             </div>
         </div>
     </div>
-
-    @include('components.delete')
-@endsection
-
-@section('scripts')
     <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const modal = document.getElementById('useConfirmDelete');
-            const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
-            let deleteForm = null;
+        (() => {
+            const accordion = document.getElementById('notificationEventsAccordion');
+            @include('admin.notification_recipients.scripts')
 
-            if (!modal || !confirmDeleteBtn) {
-                return;
+            function refreshRecipients(form) {
+                const addresses = form.querySelector('[data-email-addresses]').value.split(/[\r\n,;]+/);
+                const emails = new Map();
+                addresses.forEach(value => {
+                    const address = value.trim();
+                    if (address && !emails.has(address.toLowerCase())) emails.set(address.toLowerCase(), address);
+                });
+                refreshAppRecipients(form);
+                updateRecipientList(form.querySelector('[data-recipient-summary="email"]'), emails.values());
             }
 
-            modal.addEventListener('show.bs.modal', function (event) {
-                const button = event.relatedTarget;
-                deleteForm = button ? button.closest('form') : null;
+            @include('admin.notification_recipients.draft-guard')
 
-                const title = button ? button.getAttribute('data-title') : null;
-                const message = button ? button.getAttribute('data-message') : null;
-                const confirmLabel = button ? button.getAttribute('data-confirm-label') : null;
-                const modalTitle = modal.querySelector('#confirmDeleteLabel');
-                const modalBody = modal.querySelector('.modal-body');
-
-                if (modalTitle) {
-                    modalTitle.textContent = title || 'Delete Confirmation';
-                }
-
-                if (modalBody && message) {
-                    modalBody.textContent = message;
-                }
-
-                confirmDeleteBtn.textContent = confirmLabel || 'Delete';
+            accordion.addEventListener('input', ({ target }) => {
+                if (target.matches('[data-email-addresses]')) refreshRecipients(target.form);
             });
 
-            confirmDeleteBtn.addEventListener('click', function () {
-                if (deleteForm) {
-                    deleteForm.submit();
+            installNotificationDraftGuard('event', refreshRecipients, (form, saved) => {
+                form.action = saved.update_url;
+                if (!form.elements.namedItem('_method')) {
+                    const method = document.createElement('input');
+                    method.type = 'hidden';
+                    method.name = '_method';
+                    method.value = 'PUT';
+                    form.append(method);
                 }
+
+                const heading = form.closest('.accordion-item').querySelector('[data-rule-event]');
+                const status = heading.querySelector('[data-rule-status]');
+                status.textContent = saved.enabled ? 'On' : 'Off';
+                status.classList.toggle('bg-success', saved.enabled);
+                status.classList.toggle('bg-secondary', !saved.enabled);
+                const recipients = form.querySelectorAll('[data-recipient-label]:checked');
+                heading.querySelector('.rule-summary').textContent = Array.from(recipients, input => input.dataset.recipientLabel)
+                    .join(', ') || 'Nobody selected yet';
+                window.showNotification?.(saved.message, 'success');
             });
-        });
+        })();
     </script>
 @endsection
