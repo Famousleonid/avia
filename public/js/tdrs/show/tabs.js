@@ -929,11 +929,12 @@ document.addEventListener('DOMContentLoaded', function() {
             var ids = [];
             var seen = new Set();
             (rows || selectedTravelerRows()).forEach(function(box) {
-                var id = box.value || box.getAttribute('value');
-                if (id && !seen.has(id)) {
-                    seen.add(id);
-                    ids.push(parseInt(id, 10));
-                }
+                SortableHandler.processIds(box).forEach(function(id) {
+                    if (id && !seen.has(id)) {
+                        seen.add(id);
+                        ids.push(parseInt(id, 10));
+                    }
+                });
             });
             return ids;
         }
@@ -1398,30 +1399,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (itemPn) itemPn.textContent = wrapper.dataset.componentPn || 'N/A';
                         if (itemSn) itemSn.textContent = wrapper.dataset.serialNumber || 'N/A';
                     }
-                    var processesWrapper = target.querySelector('.processes-modal-body');
                     if (typeof Sortable !== 'undefined' && typeof SortableHandler !== 'undefined') {
-                        if (!processesWrapper || processesWrapper.dataset.travelerBlock !== '1') {
-                            if (isTabTarget) {
-                                SortableHandler.init(updateOrderUrl);
-                            } else {
-                                var modalSortableBody = target.querySelector('#sortable-tbody');
-                                if (modalSortableBody) {
-                                    Sortable.create(modalSortableBody, {
-                                        animation: 150,
-                                        ghostClass: 'dragging',
-                                        dragClass: 'dragging',
-                                        draggable: 'tr[data-id]',
-                                        filter: 'a, button, input, select, textarea, label, form, [data-process-ro-delete-tooltip]',
-                                        preventOnFilter: false,
-                                        onEnd: function(evt) {
-                                            SortableHandler.renumberVisualRows(evt.to);
-                                            var newOrder = SortableHandler.collectProcessOrder(evt.to);
-                                            SortableHandler.updateProcessOrder(newOrder, updateOrderUrl);
-                                        }
-                                    });
-                                }
-                            }
-                        }
+                        SortableHandler.init(updateOrderUrl, null, target.querySelector('#sortable-tbody'));
                     }
                     bindProcessHandlers(wrapper, target);
                     if (typeof FormLinkHandler !== 'undefined') FormLinkHandler.init(target);
@@ -1678,7 +1657,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 var field = document.createElement('textarea');
                 field.className = 'form-control form-control-sm';
                 field.rows = 3;
-                field.maxLength = 255;
+                field.maxLength = 500;
                 field.placeholder = 'Description';
                 field.dataset.specificationId = input.value;
                 field.setAttribute('aria-label', 'Description: ' + title.textContent);

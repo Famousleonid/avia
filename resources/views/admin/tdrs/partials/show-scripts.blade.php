@@ -11,7 +11,7 @@
 <script src="{{ asset('js/process-print-attachments.js') }}?v={{ filemtime(public_path('js/process-print-attachments.js')) }}"></script>
 @endif
 <script src="{{ asset('js/tdr-processes/combined-form-handler.js') }}?v={{ filemtime(public_path('js/tdr-processes/combined-form-handler.js')) }}"></script>
-<script src="{{ asset('js/tdr-processes/edit-process/edit-process.js') }}"></script>
+<script src="{{ asset('js/tdr-processes/edit-process/edit-process.js') }}?v={{ filemtime(public_path('js/tdr-processes/edit-process/edit-process.js')) }}"></script>
 <script src="{{ asset('js/delete-confirm-handler.js') }}"></script>
 <script>
 window.TdrshowConfig0 = {

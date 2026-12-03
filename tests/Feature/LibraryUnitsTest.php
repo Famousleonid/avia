@@ -44,7 +44,7 @@ class LibraryUnitsTest extends TestCase
             'manual_id' => $manual->id,
             'name' => 'Created Unit',
             'description' => 'Created Description',
-            'eff_code' => 'ALL',
+            'eff_code' => null,
             'verified' => 1,
         ]);
 

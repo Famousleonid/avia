@@ -7,6 +7,7 @@
     $onShowPage = request()->routeIs('mobile.show', 'mobile.tasks', 'mobile.components', 'mobile.process', 'mobile.log-card'); // страница одного воркордера
     $isPaintUser = auth()->check() && auth()->user()->roleIs('Paint');
     $isPaintRoute = request()->routeIs('mobile.paint');
+    $canBrowseMobilePaint = auth()->user()?->roleIs(['Admin', 'Manager']) ?? false;
     $isMachiningUser = auth()->check() && auth()->user()->roleIs('Machining');
     $isMachiningRoute = request()->routeIs(
         'mobile.machining',
@@ -199,6 +200,20 @@
         </div>
         <span class="menu-label text-nowrap">WO</span>
     </a>
+
+    @if($canBrowseMobilePaint && !$useShopDeptMenu && !$onShowPage)
+        <a href="{{ route('mobile.paint') }}" data-spinner data-mobile-paint-link
+           class="flex-fill text-center d-flex flex-column align-items-center justify-content-start text-white text-decoration-none">
+            <div class="menu-top-icon-slot"><div class="menu-icon-wrapper"><i class="bi bi-palette"></i></div></div>
+            <span class="menu-label text-nowrap">Paint</span>
+        </a>
+    @elseif($canBrowseMobilePaint && $isPaintRoute)
+        <a href="{{ route('mobile.index') }}" data-spinner data-mobile-paint-back
+           class="flex-fill text-center d-flex flex-column align-items-center justify-content-start text-white text-decoration-none">
+            <div class="menu-top-icon-slot"><div class="menu-icon-wrapper"><i class="bi bi-list-ul"></i></div></div>
+            <span class="menu-label text-nowrap">All WO</span>
+        </a>
+    @endif
 
     @if($useMachiningMenu && $deptActive === 'machining')
         <label class="menu-machining-my-wo flex-fill text-center d-flex flex-column align-items-center justify-content-start text-white user-select-none mb-0"

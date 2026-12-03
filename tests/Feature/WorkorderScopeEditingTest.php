@@ -51,7 +51,11 @@ class WorkorderScopeEditingTest extends TestCase
             'option_kind' => ManualPartGroup::TYPE_KIT,
             'is_default' => true,
         ]);
-        $unit = $this->createUnit(['manual_id' => $manual->id]);
+        $unit = $this->createUnit([
+            'manual_id' => $manual->id,
+            'default_scope_type' => Unit::SCOPE_COMPONENT,
+            'default_scope_component_id' => $standalone->id,
+        ]);
         $workorder = $this->createWorkorder(['unit_id' => $unit->id]);
 
         $this->actingAs($admin)
@@ -71,6 +75,8 @@ class WorkorderScopeEditingTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('unit.id', $unit->id)
+            ->assertJsonPath('unit.default_scope_mode', Unit::SCOPE_FULL_UNIT)
+            ->assertJsonPath('unit.default_scope_target', '')
             ->assertJsonMissing(['value' => 'component:'.$component->id])
             ->assertJsonFragment(['value' => 'component:'.$standalone->id, 'kind' => 'part'])
             ->assertJsonFragment(['value' => 'part_group_option:'.$group->options->first()->id, 'kind' => 'assembly'])
@@ -175,22 +181,24 @@ class WorkorderScopeEditingTest extends TestCase
         $this->assertNull($selection['scope_part_group_option_id']);
     }
 
-    public function test_unchanged_two_choice_selection_preserves_a_legacy_workorder_scope(): void
+    public function test_legacy_overhaul_defaults_to_complete_unit_until_manager_selects_part(): void
     {
-        $manual = $this->createManual();
+        $manager = $this->createUserWithRole('Manager');
+        $manual = $this->createManual(['number' => '32-21-02']);
         $component = $this->createComponent($manual, [
-            'part_number' => 'LEGACY-RECEIVED-PART',
-            'eff_code' => 'ALL',
+            'part_number' => '190-70745-613',
+            'ipl_num' => '1-5H',
+            'name' => 'NLG Shock Strut Equipped',
         ]);
         $unit = $this->createUnit([
             'manual_id' => $manual->id,
             'part_number' => $component->part_number,
-            'eff_code' => 'ALL',
         ]);
-        $instruction = $this->createInstruction(['name' => 'Overhaul']);
+        $instruction = $this->createOverhaulInstruction();
         $workorder = $this->createWorkorder([
             'unit_id' => $unit->id,
             'instruction_id' => $instruction->id,
+            'user_id' => $manager->id,
         ]);
         $workorder->forceFill([
             'scope_type' => null,
@@ -205,11 +213,26 @@ class WorkorderScopeEditingTest extends TestCase
             'scope_target_id' => $businessSelection['target'],
         ], $unit, $workorder->fresh());
 
-        $this->assertSame('part_assembly', $businessSelection['mode']);
-        $this->assertSame('component:'.$component->id, $businessSelection['target']);
+        $this->assertSame('full_unit', $businessSelection['mode']);
+        $this->assertSame('', $businessSelection['target']);
         $this->assertNull($selection['scope_type']);
         $this->assertNull($selection['scope_component_id']);
         $this->assertNull($selection['scope_part_group_option_id']);
+
+        $this->actingAs($manager)->get(route('workorders.edit', $workorder))
+            ->assertOk()
+            ->assertSee('value="full_unit" selected>Complete Unit', false);
+
+        $this->put(route('workorders.update', $workorder), $this->updatePayload(
+            $workorder, $unit, $workorder->customer_id, $instruction->id, $manager->id,
+            ['scope_type' => 'part_assembly', 'scope_target_id' => 'component:'.$component->id]
+        ))->assertSessionHasNoErrors()->assertRedirect(route('workorders.index'));
+
+        $this->assertSame(Unit::SCOPE_COMPONENT, $workorder->fresh()->scope_type);
+        $this->assertSame($component->id, (int) $workorder->fresh()->scope_component_id);
+        $this->get(route('workorders.edit', $workorder))
+            ->assertOk()
+            ->assertSee('value="part_assembly" selected>Part / Assembly', false);
     }
 
     public function test_part_assembly_choice_rejects_a_kit_group(): void
@@ -261,6 +284,8 @@ class WorkorderScopeEditingTest extends TestCase
             'instruction_id' => $instruction->id,
             'customer_id' => $customer->id,
             'user_id' => $admin->id,
+            'scope_type' => Unit::SCOPE_COMPONENT,
+            'scope_component_id' => $root->id,
         ]);
 
         $this->from(route('workorders.edit', $workorder))

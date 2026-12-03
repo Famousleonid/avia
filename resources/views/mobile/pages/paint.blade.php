@@ -1,11 +1,24 @@
 @extends('mobile.master')
 
+@section('theme-aware', '1')
+@section('body-class', 'paint-mobile-page')
+
 @section('style')
     <style>
         .paint-mobile-wrap {
             padding: 0 0 max(11rem, calc(env(safe-area-inset-bottom, 0px) + 8rem));
             box-sizing: border-box;
         }
+        .paint-mobile-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: .5rem;
+            padding: .5rem .75rem .625rem;
+            font-size: .75rem;
+        }
+        .paint-mobile-header > .fw-semibold { font-size: .875rem; }
+        .paint-mobile-header #mobilePaintDocumentsButton { min-width: 44px; }
         .paint-mobile-bottom-spacer {
             min-height: 5.5rem;
             height: max(5.5rem, calc(env(safe-area-inset-bottom, 0px) + 2rem));
@@ -377,6 +390,25 @@
             border-color: rgba(120, 198, 255, .62);
             box-shadow: 0 0 0 .15rem rgba(70, 157, 235, .24);
         }
+        /* Paint uses the saved theme; other mobile pages keep their existing theme policy. */
+        html:has(body.paint-mobile-page), body.paint-mobile-page { background: var(--paint-mobile-page-bg, #0e1319); }
+        body.paint-mobile-page { --paint-mobile-page-bg: #0e1319; --paint-mobile-surface: #1e2a37; --paint-mobile-text: #e9eef5; --paint-mobile-muted: #a9b8c7; }
+        .paint-mobile-page .paint-mobile-wrap { color: var(--paint-mobile-text); }
+        .paint-mobile-table { --bs-table-bg: var(--paint-mobile-surface); --bs-table-color: var(--paint-mobile-text); --bs-table-striped-bg: rgba(127,145,164,.06); --bs-table-striped-color: var(--paint-mobile-text); --bs-table-border-color: #405267; }
+        html[data-bs-theme="light"] body.paint-mobile-page { --paint-mobile-page-bg: #e8edf2; --paint-mobile-surface: #fff; --paint-mobile-text: #243447; --paint-mobile-muted: #526477; }
+        html[data-bs-theme="light"]:has(body.paint-mobile-page) { background: #e8edf2; }
+        html[data-bs-theme="light"] .paint-mobile-page .paint-mobile-card { background: #fff; border-color: #c5d0dc; }
+        html[data-bs-theme="light"] .paint-mobile-page .paint-mobile-table { --bs-table-border-color: #c5d0dc; color: #243447; }
+        html[data-bs-theme="light"] .paint-mobile-page :is(.paint-mobile-wo-tail, .paint-mobile-detail-value, .lost-carousel-title) { color: #243447; }
+        html[data-bs-theme="light"] .paint-mobile-page :is(.paint-mobile-table thead th, .paint-mobile-wo-prefix, .paint-mobile-detail-label, .paint-mobile-toolbar, .lost-carousel-subtitle, .paint-mobile-lost-hint) { color: #526477; }
+        html[data-bs-theme="light"] .paint-mobile-page :is(tr.paint-mobile-group-start td, tr.paint-mobile-group-follow td, .paint-mobile-detail-row) { border-color: #c5d0dc; }
+        html[data-bs-theme="light"] .paint-mobile-page .paint-mobile-bottom-spacer { background: transparent; }
+        html[data-bs-theme="light"] .paint-mobile-page .paint-mobile-lost-pane { background: #edf2f7; }
+        html[data-bs-theme="light"] .paint-mobile-page :is(.lost-coverflow-wrap, .lost-coverflow-card, .paint-mobile-lost-actionbar) { background: #fff; border-color: #bbcbd9; box-shadow: 0 3px 12px rgba(35,55,75,.12); }
+        html[data-bs-theme="light"] .paint-mobile-page .lost-coverflow-slide.is-active .lost-coverflow-card { border-color: #4584bd; box-shadow: 0 4px 14px rgba(35,55,75,.2); }
+        html[data-bs-theme="light"] .paint-mobile-page :is(.lost-carousel-img, .lost-coverflow-nav, .paint-mobile-lost-badge) { background: #e7eef5; color: #294b65; border-color: #b9cbd9; }
+        html[data-bs-theme="light"] .paint-mobile-page .paint-mobile-lost-add-btn { background: #e1eef9; color: #19496e; border-color: #8caecb; }
+        html[data-bs-theme="light"] .paint-mobile-page .modal-content { background: #fff; color: #243447; }
     </style>
 @endsection
 
@@ -395,16 +427,26 @@
     @endphp
 
     <div class="container-fluid paint-mobile-wrap">
+        <div class="paint-mobile-header">
+            <span class="fw-semibold">Paint</span>
+            @if($activeTab === 'wo')
+                <label class="d-inline-flex align-items-center gap-1 m-0 text-nowrap" title="Hide closed rows">
+                    <input type="checkbox" id="js-hide-closed-rows" checked>
+                    <span>Hide</span>
+                </label>
+                <label class="d-inline-flex align-items-center gap-1 m-0 text-nowrap">
+                    <input type="checkbox" id="js-date-start-only" checked>
+                    <span>Date start only</span>
+                </label>
+            @endif
+            <button type="button" class="btn btn-outline-info btn-sm" id="mobilePaintDocumentsButton"
+                    data-bs-toggle="modal" data-bs-target="#mobilePaintDocumentsModal" aria-label="Paint documents">Doc (<span data-paint-document-count>{{ $paintDocumentCount ?? 0 }}</span>)</button>
+        </div>
         @if($activeTab === 'wo')
             <div class="paint-mobile-card">
-                <div class="paint-mobile-toolbar">
-                    <label class="d-inline-flex align-items-center gap-1 m-0">
-                        <input type="checkbox" id="js-hide-closed-rows">
-                        <span>Hide closed rows</span>
-                    </label>
-                </div>
                 <div class="table-responsive">
-                    <table class="table table-dark table-striped table-sm paint-mobile-table" id="js-mobile-paint-table">
+                    <table class="table table-striped table-sm paint-mobile-table" id="js-mobile-paint-table"
+                           style="visibility:hidden" data-can-manage-queue="{{ ($canManageMobilePaintQueue ?? false) ? '1' : '0' }}">
                         <colgroup>
                             <col style="width:34px">
                             <col style="width:64px">
@@ -426,11 +468,8 @@
                             @php
                                 $wo = $row->workorder;
                                 $editTp = $row->edit_paint_process ?? null;
-                                $startYmd = $editTp?->date_start?->format('Y-m-d') ?? '';
+                                $dateProcessKind = $editTp instanceof \App\Models\WorkorderStdProcess ? 'std' : 'part';
                                 $finishYmd = $editTp?->date_finish?->format('Y-m-d') ?? '';
-                                $startDisp = $editTp?->date_start
-                                    ? ($editTp->date_start->format('d') . '.' . strtolower($editTp->date_start->format('M')) . '.' . $editTp->date_start->format('Y'))
-                                    : '';
                                 $finishDisp = $editTp?->date_finish
                                     ? ($editTp->date_finish->format('d') . '.' . strtolower($editTp->date_finish->format('M')) . '.' . $editTp->date_finish->format('Y'))
                                     : '';
@@ -464,42 +503,19 @@
                                 </td>
                                 <td class="paint-mobile-col-detail text-secondary" title="{{ $row->detail_label ?? '' }}">{{ $row->detail_label ?? '—' }}</td>
                                 <td class="paint-mobile-date">
-                                    @if($editTp)
-                                        <form method="POST" action="{{ route('tdrprocesses.updateDate', $editTp) }}" class="js-mobile-paint-date-form m-0">
-                                            @csrf
-                                            @method('PATCH')
-                                            <input type="hidden" name="from_paint_index" value="1">
-                                            <input type="hidden" name="date_start" value="{{ $startYmd }}" class="js-mobile-date-real">
-                                            <div class="paint-mobile-date-native-wrap" aria-label="Set start date">
-                                                <input type="text"
-                                                       class="form-control form-control-sm bg-dark text-light js-mobile-date-display {{ $startYmd !== '' ? 'has-finish' : '' }}"
-                                                       value="{{ $startDisp }}"
-                                                       placeholder="Tap"
-                                                       readonly
-                                                       inputmode="none"
-                                                       autocomplete="off"
-                                                       tabindex="-1">
-                                                <input type="date"
-                                                       value="{{ $startYmd }}"
-                                                       class="js-mobile-date-picker"
-                                                       tabindex="0"
-                                                       aria-label="Start date">
-                                            </div>
-                                        </form>
-                                    @else
-                                        {{ $fmt($row->date_start) }}
-                                    @endif
+                                    <span class="js-mobile-paint-start-date">{{ $fmt($lineStart) }}</span>
                                 </td>
                                 <td class="paint-mobile-date">
                                     @if($editTp && ($canEditPaintFinish ?? false))
-                                        <form method="POST" action="{{ route('tdrprocesses.updateDate', $editTp) }}" class="js-mobile-paint-date-form m-0">
+                                        <form method="POST" action="{{ route('mobile.paint.finish', ['kind' => $dateProcessKind, 'process' => $editTp->id]) }}" class="js-mobile-paint-date-form m-0">
                                             @csrf
                                             @method('PATCH')
                                             <input type="hidden" name="from_paint_index" value="1">
+                                            <input type="hidden" name="paint_workorder_id" value="{{ $wo->id }}">
                                             <input type="hidden" name="date_finish" value="{{ $finishYmd }}" class="js-mobile-date-real">
                                             <div class="paint-mobile-date-native-wrap" aria-label="Set finish date">
                                                 <input type="text"
-                                                       class="form-control form-control-sm bg-dark text-light js-mobile-date-display {{ $finishYmd !== '' ? 'has-finish' : '' }}"
+                                                       class="form-control form-control-sm  js-mobile-date-display {{ $finishYmd !== '' ? 'has-finish' : '' }}"
                                                        value="{{ $finishDisp }}"
                                                        placeholder="Tap"
                                                        readonly
@@ -530,12 +546,12 @@
             </div>
             <div class="modal fade" id="mobilePaintDetailsModal" tabindex="-1" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered">
-                    <div class="modal-content bg-dark text-light border-secondary">
+                    <div class="modal-content  border-secondary">
                         <div class="modal-header border-secondary py-2">
                             <h6 class="modal-title">
                                 WO <span class="js-mobile-details-wo text-info"></span>
                             </h6>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
                             <input type="hidden" id="mobilePaintOwnerUserId">
@@ -550,7 +566,7 @@
                                 </div>
                             </div>
                             <textarea id="mobilePaintOwnerMessage"
-                                      class="form-control bg-dark text-light border-secondary"
+                                      class="form-control  border-secondary"
                                       rows="4"
                                       maxlength="1000"
                                       placeholder="Message to owner..."></textarea>
@@ -657,7 +673,7 @@
 
             <div class="modal fade" id="mobilePaintLostAddModal" tabindex="-1" aria-hidden="true" data-bs-focus="false">
                 <div class="modal-dialog modal-dialog-centered">
-                    <div class="modal-content bg-dark text-light border-secondary">
+                    <div class="modal-content  border-secondary">
                         <form id="mobilePaintLostAddForm"
                               method="POST"
                               action="{{ route('mobile.paint.lost.store') }}"
@@ -665,7 +681,7 @@
                             @csrf
                             <div class="modal-header border-secondary py-2">
                                 <h6 class="modal-title">Add lost part</h6>
-                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
                             <div class="modal-body">
                                 <div class="mb-2">
@@ -699,6 +715,7 @@
         @endif
         <div class="paint-mobile-bottom-spacer" aria-hidden="true"></div>
     </div>
+    @include('mobile.pages.partials.paint-tools')
 @endsection
 
 @section('scripts')
@@ -802,9 +819,8 @@
             const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
             const real = form.querySelector('.js-mobile-date-real');
             const display = form.querySelector('.js-mobile-date-display');
-            const prevRealValue = real ? real.value : '';
-            const prevDisplayValue = display ? display.value : '';
-            const prevHasFinish = display ? display.classList.contains('has-finish') : false;
+            if (!real || !display) return;
+            const prevRealValue = real.value;
             const openedAt = parseInt(String(input.dataset.openedAt || '0'), 10);
             const msSinceOpen = openedAt ? (Date.now() - openedAt) : 999999;
             // Почему «второй раз» ведёт себя нормально: prevRealValue уже не пустой — это не первый
@@ -825,12 +841,8 @@
                     return;
                 }
             }
-            if (real) real.value = input.value || '';
-            if (display) {
-                display.value = input.value ? formatMobilePaintDateYmd(input.value) : '';
-                display.classList.toggle('has-finish', !!input.value);
-            }
             const formData = new FormData(form);
+            formData.set(real.name, input.value || '');
 
             if (typeof safeShowSpinner === 'function') {
                 safeShowSpinner();
@@ -850,15 +862,12 @@
                 });
 
                 const payload = await response.json().catch(() => ({}));
-                if (!response.ok || payload.success === false) {
-                    let msg = 'Error';
-                    if (payload?.errors) {
-                        const firstKey = Object.keys(payload.errors)[0];
-                        if (firstKey && payload.errors[firstKey]?.[0]) {
-                            msg = payload.errors[firstKey][0];
-                        }
-                    }
-                    throw new Error(msg);
+                if (!response.ok || payload.success !== true) {
+                    const errors = Object.values(payload.errors || {});
+                    const message = response.status === 404
+                        ? 'This Paint row is no longer available. Reload Paint and try again.'
+                        : errors[0]?.[0] || payload.message;
+                    throw new Error(message || 'Could not save the Paint date.');
                 }
 
                 if (payload.paint_queue_changed) {
@@ -866,43 +875,18 @@
                     return;
                 }
 
+                const savedValue = payload[real.name] || '';
+                real.value = savedValue;
+                input.value = savedValue;
+                display.value = savedValue ? formatMobilePaintDateYmd(savedValue) : '';
+                display.classList.toggle('has-finish', !!savedValue);
                 if (row) {
-                    const startReal = row.querySelector('input[name="date_start"].js-mobile-date-real');
-                    const finishReal = row.querySelector('input[name="date_finish"].js-mobile-date-real');
-                    row.dataset.startYmd = startReal?.value || '';
-                    row.dataset.finishYmd = finishReal?.value || '';
-
-                    if ((real?.name || '') === 'date_finish' && (real?.value || '') !== '') {
-                        const woId = row?.dataset?.woId;
-                        const targets = woId
-                            ? document.querySelectorAll('tr.js-paint-row[data-wo-id="' + woId + '"]')
-                            : [row];
-                        targets.forEach((r) => {
-                            r.dataset.queuePos = '';
-                            const queueCell = r.querySelector('.js-queue-cell');
-                            if (queueCell) {
-                                queueCell.textContent = r.dataset.isMaster === '1' ? '—' : '';
-                            }
-                        });
-                    }
+                    row.dataset.startYmd = payload.date_start || '';
+                    row.dataset.finishYmd = payload.date_finish || '';
                     normalizeAndSortPaintRows();
                 }
             } catch (err) {
-                if (real) real.value = prevRealValue;
-                if (input) {
-                    input.value = prevRealValue;
-                    delete input.dataset.openedAt;
-                }
-                if (display) {
-                    display.value = prevDisplayValue;
-                    display.classList.toggle('has-finish', prevHasFinish);
-                }
-                if (row) {
-                    const startReal = row.querySelector('input[name="date_start"].js-mobile-date-real');
-                    const finishReal = row.querySelector('input[name="date_finish"].js-mobile-date-real');
-                    row.dataset.startYmd = startReal?.value || '';
-                    row.dataset.finishYmd = finishReal?.value || '';
-                }
+                input.value = prevRealValue;
                 const msg = err?.message || 'Save failed';
                 if (typeof window.notifyError === 'function') {
                     window.notifyError(msg, 3500);
@@ -1065,16 +1049,21 @@
         function applyClosedFilter() {
             const hideClosed = document.getElementById('js-hide-closed-rows');
             const needHide = !!hideClosed?.checked;
+            const startOnly = !!document.getElementById('js-date-start-only')?.checked;
             document.querySelectorAll('#js-mobile-paint-table tbody tr.js-paint-row').forEach((row) => {
                 const closed = (row.dataset.startYmd || '') !== '' && (row.dataset.finishYmd || '') !== '';
-                row.style.display = (needHide && closed) ? 'none' : '';
+                row.style.display = ((needHide && closed) || (startOnly && !row.dataset.startYmd)) ? 'none' : '';
             });
+            if (typeof window.renderMobilePaintQueueControls === 'function') window.renderMobilePaintQueueControls();
+            const table = document.getElementById('js-mobile-paint-table');
+            if (table) table.style.visibility = '';
         }
 
         document.addEventListener('change', function (e) {
-            if (e.target && e.target.id === 'js-hide-closed-rows') {
+            if (e.target && ['js-hide-closed-rows', 'js-date-start-only'].includes(e.target.id)) {
                 try {
-                    window.UserScopedSessionStorage.setItem('mobile_paint_hide_closed', e.target.checked ? '1' : '0');
+                    const key = e.target.id === 'js-hide-closed-rows' ? 'mobile_paint_hide_closed' : 'mobile_paint_date_start_only';
+                    window.UserScopedSessionStorage.setItem(key, e.target.checked ? '1' : '0');
                 } catch (_) {}
                 applyClosedFilter();
             }
@@ -1144,13 +1133,15 @@
         });
 
         (function restoreHideClosedState() {
-            const checkbox = document.getElementById('js-hide-closed-rows');
-            if (!checkbox) return;
-            try {
-                checkbox.checked = window.UserScopedSessionStorage.getItem('mobile_paint_hide_closed') === '1';
-            } catch (_) {
-                checkbox.checked = false;
-            }
+            [['js-hide-closed-rows', 'mobile_paint_hide_closed'], ['js-date-start-only', 'mobile_paint_date_start_only']].forEach(([id, key]) => {
+                const checkbox = document.getElementById(id);
+                if (!checkbox) return;
+                try {
+                    checkbox.checked = window.UserScopedSessionStorage.getItem(key) !== '0';
+                } catch (_) {
+                    checkbox.checked = true;
+                }
+            });
         })();
 
         normalizeAndSortPaintRows();
@@ -1258,4 +1249,5 @@
         })();
 
     </script>
+    <script src="{{ asset('js/mobile-paint-tools.js') }}?v={{ filemtime(public_path('js/mobile-paint-tools.js')) }}"></script>
 @endsection

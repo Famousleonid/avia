@@ -107,10 +107,50 @@ class MobileController extends Controller
 
         return view('mobile.pages.paint', [
             'rows' => $rows,
+            'canManageMobilePaintQueue' => $user->can('feature.paint.mobile_queue'),
+            'paintDocumentCount' => \App\Models\PaintAircraft::documentCount(),
             'canEditPaintFinish' => $user->canEditPaintFinishDate(),
             'lostParts' => $lostParts,
             'activeTab' => $activeTab,
         ]);
+    }
+
+    public function setPaintPosition(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->roleIs(['Paint', 'Admin', 'Manager'])
+            && $user->can('feature.paint.mobile_queue'), 403);
+        $request->validate([
+            'workorder_id' => ['required', 'integer', 'min:1'],
+            'position' => ['required', 'integer', 'min:0', 'max:100000'],
+        ]);
+
+        // The mobile permission is additional; queue positions and closed-WO rules are shared.
+        return \Illuminate\Support\Facades\DB::transaction(fn () =>
+            app(\App\Http\Controllers\Admin\PaintController::class)->setPosition($request));
+    }
+
+    public function updatePaintFinish(Request $request, string $kind, int $process)
+    {
+        $user = $request->user();
+        abort_unless($user && $user->roleIs(['Paint', 'Admin', 'Manager'])
+            && $user->canEditPaintFinishDate(), 403);
+        abort_if(array_key_exists('date_start', $request->all())
+            || array_key_exists('date_promise', $request->all()), 422,
+            'Only the finish date can be edited in mobile Paint.');
+        $data = $request->validate([
+            'paint_workorder_id' => ['required', 'integer', 'min:1'],
+            'date_finish' => ['present', 'nullable', 'date'],
+        ]);
+        // Reuse the shared row identity, date sequence, audit and queue completion rules.
+        $request->replace($data + ['from_paint_index' => 1]);
+        if ($kind === 'std') {
+            return app(\App\Http\Controllers\Admin\WorkorderStdProcessController::class)
+                ->updateDate($request, \App\Models\WorkorderStdProcess::findOrFail($process));
+        }
+
+        return app(\App\Http\Controllers\Admin\TdrProcessController::class)
+            ->updateDate($request, TdrProcess::findOrFail($process));
     }
 
     public function storePaintLost(Request $request)

@@ -1,5 +1,11 @@
 # Quantum RO Sync
 
+### 01/Dec/2026 W108022 / R9761 P/N mismatch
+
+Direct Oracle follow-up01/Dec/2026: WO_BOM746500/CHR was created at12:47:25 by SYSUR23/SLAVA; its current P/N and RO_DETAIL34763 P/N are2801-0121. SA_LOG203828/203829 at12:47:48 show STOCK157729 already carrying2801-0121 (OLD_PN=NEW_PN) while SLAVA entered S/N388;203830 at12:47:52 retains it. RO_DETAIL34763 last modification is12:48:22/SLAVA, but its creator field is null. AUDIT_TRAIL for both RO/BOM rows and STOCK157729 returned no field history, so do not present12:47:25 as a separately audited exact P/N change or claim a2802→2801 edit. MOUT WO_BOM746499 was created12:44:50/SLAVA with current2802-0121; stock serial388 entered12:45:30 and RO_DETAIL34762 modified12:46:23/SLAVA. SYS_USERS23 has no first/middle/last name; identify the account only. Oracle SYSTIMESTAMP offset-05:00 matches Toronto on this date. SELECT-only evidence: quantum/log/audit-108022-20261201-{queries.json,results.jsonl,followup-queries.json,followup-results.jsonl}.
+
+Production AVIA read-only diagnosis: buffered rod:34763 (line5186), REF CHR, contains P/N2801-0121, S/N388, Sent01/Dec/2026. WO515/108022 uses unit2802A0000-03, EFF R, manual32-11-01RM. TDR2601 is MAIN FITTING RH P/N2802-0121, IPL11-250A, S/N388; its Chrome stripping row5455 exists but remains without RO/dates. The same RO has buffered rod:34762 (line5187), REF MOUT, P/N2802-0121/SN388, successfully applied to Machining OUTSIDE5454. Thus CHR is blocked by an exact part-number mismatch (2801 versus2802), not a missing process or sync failure. Correct the source CHR identity after confirming the actual part; do not force-bind across P/Ns. This diagnosis used AVIA staging/TDR records, not a fresh direct Oracle query, and changed no production data.
+
 ## 2026-11-18 W107917: no recorded T1 return and historical regrouping drift
 
 Restoration verified read-only18/Nov/2026 13:58 America/Toronto after the
@@ -173,6 +179,8 @@ all buffered detail rows for that exact WO (trimmed, case-insensitive, with or
 without W), regardless of apply status. No recent-date limit or completed-WO
 exclusion is used. OUT_DATE and returned_date stay on their own source line;
 the page does not aggregate return dates across a shared RO number.
+
+The RO Envelope button in WO Status uses this same endpoint, matrix styles and RO-number popovers inside a modal. It fetches the matrix on click within the existing endpoint's role policy. The matrix includes synchronized RO lines and planned TDR part steps. The WO Status Remaining processes counter separately includes unfinished bushing-route operations and excludes Stress Relief and Paint. Read-only production verification for WO 108158 (01/Dec/2026): RO Envelope shows eight TDR operations for 49207-107. The counter includes six of those plus three each on bushing routes 49001-249SR and 49001-233SR, totaling 12. Local bushing routes without synchronized RO lines do not appear in this matrix.
 
 Performance audit (27/Oct/2026; no optimization deployed): the endpoint filters
 with `UPPER(TRIM(wo_number))`. Production `EXPLAIN` returned `type=ALL`,

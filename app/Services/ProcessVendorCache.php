@@ -27,6 +27,7 @@ class ProcessVendorCache
             'updated_at' => $snapshot['updated_at'] ?? null,
             'stale' => !$snapshot || now()->diffInSeconds($snapshot['updated_at']) > 660,
             'refreshing' => (bool) Cache::get($this->key('refreshing')),
+            'failure' => $this->failure(),
             'workorders' => $snapshot['workorders'] ?? 0]];
     }
 
@@ -34,6 +35,7 @@ class ProcessVendorCache
     {
         $lock = Cache::lock($this->key('refresh-lock'), 3600);
         if (!$lock->get()) return ['busy' => true, 'rebuilt' => 0];
+        $workorderId = null;
         try {
             Cache::put($this->key('refreshing'), true, 3600);
             $signatures = $this->sourceSignatures();
@@ -42,6 +44,7 @@ class ProcessVendorCache
             $rebuilt = 0;
             foreach ($signatures as $id => $signature) {
                 if (!$force && ($entries[$id]['signature'] ?? null) === $signature) continue;
+                $workorderId = (int) $id;
                 $rows = app(ProcessVendorQueue::class)->rows([$id]);
                 $entries[$id] = ['signature' => $signature, 'rows' => $rows->all()];
                 $rebuilt++;
@@ -51,11 +54,24 @@ class ProcessVendorCache
             Cache::forever($this->key('snapshot'), ['updated_at' => now()->toIso8601String(),
                 'workorders' => count($signatures), 'entries' => $entries,
                 'rows' => collect($entries)->flatMap(fn ($entry) => $entry['rows'])->values()->all()]);
+            Cache::forget($this->key('failure'));
             return ['busy' => false, 'rebuilt' => $rebuilt, 'workorders' => count($signatures)];
+        } catch (\Throwable $error) {
+            try {
+                Cache::forever($this->key('failure'), ProcessVendorRefreshFailure::describe($error, $workorderId));
+            } catch (\Throwable) {
+                // Keep the original exception if the cache itself is unavailable.
+            }
+            throw $error;
         } finally {
             Cache::forget($this->key('refreshing'));
             $lock->release();
         }
+    }
+
+    public function failure(): ?array
+    {
+        return Cache::get($this->key('failure'));
     }
 
     /** Raw content hashes detect bulk SQL updates, removals and pivots without timestamp/observer assumptions. */

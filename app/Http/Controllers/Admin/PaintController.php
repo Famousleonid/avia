@@ -64,6 +64,7 @@ class PaintController extends Controller
             'canReorderPaint' => $this->canManageQueue($user),
             'canEditPaintFinish' => $user?->canEditPaintFinishDate() ?? false,
             'lostParts' => $lostParts,
+            'paintDocumentCount' => \App\Models\PaintAircraft::documentCount(),
         ]);
     }
 

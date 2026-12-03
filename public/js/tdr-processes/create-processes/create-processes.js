@@ -69,7 +69,7 @@
                         </div>
                         <div>
                             <label class="form-label" style="margin-bottom:-5px">Description</label>
-                            <input type="text" class="form-control" name="processes[${index}][description]" placeholder="CMM fig.___ pg. ___">
+                            <input type="text" class="form-control" name="processes[${index}][description]" maxlength="500" placeholder="CMM fig.___ pg. ___">
                             <label class="form-label" style="margin-bottom:-5px">Notes</label>
                             <input type="text" class="form-control" name="processes[${index}][notes]" placeholder="Enter Notes">
                         </div>

@@ -102,22 +102,4 @@ class Unit extends Model
         return $this->belongsTo(ManualPartGroupOption::class, 'default_scope_part_group_option_id')->withTrashed();
     }
 
-    /** @return array{scope_type:string,scope_component_id:?int,scope_part_group_option_id:?int} */
-    public function workorderScopeSnapshot(): array
-    {
-        $type = in_array($this->default_scope_type, self::validScopeTypes(), true)
-            ? $this->default_scope_type
-            : self::SCOPE_FULL_UNIT;
-
-        return [
-            'scope_type' => $type,
-            'scope_component_id' => $type === self::SCOPE_COMPONENT
-                ? ($this->default_scope_component_id ? (int) $this->default_scope_component_id : null)
-                : null,
-            'scope_part_group_option_id' => $type === self::SCOPE_PART_GROUP_OPTION
-                ? ($this->default_scope_part_group_option_id ? (int) $this->default_scope_part_group_option_id : null)
-                : null,
-        ];
-    }
-
 }

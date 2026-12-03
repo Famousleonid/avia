@@ -395,15 +395,7 @@ class Workorder extends Model implements HasMedia
 
         static::creating(function (self $workorder): void {
             $workorder->not_used_manual_ids ??= [];
-
-            if ($workorder->scope_type === null && $workorder->unit_id) {
-                $unit = $workorder->relationLoaded('unit')
-                    ? $workorder->unit
-                    : Unit::query()->find($workorder->unit_id);
-                if ($unit) {
-                    $workorder->forceFill($unit->workorderScopeSnapshot());
-                }
-            }
+            $workorder->scope_type ??= Unit::SCOPE_FULL_UNIT;
         });
 
         static::updating(function (self $workorder): void {
@@ -412,10 +404,9 @@ class Workorder extends Model implements HasMedia
             }
 
             $workorder->not_used_manual_ids = [];
-            $unit = Unit::query()->find($workorder->unit_id);
-            if ($unit) {
-                $workorder->forceFill($unit->workorderScopeSnapshot());
-            }
+            $workorder->scope_type = Unit::SCOPE_FULL_UNIT;
+            $workorder->scope_component_id = null;
+            $workorder->scope_part_group_option_id = null;
         });
     }
 

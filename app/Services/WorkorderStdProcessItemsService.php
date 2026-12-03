@@ -17,6 +17,8 @@ use Illuminate\Support\Facades\DB;
 
 class WorkorderStdProcessItemsService
 {
+    private const KIT_TYPES = [StdProcess::STD_NDT, StdProcess::STD_CAD, StdProcess::STD_PAINT];
+
     private ?Workorder $snapshotWorkorder = null;
     private bool $snapshotPrepared = false;
     private ?PartGroupCoverageResolver $snapshotCoverage = null;
@@ -39,11 +41,12 @@ class WorkorderStdProcessItemsService
      * Preview retains fully excluded rows in memory only, without changing the stored work list.
      * @return array<int, array<string, mixed>>
      */
-    public function rebuild(Workorder $workorder, bool $previewExcluded = false, ?string $previewStd = null): array
+    public function rebuild(Workorder $workorder, bool $previewExcluded = false, string|array|null $previewStd = null): array
     {
+        $requestedTypes = $previewStd === null ? StdProcess::validStdValues() : array_unique((array) $previewStd);
         if ($previewStd !== null) {
-            StdProcess::assertValidStd($previewStd);
             if (!$previewExcluded) throw new \InvalidArgumentException('A scoped STD preview must be read-only.');
+            foreach ($requestedTypes as $type) StdProcess::assertValidStd($type);
         }
         if ($workorder->relationLoaded('unit')
             && (int) ($workorder->unit?->id ?? 0) !== (int) $workorder->unit_id) {
@@ -57,7 +60,7 @@ class WorkorderStdProcessItemsService
         $workorder->loadMissing(['unit.manuals', 'instruction:id,name']);
         $branchResolver = app(ManualIplBranchRuleResolver::class);
 
-        return DB::transaction(function () use ($workorder, $branchResolver, $previewExcluded, $previewStd): array {
+        return DB::transaction(function () use ($workorder, $branchResolver, $previewExcluded, $requestedTypes): array {
             if (! $previewExcluded) {
                 WorkorderStdProcessItem::query()
                     ->where('workorder_id', $workorder->id)
@@ -73,8 +76,7 @@ class WorkorderStdProcessItemsService
                 ->whereIn('id', $manualIds)
                 ->get()
                 ->keyBy(fn (Manual $manual): int => (int) $manual->id);
-            $excludedQtyByComponent = $this->excludedQtyByComponent($workorder);
-            $excludedQtyByBaseIpl = $this->excludedQtyByBaseIpl($workorder);
+            [$excludedQtyByComponent, $excludedQtyByBaseIpl] = $this->excludedQuantities($workorder);
             $excludedQtyByAlternative = $this->excludedQtyByAlternative($excludedQtyByComponent, $manualIds);
             $now = now();
             $insertRows = [];
@@ -92,15 +94,9 @@ class WorkorderStdProcessItemsService
                     StdProcess::syncFromComponentFlagsForManualWhenCountsDiffer($manual);
                 }
 
-                foreach ($previewStd !== null ? [$previewStd] : StdProcess::validStdValues() as $std) {
+                foreach ($requestedTypes as $std) {
                     $scopeQuantities = $scopeResolver->componentQuantities($workorder, $std);
                     $scopeComponentIds = $scopeQuantities !== null ? array_keys($scopeQuantities) : null;
-                    $scopeComponentRank = $scopeComponentIds !== null
-                        ? array_flip($scopeComponentIds)
-                        : null;
-                    $legacyInferredPart = $workorder->scope_type === null
-                        && $workorder->modified_scope_part_group_option_id === null
-                        && $scopeQuantities !== null;
                     $manualRows = $this->manualStdRowsForManualStd($manualId, $std);
                     $flagColumn = $this->componentFlagColumnForStd($std);
 
@@ -146,14 +142,6 @@ class WorkorderStdProcessItemsService
                         $this->preferEffSpecificVariants(array_values(array_filter($eligibleRows, fn (array $row) => $row['side_exclusion_reason'] === ''))),
                         $this->preferEffSpecificVariants($sideRows)
                     );
-                    if ($legacyInferredPart && $scopeComponentRank !== null && count($eligibleRows) > 1) {
-                        usort($eligibleRows, static function (array $left, array $right) use ($scopeComponentRank): int {
-                            return ($scopeComponentRank[(int) $left['component']->id] ?? PHP_INT_MAX)
-                                <=> ($scopeComponentRank[(int) $right['component']->id] ?? PHP_INT_MAX);
-                        });
-                        $eligibleRows = array_slice($eligibleRows, 0, 1);
-                    }
-
                     foreach ($eligibleRows as $eligibleRow) {
                         /** @var StdProcess $manualRow */
                         $manualRow = $eligibleRow['manual_row'];
@@ -161,8 +149,7 @@ class WorkorderStdProcessItemsService
                         $component = $eligibleRow['component'];
                         $rowEff = $eligibleRow['row_eff'];
 
-                        // When the WO head unit is itself a Manual Part, the received item is
-                        // one detached part, not the manual's assembly quantity.
+                        // Use the received quantities when the workorder has an explicit scope.
                         $baseQty = $scopeQuantities !== null
                             ? max(1, (int) ($scopeQuantities[(int) $component->id] ?? 1))
                             : $this->baseQty($component, $manualRow);
@@ -215,19 +202,14 @@ class WorkorderStdProcessItemsService
         });
     }
 
-    /**
-     * Existing snapshots created before the unit-part rule self-heal on their
-     * next read, without forcing every STD list to rebuild on every request.
-     *
-     */
-    protected function scopedSnapshotNeedsRebuild(Workorder $workorder, bool $singlePerStd): bool
+    protected function scopedSnapshotNeedsRebuild(Workorder $workorder): bool
     {
         $rows = WorkorderStdProcessItem::query()
             ->where('workorder_id', $workorder->id)
             ->get(['component_id', 'std_type', 'base_qty']);
         $resolver = app(WorkorderPartScopeResolver::class);
 
-        if ($rows->contains(function (WorkorderStdProcessItem $item) use ($resolver, $workorder): bool {
+        return $rows->contains(function (WorkorderStdProcessItem $item) use ($resolver, $workorder): bool {
             $scopeQuantities = $resolver->componentQuantities($workorder, (string) $item->std_type);
             $componentId = (int) $item->component_id;
 
@@ -235,13 +217,7 @@ class WorkorderStdProcessItemsService
                 ! isset($scopeQuantities[$componentId])
                 || (int) $item->base_qty !== max(1, (int) $scopeQuantities[$componentId])
             );
-        })) {
-            return true;
-        }
-
-        return $singlePerStd && $rows
-            ->groupBy('std_type')
-            ->contains(static fn (Collection $stdRows): bool => $stdRows->count() > 1);
+        });
     }
 
     /**
@@ -259,11 +235,7 @@ class WorkorderStdProcessItemsService
                 ? app(WorkorderPartScopeResolver::class)->componentQuantities($workorder)
                 : null;
             $scopedSnapshotNeedsRebuild = $scopeQuantities !== null
-                && $this->scopedSnapshotNeedsRebuild(
-                    $workorder,
-                    $workorder->scope_type === null
-                        && $workorder->modified_scope_part_group_option_id === null
-                );
+                && $this->scopedSnapshotNeedsRebuild($workorder);
 
             if (! $hasRows || $scopedSnapshotNeedsRebuild) {
                 $this->rebuild($workorder);
@@ -282,7 +254,7 @@ class WorkorderStdProcessItemsService
             ->orderBy('id')
             ->get();
         $exclusionReasons = $includeExcluded ? $this->tdrExclusionReasons($workorder, $std, $items) : [];
-        $kitQuantities = in_array($std, [StdProcess::STD_NDT, StdProcess::STD_CAD, StdProcess::STD_PAINT], true) && $items->isNotEmpty()
+        $kitQuantities = in_array($std, self::KIT_TYPES, true) && $items->isNotEmpty()
             ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
             : [];
         $rows = $items
@@ -323,7 +295,7 @@ class WorkorderStdProcessItemsService
                     return $row;
                 }
                 // TDR and KIT may describe the same replacement; do not subtract it twice.
-                $row['qty'] = min((int) $row['qty'], (int) $item->base_qty - $kitQty);
+                $row['qty'] = $this->quantityAfterKit((int) $row['qty'], (int) $item->base_qty, $kitQty);
                 if (! $covered) {
                     return $row;
                 }
@@ -350,6 +322,38 @@ class WorkorderStdProcessItemsService
             ->all();
 
         return StdProcess::sortRowsForSnapshot(($isSnapshot ? $this->snapshotGrouping : app(PartVariantGrouping::class))->annotateStdRows($rows, $std));
+    }
+
+    /** Fresh read-only applicability. Labels, display grouping and sorting cannot change whether work remains. */
+    public function applicablePreviewTypes(Workorder $workorder, array $types): array
+    {
+        $candidates = collect($this->rebuild($workorder, true, $types))
+            ->filter(fn (array $row) => $row['remaining_qty'] > 0)
+            ->groupBy('std_type');
+        if ($candidates->isEmpty()) return [];
+
+        $isSnapshot = $this->snapshotWorkorder === $workorder;
+        $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
+        $kit = $candidates->keys()->intersect(self::KIT_TYPES)->isNotEmpty()
+            ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
+            : [];
+
+        return $candidates->filter(function (Collection $rows, string $type) use ($workorder, $resolver, $kit) {
+            $coverage = $resolver->coverageForWorkorder($workorder, $type);
+            $kit = in_array($type, self::KIT_TYPES, true) ? $kit : [];
+
+            return $rows->contains(function (array $row) use ($coverage, $kit) {
+                $id = (int) $row['component_id'];
+                $qty = $this->quantityAfterKit($row['remaining_qty'], $row['base_qty'], $kit[$id] ?? 0);
+
+                return $qty > ($coverage[$id]['covered_qty'] ?? 0);
+            });
+        })->keys()->all();
+    }
+
+    private function quantityAfterKit(int $remainingQty, int $baseQty, int $kitQty): int
+    {
+        return min($remainingQty, $baseQty - min($baseQty, $kitQty));
     }
 
     /** Defect labels for preview only; does not change exclusion quantities or stored snapshots. */
@@ -494,145 +498,31 @@ class WorkorderStdProcessItemsService
         return $result;
     }
 
-    protected function excludedQtyByComponent(Workorder $workorder): array
+    private function excludedQuantities(Workorder $workorder): array
     {
-        $repairNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['repair'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $missingNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['missing'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $orderNewNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['order new'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $repairCodeIds = Code::query()
-            ->whereRaw('LOWER(name) = ?', ['repair'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $missingCodeIds = Code::query()
-            ->whereRaw('LOWER(name) = ?', ['missing'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
+        $necessaryIds = Necessary::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing', 'order new'])->pluck('id');
+        $codeIds = Code::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing'])->pluck('id');
+        if ($necessaryIds->isEmpty() && $codeIds->isEmpty()) return [[], []];
 
-        if ($repairNecessaryIds === [] && $missingNecessaryIds === [] && $orderNewNecessaryIds === [] && $repairCodeIds === [] && $missingCodeIds === []) {
-            return [];
+        $byComponent = [];
+        $byIpl = [];
+        $rows = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+            ->where(fn ($query) => $query->whereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds))
+            ->with('component:id,manual_id,ipl_num')->get(['component_id', 'qty']);
+        foreach ($rows as $tdr) {
+            $componentId = (int) $tdr->component_id;
+            $qty = max(1, (int) ($tdr->qty ?? 1));
+            $byComponent[$componentId] = ($byComponent[$componentId] ?? 0) + $qty;
+
+            $manualId = (int) ($tdr->component?->manual_id ?? 0);
+            if ($manualId <= 0) continue;
+            foreach ($this->baseIplKeys((string) $tdr->component->ipl_num) as $baseKey) {
+                $key = $this->manualBaseIplKey($manualId, $baseKey);
+                $byIpl[$key] = ($byIpl[$key] ?? 0) + $qty;
+            }
         }
 
-        $excluded = [];
-        Tdr::query()
-            ->where('workorder_id', $workorder->id)
-            ->whereNotNull('component_id')
-            ->where(function ($query) use ($repairNecessaryIds, $missingNecessaryIds, $orderNewNecessaryIds, $repairCodeIds, $missingCodeIds): void {
-                if ($repairNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $repairNecessaryIds);
-                }
-                if ($missingNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $missingNecessaryIds);
-                }
-                if ($orderNewNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $orderNewNecessaryIds);
-                }
-                if ($repairCodeIds !== []) {
-                    $query->orWhereIn('codes_id', $repairCodeIds);
-                }
-                if ($missingCodeIds !== []) {
-                    $query->orWhereIn('codes_id', $missingCodeIds);
-                }
-            })
-            ->get(['component_id', 'qty'])
-            ->each(function (Tdr $tdr) use (&$excluded): void {
-                $componentId = (int) $tdr->component_id;
-                $qty = max(1, (int) ($tdr->qty ?? 1));
-                $excluded[$componentId] = ($excluded[$componentId] ?? 0) + $qty;
-            });
-
-        return $excluded;
-    }
-
-    /**
-     * @return array<string, int>
-     */
-    protected function excludedQtyByBaseIpl(Workorder $workorder): array
-    {
-        $repairNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['repair'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $missingNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['missing'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $orderNewNecessaryIds = Necessary::query()
-            ->whereRaw('LOWER(name) = ?', ['order new'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $repairCodeIds = Code::query()
-            ->whereRaw('LOWER(name) = ?', ['repair'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-        $missingCodeIds = Code::query()
-            ->whereRaw('LOWER(name) = ?', ['missing'])
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
-
-        if ($repairNecessaryIds === [] && $missingNecessaryIds === [] && $orderNewNecessaryIds === [] && $repairCodeIds === [] && $missingCodeIds === []) {
-            return [];
-        }
-
-        $excluded = [];
-        Tdr::query()
-            ->where('workorder_id', $workorder->id)
-            ->whereNotNull('component_id')
-            ->where(function ($query) use ($repairNecessaryIds, $missingNecessaryIds, $orderNewNecessaryIds, $repairCodeIds, $missingCodeIds): void {
-                if ($repairNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $repairNecessaryIds);
-                }
-                if ($missingNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $missingNecessaryIds);
-                }
-                if ($orderNewNecessaryIds !== []) {
-                    $query->orWhereIn('necessaries_id', $orderNewNecessaryIds);
-                }
-                if ($repairCodeIds !== []) {
-                    $query->orWhereIn('codes_id', $repairCodeIds);
-                }
-                if ($missingCodeIds !== []) {
-                    $query->orWhereIn('codes_id', $missingCodeIds);
-                }
-            })
-            ->with('component:id,manual_id,ipl_num')
-            ->get(['component_id', 'qty'])
-            ->each(function (Tdr $tdr) use (&$excluded): void {
-                if (! $tdr->component) {
-                    return;
-                }
-
-                $qty = max(1, (int) ($tdr->qty ?? 1));
-                $manualId = (int) ($tdr->component->manual_id ?? 0);
-                if ($manualId <= 0) {
-                    return;
-                }
-
-                foreach ($this->baseIplKeys((string) ($tdr->component->ipl_num ?? '')) as $baseKey) {
-                    $manualBaseKey = $this->manualBaseIplKey($manualId, $baseKey);
-                    $excluded[$manualBaseKey] = ($excluded[$manualBaseKey] ?? 0) + $qty;
-                }
-            });
-
-        return $excluded;
+        return [$byComponent, $byIpl];
     }
 
     /**

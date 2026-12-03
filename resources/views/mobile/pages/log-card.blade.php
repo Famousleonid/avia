@@ -279,6 +279,7 @@
          data-data-url="{{ route('mobile.log-card.data', $workorder->id) }}"
          data-template-url="{{ route('mobile.log-card.template', $workorder->id) }}"
          data-store-url="{{ route('mobile.log-card.store', $workorder->id) }}"
+         data-update-url="{{ route('mobile.log-card.update', $workorder->id) }}"
          data-row-url-template="{{ route('mobile.log-card.rows.update', ['logCard' => '__CARD__', 'row' => '__ROW__']) }}"
          data-variant-url-template="{{ route('mobile.log-card.rows.variant.update', ['logCard' => '__CARD__', 'row' => '__ROW__']) }}"
          data-photo-url="{{ route('mobile.log-card.photo.store', $workorder) }}">

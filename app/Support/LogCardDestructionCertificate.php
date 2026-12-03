@@ -6,7 +6,6 @@ use App\Models\LogCard;
 use App\Models\Workorder;
 use App\Models\Component;
 use App\Models\Unit;
-use App\Services\WorkorderPartScopeResolver;
 use Carbon\Carbon;
 
 final class LogCardDestructionCertificate
@@ -70,12 +69,6 @@ final class LogCardDestructionCertificate
         $componentId = $workorder->scope_type === Unit::SCOPE_COMPONENT
             ? (int) $workorder->scope_component_id
             : 0;
-        if ($workorder->scope_type === null && ! $workorder->modified_scope_part_group_option_id) {
-            $quantities = app(WorkorderPartScopeResolver::class)->componentQuantities($workorder);
-            if (is_array($quantities) && count($quantities) === 1 && (int) reset($quantities) === 1) {
-                $componentId = (int) array_key_first($quantities);
-            }
-        }
         if (! $componentId) {
             return [];
         }

@@ -6,12 +6,187 @@
     const sentinel = document.getElementById('wsSentinel');
     const retry = document.getElementById('wsRetry');
     const total = document.getElementById('wsTotal');
+    const roDialog = document.getElementById('wsRoModal');
+    const roTitle = document.getElementById('wsRoTitle');
+    const roContent = document.getElementById('wsRoContent');
+    const sortBoxes = [...form.querySelectorAll('input[name="sort"]')];
+    const ecdSort = document.getElementById('wsSortEcd');
     let next = sentinel.dataset.next || null;
     let loading = false, controller = null, generation = 0, timer = null, failed = null;
     const initial = JSON.parse(document.getElementById('wsInitialState').textContent);
     let appended = false;
     let restoring = true, dirty = false, saveTimer = null, pendingSave = null, saving = null;
     let remainingPopover = null, remainingTrigger = null, remainingAnchor = null;
+    let savedDetailScroll = {...initial.detailScroll};
+    const forecastResults = new WeakMap();
+    const pendingEcdSaves = new Set();
+    let activeEcdPicker = null, pressedEcdPicker = null, dismissingEcd = false;
+    let roTrigger = null, roRequest = null, roMatrix = null;
+
+    const initEcdTooltips = () => window.tippy?.delegate?.(cards, {
+        target: '.ws-ecd-input',
+        theme: 'avia-dark',
+        delay: [500, 0],
+        duration: [100, 0],
+        touch: false,
+        allowHTML: false,
+        onShow(tooltip) {
+            const input = tooltip.reference;
+            if (input.disabled || input._projectDatePicker?.isOpen) return false;
+            tooltip.setContent(input.dataset.ecdHistory);
+        },
+    });
+    let ecdTooltips = initEcdTooltips();
+
+    function openEcdCalendar(input) {
+        input._tippy?.hide();
+        if (!input._projectDatePicker) {
+            input.dataset.projectDate = '';
+            input.dataset.clickOpens = 'false';
+            window.initProjectDatePickers?.(input.form);
+        }
+        const picker = input._projectDatePicker;
+        if (!picker) {
+            window.showNotification?.('Calendar unavailable. Enter the ECD manually.', 'error');
+            return;
+        }
+        if (picker.isOpen) {
+            picker.close();
+            return;
+        }
+
+        activeEcdPicker = picker;
+        picker.calendarContainer.classList.add('ws-ecd-calendar');
+        picker.open();
+    }
+
+    // Flatpickr can close on mouse or touch press before the accordion sees the click.
+    document.addEventListener('pointerdown', () => {
+        pressedEcdPicker = activeEcdPicker?.isOpen ? activeEcdPicker : null;
+    }, true);
+    document.addEventListener('click', event => {
+        const picker = activeEcdPicker?.isOpen ? activeEcdPicker : (event.detail > 0 ? pressedEcdPicker : null);
+        pressedEcdPicker = null;
+        dismissingEcd = Boolean(picker && event.target !== picker.input && !picker.calendarContainer.contains(event.target));
+        if (dismissingEcd && picker.isOpen) picker.close();
+    }, true);
+    document.addEventListener('keydown', event => {
+        const picker = activeEcdPicker;
+        if (event.key !== 'Escape' || !picker?.isOpen) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        if (picker.calendarContainer.contains(document.activeElement)) picker.input.focus({preventScroll:true});
+        picker.close();
+    }, true);
+
+    function saveCompletionDate(editor, value = editor.elements.expected_completion_date.value.trim()) {
+        if (editor.hasAttribute('aria-busy')) return;
+
+        const input = editor.elements.expected_completion_date;
+        const displayDate = date => {
+            input._projectDatePicker?.setDate(date, false);
+            input.value = date;
+        };
+        if (value === '' || (value ?? '') === input.dataset.saved) {
+            displayDate(input.dataset.saved);
+            return;
+        }
+
+        const clear = editor.querySelector('[data-ws-clear-ecd]');
+        editor.setAttribute('aria-busy', 'true');
+        input._tippy?.hide();
+        if (value === null) input._projectDatePicker?.close();
+        input.disabled = true;
+        if (clear) clear.disabled = true;
+        const save = (async () => {
+            try {
+                const response = await fetch(editor.action, {
+                    method: 'PATCH', keepalive: true,
+                    headers: {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': editor.elements._token.value},
+                    body: JSON.stringify({expected_completion_date: value}),
+                });
+                if (response.status === 422) throw new Error('Enter a valid ECD.');
+                if (!response.ok) throw new Error('Could not save ECD. Try again.');
+                const data = await response.json().catch(() => null);
+                if (data?.date !== null && typeof data?.date !== 'string') throw new Error('Could not save ECD. Try again.');
+                const saved = data.date ?? '';
+                input.dataset.saved = saved;
+                if (typeof data.ecd_history === 'string') input.dataset.ecdHistory = data.ecd_history;
+                input.dataset.ecdTone = data.ecd_tone ?? '';
+                displayDate(saved);
+                if (clear) clear.hidden = saved === '';
+                window.showNotification?.(saved ? 'ECD saved.' : 'ECD cleared.', 'success');
+                if (ecdSort?.checked) refresh();
+            } catch (error) {
+                displayDate(input.dataset.saved);
+                window.showNotification?.(error instanceof TypeError ? 'Could not save ECD. Try again.' : error.message, 'error');
+            } finally {
+                input.disabled = false;
+                if (clear) clear.disabled = false;
+                editor.removeAttribute('aria-busy');
+            }
+        })();
+        pendingEcdSaves.add(save);
+        save.finally(() => pendingEcdSaves.delete(save));
+    }
+
+    async function openRo(button) {
+        roTrigger = button;
+        roTitle.textContent = 'RO Envelope · ' + button.dataset.wsNumber;
+        window.bootstrap.Modal.getOrCreateInstance(roDialog).show(button);
+        roRequest?.abort();
+        roMatrix?.destroy();
+        roMatrix = null;
+        const request = new AbortController();
+        roRequest = request;
+        roContent.setAttribute('aria-busy', 'true');
+        roContent.innerHTML = '<p class="ws-empty" role="status">Loading RO Envelope…</p>';
+        try {
+            const response = await fetch(button.dataset.wsRo, {
+                headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                cache: 'no-store', signal: request.signal,
+            });
+            if (!response.ok || response.redirected) throw new Error('RO request failed.');
+            const data = await response.json();
+            if (typeof data.html !== 'string') throw new Error('Invalid RO response.');
+            if (roRequest !== request) return;
+            roContent.innerHTML = data.html;
+            roMatrix = window.initWorkorderRoMatrix(roContent, () => roDialog);
+        } catch {
+            if (roRequest !== request) return;
+            roContent.innerHTML = '<p class="ws-empty" role="alert">Could not load RO Envelope. <button type="button" class="btn btn-sm btn-outline-info" data-ws-ro-retry>Retry</button></p>';
+        } finally {
+            if (roRequest === request) roContent.removeAttribute('aria-busy');
+        }
+    }
+
+    if (roDialog) {
+        document.body.append(roDialog);
+        roDialog.addEventListener('click', event => {
+            if (event.target.closest('[data-ws-ro-retry]')) {
+                roDialog.querySelector('[data-bs-dismiss="modal"]').focus();
+                openRo(roTrigger);
+            }
+        });
+        roDialog.addEventListener('hide.bs.modal', () => {
+            roRequest?.abort();
+            roRequest = null;
+            roMatrix?.destroy();
+            roMatrix = null;
+        });
+        roDialog.addEventListener('hidden.bs.modal', () => {
+            if (roTrigger?.isConnected) roTrigger.focus({preventScroll:true});
+            roTrigger = null;
+            roContent.replaceChildren();
+        });
+    }
+
+    async function fetchPanels(url) {
+        const response = await fetch(url, {headers: {'Accept': 'application/json'}});
+        if (!response.ok) throw new Error('Unable to load workorder details.');
+        return (await response.json()).panels;
+    }
     function closeRemaining(restoreFocus = false) {
         const trigger = remainingTrigger;
         remainingPopover?.remove();
@@ -25,24 +200,71 @@
         closeRemaining();
         if (same) return;
         const template = document.getElementById(button.dataset.wsRemaining + '-template');
-        if (!template) return;
+        const forecastHtml = forecastResults.get(button);
+        if (!template && !forecastHtml) return;
         const popup = document.createElement('div');
-        popup.className = 'ws-remaining-popover' + (button.hasAttribute('data-ws-forecast') ? ' ws-forecast-popover' : '');
+        popup.className = 'ws-remaining-popover' + (forecastHtml ? ' ws-forecast-popover' : '');
         popup.id = button.dataset.wsRemaining;
         popup.setAttribute('role', 'dialog');
         popup.setAttribute('aria-label', button.getAttribute('aria-label'));
-        popup.append(template.content.cloneNode(true));
+        if (template) popup.append(template.content.cloneNode(true));
+        else popup.innerHTML = forecastHtml;
         document.body.append(popup);
         remainingPopover = popup; remainingTrigger = button;
+        button.setAttribute('aria-expanded', 'true');
+        positionRemaining(button, popup);
+        popup.querySelector('[data-ws-remaining-close]').focus({preventScroll:true});
+    }
+    function positionRemaining(button, popup) {
         const anchor = button.getBoundingClientRect();
         remainingAnchor = {left:anchor.left, top:anchor.top};
         const width = popup.offsetWidth, height = popup.offsetHeight;
         popup.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + 'px';
         const top = anchor.bottom + 6 + height <= innerHeight - 8 ? anchor.bottom + 6 : anchor.top - height - 6;
         popup.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
-        button.setAttribute('aria-expanded', 'true');
-        popup.querySelector('[data-ws-remaining-close]').focus({preventScroll:true});
     }
+    async function calculateForecast(button) {
+        if (button.disabled) return;
+        const estimates = button.closest('.ws-estimates');
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.innerHTML = '<i class="spinner-border" aria-hidden="true"></i> Calculating…';
+        try {
+            const {forecast} = await fetchPanels(button.dataset.wsForecast);
+            if (typeof forecast?.html !== 'string' || typeof forecast.days !== 'number' || typeof forecast.date !== 'string') {
+                throw new Error('Invalid forecast response.');
+            }
+            if (!cards.contains(button)) return;
+
+            const days = estimates.querySelector('[data-ws-days]');
+            const date = estimates.querySelector('[data-ws-ecd]');
+            const dateLabel = estimates.querySelector('[data-ws-ecd-label]');
+            if (forecast.last_return && dateLabel) {
+                days.textContent = '0';
+                days.parentElement.title = 'All forecast operations have returned.';
+                dateLabel.textContent = 'Last return:';
+                date.textContent = forecast.last_return;
+                date.classList.add('ws-esd-returned');
+            } else {
+                days.textContent = forecast.days;
+                date.textContent = forecast.date;
+                if (['overdue', 'soon', 'future'].includes(forecast.tone)) date.classList.add('ws-esd-' + forecast.tone);
+            }
+            forecastResults.set(button, forecast.html);
+            button.innerHTML = '<i class="bi bi-eye" aria-hidden="true"></i> Details';
+            button.setAttribute('aria-label', button.getAttribute('aria-label').replace('Calculate forecast', 'Process days breakdown'));
+            button.setAttribute('aria-haspopup', 'dialog');
+            button.setAttribute('aria-expanded', 'false');
+        } catch {
+            if (!cards.contains(button)) return;
+            button.innerHTML = '<i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Retry';
+            window.showNotification?.('Could not calculate the forecast. Try again.', 'error');
+        } finally {
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+        }
+    }
+
     document.addEventListener('click', event => {
         if (event.target.closest('[data-ws-remaining-close]')) closeRemaining(true);
         else if (remainingPopover && !remainingPopover.contains(event.target) && !event.target.closest('[data-ws-remaining]')) closeRemaining();
@@ -56,35 +278,70 @@
         if (!remainingTrigger?.isConnected || !anchor || Math.abs(anchor.left - remainingAnchor.left) > 1 || Math.abs(anchor.top - remainingAnchor.top) > 1) closeRemaining();
     }, true);
     window.addEventListener('resize', () => closeRemaining());
-    function initCalendars() {
-        window.initProjectDatePickers?.(cards);
-        cards.querySelectorAll('.ws-ecd-input').forEach(input => {
-            const picker = input._flatpickr;
-            if (!picker || picker._wsAutoSave) return;
-            picker._wsAutoSave = true;
-            picker.calendarContainer.classList.add('ws-ecd-calendar');
-            picker.config.onChange.push(() => saveCompletionDate(input));
-            picker.config.onClose.push(() => saveCompletionDate(input));
+
+    async function loadCardPanels(card, section) {
+        const parts = section === 'parts';
+        const panels = [...card.querySelectorAll(parts ? '[data-ws-panel="parts"]' : '[data-ws-panel="processes"], [data-ws-panel="ec"]')];
+        if (!panels.length || panels[0].hasAttribute('data-ws-loaded') || panels[0].getAttribute('aria-busy') === 'true') return;
+        panels.forEach(panel => {
+            panel.setAttribute('aria-busy', 'true');
+            panel.innerHTML = '<div class="ws-empty" role="status">Loading…</div>';
         });
+
+        try {
+            const result = await fetchPanels(parts ? card.dataset.wsPartsUrl : card.dataset.wsProcessesUrl);
+            if (!cards.contains(card)) return;
+            if (!panels.every(panel => typeof result?.[panel.dataset.wsPanel]?.html === 'string' && result[panel.dataset.wsPanel].counts)) {
+                throw new Error('Invalid panel response.');
+            }
+            panels.forEach(panel => {
+                const {html, counts} = result[panel.dataset.wsPanel];
+                panel.innerHTML = html;
+                panel.setAttribute('data-ws-loaded', '');
+                panel.previousElementSibling.querySelectorAll('[data-ws-count]').forEach(counter => {
+                    const count = counts[counter.dataset.wsCount];
+                    counter.textContent = count;
+                    if (counter.hasAttribute('data-ws-highlight')) {
+                        counter.classList.toggle('ws-pending', count > 0);
+                        counter.classList.toggle('ws-clear', count === 0);
+                    }
+                    (counter.hidden ? counter : counter.parentElement).hidden = false;
+                });
+                restoreDetailScroll(panel);
+            });
+        } catch {
+            if (!cards.contains(card)) return;
+            panels.forEach(panel => {
+                panel.innerHTML = '<div class="ws-empty" role="status">Unable to load details. <button type="button" class="btn btn-sm btn-outline-info" data-ws-panel-retry>Retry</button></div>';
+            });
+        } finally {
+            panels.forEach(panel => panel.removeAttribute('aria-busy'));
+        }
     }
-    function destroyCalendars() {
-        cards.querySelectorAll('.ws-ecd-input').forEach(input => input._flatpickr?.destroy());
+
+    function restoreDetailScroll(panel) {
+        const position = savedDetailScroll[panel.id];
+        if (!position || panel.hidden || panel.closest('.ws-halves[hidden]')) return;
+        delete savedDetailScroll[panel.id];
+        panel.scrollTop = position.top || 0;
+        panel.scrollLeft = position.left || 0;
     }
+
     const panelAnimations = new WeakMap();
-    function setPanelOpen(button, open) {
+    function setPanelOpen(button, open, animate = true) {
         const detail = document.getElementById(button.dataset.wsDetail);
         if (!detail) return;
-        const from = detail.hidden ? 0 : detail.getBoundingClientRect().height;
+        const from = animate && !detail.hidden ? detail.getBoundingClientRect().height : 0;
         panelAnimations.get(detail)?.cancel();
         panelAnimations.delete(detail);
         button.setAttribute('aria-expanded', String(open));
-        detail.hidden = false;
-        const to = open ? parseFloat(getComputedStyle(detail).height) : 0;
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !detail.animate) {
+        if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches || !detail.animate) {
             detail.hidden = !open;
             detail.style.overflow = '';
             return;
         }
+        detail.hidden = false;
+        const to = open ? parseFloat(getComputedStyle(detail).height) : 0;
         detail.style.overflow = 'hidden';
         const animation = detail.animate([{height: `${from}px`}, {height: `${to}px`}], {
             duration: 260, easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'forwards',
@@ -98,23 +355,33 @@
             panelAnimations.delete(detail);
         };
     }
-    function toggleAllPanels(identity) {
-        const card = identity.closest('.ws-card');
-        const buttons = [...card.querySelectorAll('[data-ws-detail]')];
-        const open = buttons.some(button => button.getAttribute('aria-expanded') !== 'true');
+    function toggleCard(button) {
+        const details = document.getElementById(button.getAttribute('aria-controls'));
+        const open = details.hidden;
         closeRemaining();
-        buttons.forEach(button => {
-            setPanelOpen(button, open);
-        });
+        if (open) {
+            details.querySelectorAll('[data-ws-detail]').forEach(panel => {
+                setPanelOpen(panel, panel.hasAttribute('data-ws-default-open'), false);
+            });
+        }
+        details.hidden = !open;
+        button.setAttribute('aria-expanded', String(open));
+        if (open) {
+            const card = button.closest('.ws-card');
+            loadCardPanels(card, 'processes');
+            details.querySelectorAll('[data-ws-loaded]').forEach(restoreDetailScroll);
+        }
         remember();
     }
 
     function snapshot() {
         const detailScroll = {};
-        const openPanels = [...cards.querySelectorAll('[data-ws-detail][aria-expanded="true"]')]
-            .map(button => document.getElementById(button.dataset.wsDetail)).filter(Boolean);
+        const openPanels = [...cards.querySelectorAll('.ws-card-toggle[aria-expanded="true"], .ws-halves:not([hidden]) [data-ws-detail][aria-expanded="true"]')]
+            .map(button => document.getElementById(button.getAttribute('aria-controls'))).filter(Boolean);
         openPanels.forEach(element => {
-            detailScroll[element.id] = {top: element.scrollTop, left: element.scrollLeft};
+            if (element.classList.contains('ws-detail')) {
+                detailScroll[element.id] = savedDetailScroll[element.id] ?? {top: element.scrollTop, left: element.scrollLeft};
+            }
         });
         return {
             filters: Object.fromEntries(new FormData(form)),
@@ -153,7 +420,7 @@
         return url.toString();
     }
     function nearEnd() {
-        return sentinel.getBoundingClientRect().top <= scroll.getBoundingClientRect().bottom + 240;
+        return sentinel.getBoundingClientRect().top <= scroll.getBoundingClientRect().bottom + Math.max(240, scroll.clientHeight);
     }
     function maybeLoad() {
         if (!restoring && next && !loading && !failed && nearEnd()) load(next, false);
@@ -163,18 +430,28 @@
         closeRemaining();
         loading = true;
         const version = generation;
-        controller = new AbortController();
+        const request = new AbortController();
+        controller = request;
         showLoading();
         retry.classList.add('d-none');
         scroll.setAttribute('aria-busy', 'true');
         try {
-            const response = await fetch(url, {headers: {'Accept': 'application/json'}, signal: controller.signal});
+            if (replace && pendingEcdSaves.size) await Promise.all(pendingEcdSaves);
+            if (version !== generation) return;
+            const response = await fetch(url, {headers: {'Accept': 'application/json'}, signal: request.signal});
             if (!response.ok) throw new Error('Unable to load workorders.');
             const data = await response.json();
             if (version !== generation) return;
-            if (replace) { destroyCalendars(); cards.innerHTML = data.html; }
-            else cards.insertAdjacentHTML('beforeend', data.html);
-            initCalendars();
+            if (replace) {
+                savedDetailScroll = {};
+                activeEcdPicker = pressedEcdPicker = null;
+                cards.querySelectorAll('.ws-ecd-input[data-project-date]').forEach(input => input._projectDatePicker?.destroy());
+                ecdTooltips?.destroy();
+                cards.innerHTML = data.html;
+                ecdTooltips = initEcdTooltips();
+                scroll.scrollTop = 0;
+                remember();
+            } else cards.insertAdjacentHTML('beforeend', data.html);
             appended = !replace;
             total.textContent = data.total;
             next = data.next;
@@ -201,13 +478,7 @@
         failed = null;
         next = null;
         retry.classList.add('d-none');
-        destroyCalendars();
-        cards.replaceChildren();
-        appended = false;
-        total.textContent = '…';
         showLoading();
-        scroll.scrollTop = 0;
-        remember();
         timer = setTimeout(() => load(filterUrl(), true), delay);
     }
     window.jQuery('#wsCustomer').select2({
@@ -216,98 +487,86 @@
         window.jQuery('.select2-container--open .select2-dropdown').addClass('ws-customer-dropdown');
     }).on('change', () => refresh());
     document.getElementById('wsWorkorder').addEventListener('input', () => refresh(300));
+    sortBoxes.forEach(box => box.addEventListener('change', () => {
+        if (box.checked) sortBoxes.forEach(other => { if (other !== box) other.checked = false; });
+        refresh();
+    }));
     const statusBoxes = [...form.querySelectorAll('[data-ws-status]')];
     statusBoxes.forEach(box => box.addEventListener('change', () => {
         document.getElementById('wsState').value = statusBoxes.filter(item => item.checked).map(item => item.dataset.wsStatus).join(',') || 'all';
         refresh();
     }));
     form.addEventListener('submit', event => { event.preventDefault(); refresh(); });
+    cards.addEventListener('pointerdown', event => {
+        if (event.target.closest('[data-ws-clear-ecd]')) event.preventDefault();
+    });
     cards.addEventListener('click', event => {
-        const calendarButton = event.target.closest('[data-ws-calendar]');
-        if (calendarButton) {
-            initCalendars();
-            const input = calendarButton.closest('form').querySelector('.ws-ecd-input');
-            if (input._flatpickr) input._flatpickr.open();
-            else calendarButton.closest('form').querySelector('.ws-ecd-message').textContent = 'Calendar unavailable. Enter dd/Mmm/yyyy.';
+        const editor = event.target.closest('.ws-ecd-form');
+        if (editor) {
+            if (event.target.matches('.ws-ecd-input')) openEcdCalendar(event.target);
+            else if (event.target.closest('[data-ws-clear-ecd]')) saveCompletionDate(editor, null);
+            else if (dismissingEcd && event.target.closest('label')?.control === activeEcdPicker?.input) event.preventDefault();
+            return;
+        }
+        const roButton = event.target.closest('[data-ws-ro]');
+        if (roButton) {
+            closeRemaining();
+            openRo(roButton);
+            return;
+        }
+        if (event.target.closest('[data-ws-panel-retry]')) {
+            const panel = event.target.closest('[data-ws-panel]');
+            panel.previousElementSibling.focus({preventScroll:true});
+            loadCardPanels(panel.closest('.ws-card'), panel.dataset.wsPanel);
             return;
         }
         const remainingButton = event.target.closest('[data-ws-remaining]');
         if (remainingButton) {
-            openRemaining(remainingButton);
+            if (remainingButton.hasAttribute('data-ws-forecast') && !forecastResults.has(remainingButton)) calculateForecast(remainingButton);
+            else openRemaining(remainingButton);
             return;
         }
         const identity = event.target.closest('.ws-identity');
         if (identity) {
-            if (!event.target.closest('a,button,input,select,textarea,label,form') && !window.getSelection()?.toString()) toggleAllPanels(identity);
+            if (dismissingEcd) return;
+            const toggle = identity.querySelector('.ws-card-toggle');
+            if (toggle && (toggle.contains(event.target) || (!event.target.closest('a,button') && !window.getSelection()?.toString()))) {
+                toggleCard(toggle);
+            }
             return;
         }
         const button = event.target.closest('[data-ws-detail]');
-        if (!button) return;
+        if (!button || dismissingEcd) return;
         const detail = document.getElementById(button.dataset.wsDetail);
         if (!detail) return;
         const open = button.getAttribute('aria-expanded') !== 'true';
         closeRemaining();
         setPanelOpen(button, open);
+        if (open && detail.hasAttribute('data-ws-panel')) {
+            loadCardPanels(button.closest('.ws-card'), detail.dataset.wsPanel);
+            if (detail.hasAttribute('data-ws-loaded')) restoreDetailScroll(detail);
+        }
         remember();
     });
-    cards.addEventListener('keydown', event => {
-        if (event.target.matches('.ws-identity') && ['Enter',' '].includes(event.key)) {
-            event.preventDefault(); toggleAllPanels(event.target);
-        }
-    });
-    async function saveCompletionDate(input) {
-        const editor = input.closest('.ws-ecd-form');
-        if (!editor || editor.dataset.saving === 'true') return;
-        const message = editor.querySelector('.ws-ecd-message');
-        const value = input.value.trim();
-        if (!value) {
-            input.value = input.dataset.saved || '';
-            input._flatpickr?.setDate(input.value, false, 'd/M/Y');
-            return;
-        }
-        if (value === input.dataset.saved) return;
-        editor.dataset.saving = 'true';
-        const button = editor.querySelector('[data-ws-calendar]');
-        button.disabled = true;
-        try {
-            input.disabled = true;
-            message.textContent = 'Saving…';
-            const response = await fetch(editor.action, {
-                method:'PATCH', keepalive:true, headers:{'Accept':'application/json', 'Content-Type':'application/json', 'X-CSRF-TOKEN':document.querySelector('meta[name="csrf-token"]').content},
-                body:JSON.stringify({expected_completion_date:value || null})
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.errors?.expected_completion_date?.[0] || data.message || 'Could not save ECD.');
-            input.value = input.dataset.saved = data.date || '';
-            input._flatpickr?.setDate(data.date || '', false, 'd/M/Y');
-            input.classList.remove('ws-esd-overdue','ws-esd-soon','ws-esd-future');
-            if (data.date) {
-                const [day, month, year] = data.date.split('/');
-                const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-                const date = new Date(Number(year),months.indexOf(month),Number(day));
-                const today = new Date(); today.setHours(0,0,0,0);
-                const soon = new Date(today); soon.setDate(soon.getDate()+14);
-                input.classList.add(date<today ? 'ws-esd-overdue' : date<=soon ? 'ws-esd-soon' : 'ws-esd-future');
-            }
-            message.textContent = 'Saved';
-        } catch (error) {
-            input.value = input.dataset.saved || '';
-            input._flatpickr?.setDate(input.value, false, 'd/M/Y');
-            message.textContent = error.message || 'Could not save ECD.';
-        } finally {
-            input.disabled = false;
-            button.disabled = false;
-            delete editor.dataset.saving;
-        }
-    }
-    cards.addEventListener('submit', event => {
-        const editor = event.target.closest('.ws-ecd-form');
-        if (!editor) return;
-        event.preventDefault();
-        saveCompletionDate(editor.querySelector('.ws-ecd-input'));
-    });
     cards.addEventListener('change', event => {
-        if (event.target.matches('.ws-ecd-input') && !event.target._flatpickr) saveCompletionDate(event.target);
+        if (event.target.matches('.ws-ecd-input')) saveCompletionDate(event.target.form);
+    });
+    cards.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || !event.target.matches('.ws-ecd-input')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const input = event.target;
+        if (input.value.trim() === input.dataset.saved && !input._projectDatePicker?.isOpen) {
+            openEcdCalendar(input);
+        } else {
+            saveCompletionDate(input.form, input.value.trim() || null);
+            input._projectDatePicker?.close();
+        }
+    }, true);
+    cards.addEventListener('submit', event => {
+        if (!event.target.matches('.ws-ecd-form')) return;
+        event.preventDefault();
+        saveCompletionDate(event.target);
     });
     cards.addEventListener('scroll', remember, true);
     // Wait for the latest write before navigating, including an immediately opened WO.
@@ -316,18 +575,17 @@
         if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target === '_blank') return;
         const url = new URL(link.href, location.href);
         if (url.origin !== location.origin || url.pathname === location.pathname && url.hash) return;
-        if (!dirty && !saving && !pendingSave) return;
+        if (!dirty && !saving && !pendingSave && !pendingEcdSaves.size) return;
         event.preventDefault();
-        await flushState();
+        await Promise.all([flushState(), ...pendingEcdSaves]);
         location.assign(link.href);
     });
     window.addEventListener('pagehide', flushState);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flushState(); });
     retry.addEventListener('click', () => { if (failed) load(failed.url, failed.replace); });
     sentinel.textContent = next ? '' : (cards.querySelector('.ws-card') ? 'All matching workorders loaded' : '');
-    Object.entries(initial.detailScroll || {}).forEach(([id, position]) => {
-        const detail = document.getElementById(id);
-        if (detail && cards.contains(detail)) { detail.scrollTop = position.top || 0; detail.scrollLeft = position.left || 0; }
+    cards.querySelectorAll('.ws-card-toggle[aria-expanded="true"]').forEach(button => {
+        loadCardPanels(button.closest('.ws-card'), 'processes');
     });
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     scroll.scrollTop = 0;
@@ -342,7 +600,7 @@
         previousLeft = scrollLeft;
     }, {passive:true});
 
-    // A downward gesture can request the next page even when all eight cards fit.
+    // A downward gesture can request the next page even when the current cards fit.
     function loadAtBottom(event) {
         if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1
             && !event.target.closest('.ws-detail')) maybeLoad();
@@ -367,7 +625,6 @@
         if (appended) location.reload();
         else scroll.scrollTop = 0;
     });
-    initCalendars();
     document.querySelector('.wo-status').classList.remove('ws-restoring');
     requestAnimationFrame(() => { restoring = false; });
 })();

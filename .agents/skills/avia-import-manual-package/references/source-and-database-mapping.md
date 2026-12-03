@@ -120,3 +120,10 @@ The saved production SSH identity is diagnostic/read-only. Allowed production co
 
 Use `scripts/snapshot_manual.php` to serialize only the target manual's component and SB fields needed for reconciliation. Feed that snapshot to `scripts/analyze_sources.php --target-json=...`. Never copy `.env`, connection credentials, tokens, or unrelated rows into the snapshot.
 
+## Landing-gear side codes
+
+The main component shown in a manual's Components tab is a `units` row; individual Parts are `components` rows. Assign confirmed left/right applicability to `units.eff_code` and `components.eff_code` using exactly `L` and `R`. For Parts applicable to both sides, leave `eff_code` empty (use the schema/application empty representation, normally NULL). Do not store `L/R`, `LR`, `LH`, `RH` or raw IPL applicability lists as the new side value.
+
+Determine the side from reviewed PDF LH/RH designations and applicability to known left/right parent configurations. Follow explicit parent applicability for internal details. Keep the original PDF EFF tokens in audit evidence separately. Blank or unclear applicability is not proof of a side: resolve it through the source or ask about a real ambiguity. Do not infer a side from a workbook filename, membership in an LH/RH package, or a dash-number parity convention from another manual. The odd/even final-dash rule approved for 32-10-01 ELEB is manual-specific unless independently established elsewhere.
+
+Guard updates by the existing ID/P/N, preserve Units/Parts IDs and WO/history links, and limit side changes to reviewed rows. Verify both resulting WO views: a left Unit sees L and common Parts; a right Unit sees R and common Parts, including the linked-manual scope. A database value check alone does not establish that the deployed WO filter works.

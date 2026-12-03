@@ -16,7 +16,7 @@ class WorkorderPartScopeTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
-    public function test_new_workorder_copies_unit_scope_as_an_unchanging_snapshot(): void
+    public function test_new_workorder_defaults_to_complete_unit_and_keeps_any_explicit_part_scope(): void
     {
         $manual = $this->createManual();
         $component = $this->createComponent($manual, [
@@ -29,7 +29,15 @@ class WorkorderPartScopeTest extends TestCase
             'default_scope_component_id' => $component->id,
         ]);
 
-        $workorder = $this->createWorkorder(['unit_id' => $unit->id]);
+        $complete = $this->createWorkorder(['unit_id' => $unit->id]);
+        $this->assertSame(Unit::SCOPE_FULL_UNIT, $complete->scope_type);
+        $this->assertNull($complete->scope_component_id);
+
+        $workorder = $this->createWorkorder([
+            'unit_id' => $unit->id,
+            'scope_type' => Unit::SCOPE_COMPONENT,
+            'scope_component_id' => $component->id,
+        ]);
 
         $this->assertSame(Unit::SCOPE_COMPONENT, $workorder->scope_type);
         $this->assertSame($component->id, (int) $workorder->scope_component_id);
@@ -90,7 +98,7 @@ class WorkorderPartScopeTest extends TestCase
         $this->assertSame($component->id, (int) $unit->fresh()->default_scope_component_id);
     }
 
-    public function test_changing_workorder_unit_copies_the_new_unit_default_scope(): void
+    public function test_changing_workorder_unit_defaults_to_complete_unit(): void
     {
         $manual = $this->createManual();
         $component = $this->createComponent($manual, [
@@ -110,8 +118,8 @@ class WorkorderPartScopeTest extends TestCase
         $workorder->update(['unit_id' => $partUnit->id]);
         $workorder->refresh();
 
-        $this->assertSame(Unit::SCOPE_COMPONENT, $workorder->scope_type);
-        $this->assertSame($component->id, (int) $workorder->scope_component_id);
+        $this->assertSame(Unit::SCOPE_FULL_UNIT, $workorder->scope_type);
+        $this->assertNull($workorder->scope_component_id);
         $this->assertSame([], $workorder->not_used_manual_ids);
     }
 
@@ -141,6 +149,8 @@ class WorkorderPartScopeTest extends TestCase
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
             'instruction_id' => $this->createInstruction(['name' => 'Repair'])->id,
+            'scope_type' => Unit::SCOPE_COMPONENT,
+            'scope_component_id' => $receivedPin->id,
         ]);
 
         $rows = StdProcess::snapshotComponentsForWorkorder($workorder, StdProcess::STD_NDT);
@@ -250,7 +260,11 @@ class WorkorderPartScopeTest extends TestCase
             'default_scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
             'default_scope_part_group_option_id' => $option->id,
         ]);
-        $workorder = $this->createWorkorder(['unit_id' => $unit->id]);
+        $workorder = $this->createWorkorder([
+            'unit_id' => $unit->id,
+            'scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
+            'scope_part_group_option_id' => $option->id,
+        ]);
         $resolver = app(WorkorderPartScopeResolver::class);
 
         $this->assertSame([

@@ -20,6 +20,9 @@
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
     let cardData = null;
+    let addingRows = false;
+    let actionPending = false;
+    const pendingRowChanges = new Set();
     let recognitionTarget = null;
     let photoShouldRecognize = true;
     let localPreviewUrl = null;
@@ -27,7 +30,7 @@
     let pendingRecognitionFile = null;
     let photoRequest = 0;
     const draftScope = 'mobile.log-card.draft';
-    const draftKey = `wo:${app.dataset.workorderId}`;
+    let draftKey = `wo:${app.dataset.workorderId}`;
     let draftReady = false;
     let draftTimer = null;
     let draftValue = null;
@@ -110,6 +113,8 @@
     }
 
     async function loadCard() {
+        addingRows = false;
+        draftReady = false;
         setBusy(true);
         try {
             const response = await request(app.dataset.dataUrl);
@@ -182,7 +187,8 @@
             </article>`;
         }).join('');
 
-        content.innerHTML = rows || '<div class="alert alert-secondary mt-2">This Log Card has no component rows.</div>';
+        content.innerHTML = `${data.read_only ? '' : '<button type="button" class="btn btn-outline-info w-100 my-2" data-update-log-card>Update Log Card</button>'}
+            ${rows || '<div class="alert alert-secondary mt-2">This Log Card has no component rows.</div>'}`;
     }
 
     function payloadAttr(value) {
@@ -241,7 +247,6 @@
     }
 
     function renderDraftChoices(choices, key, manual, disabled, separate = false) {
-        choices = choices.filter(choice => !choice.is_assy_part && choice.choice_kind !== 'assy');
         if (!choices.length) return '';
         const names = choices.map(choice => (choice.name || '').replace(/\s+(LH|RH)$/i, '').trim());
         const heading = names.length && names.every(name => name.toLowerCase() === names[0].toLowerCase())
@@ -315,18 +320,21 @@
 
     async function renderCreateCard() {
         draftReady = false;
-        const firstResponse = await request(app.dataset.templateUrl);
+        draftKey = `wo:${app.dataset.workorderId}${addingRows ? ':add' : ''}`;
+        const templateUrl = app.dataset.templateUrl + (addingRows
+            ? `${app.dataset.templateUrl.includes('?') ? '&' : '?'}append_only=1` : '');
+        const firstResponse = await request(templateUrl);
         const first = firstResponse.data;
         const manuals = first.available_manuals || (first.manual ? [first.manual] : []);
         const templateResponses = await Promise.all(manuals.map(manual => {
             if (Number(manual.id) === Number(first.manual?.id)) return Promise.resolve(first);
-            const separator = app.dataset.templateUrl.includes('?') ? '&' : '?';
-            return request(`${app.dataset.templateUrl}${separator}manual_id=${encodeURIComponent(manual.id)}`).then(result => result.data);
+            const separator = templateUrl.includes('?') ? '&' : '?';
+            return request(`${templateUrl}${separator}manual_id=${encodeURIComponent(manual.id)}`).then(result => result.data);
         }));
 
         const readOnly = templateResponses.some(template => template.read_only);
         if (readOnly) setStatus(templateResponses.find(template => template.read_only)?.read_only_message || 'Log Card is read only.', 'warning');
-        else setStatus('');
+        else setStatus(addingRows ? 'Select additional parts. Existing Log Card rows will be kept.' : '');
 
         const sections = templateResponses.map(template => {
             const manual = template.manual || { id: '', label: 'Manual' };
@@ -345,10 +353,47 @@
         }).join('');
 
         const settings = await request(`${app.dataset.draftSettingsUrl}?scope=${encodeURIComponent(draftScope)}`);
-        content.innerHTML = `${sections}
-            ${readOnly || !sections ? '' : '<button type="button" class="btn btn-success w-100 mb-3" data-create-log-card><i class="bi bi-card-checklist me-1"></i>Create Log Card</button>'}`;
+        content.innerHTML = `${addingRows ? '<button type="button" class="btn btn-outline-secondary w-100 my-2" data-cancel-log-card>Cancel</button>' : ''}
+            ${sections || '<div class="alert alert-secondary">No additional parts are available for this Log Card.</div>'}
+            ${readOnly || !sections ? '' : `<button type="button" class="btn btn-success w-100 mb-3" data-create-log-card><i class="bi bi-card-checklist me-1"></i>${addingRows ? 'Save Log Card' : 'Create Log Card'}</button>`}`;
         restoreDraft(settings.settings?.[draftKey]);
         draftReady = !readOnly;
+        content.scrollTop = 0;
+    }
+
+    async function enterUpdateMode() {
+        if (actionPending || cardData?.read_only) return;
+        actionPending = true;
+        setBusy(true);
+        try {
+            await Promise.all(pendingRowChanges);
+            await flushDraft();
+            // Refresh permissions and saved data after any inline changes.
+            cardData = (await request(app.dataset.dataUrl)).data;
+            if (cardData.read_only) return renderSavedCard(cardData);
+            addingRows = true;
+            await renderCreateCard();
+        } catch (error) {
+            addingRows = false;
+            renderSavedCard(cardData);
+            notify(error.message, 'error');
+        } finally {
+            actionPending = false;
+            setBusy(false);
+        }
+    }
+
+    async function cancelUpdateMode() {
+        if (actionPending) return;
+        actionPending = true;
+        try {
+            await flushDraft();
+            await loadCard();
+        } catch (error) {
+            notify(error.message, 'error');
+        } finally {
+            actionPending = false;
+        }
     }
 
     function decodePayload(value) {
@@ -358,13 +403,15 @@
     function draftRowPayload(card) {
         const choice = selectedDraftChoice(card);
         if (!choice) throw new Error('Select a part variant for each included row.');
+        const isAssyChoice = choice.choice_kind === 'assy';
         const row = {
             component_id: Number(choice.component_id), manual_id: Number(card.dataset.manualId), included: '1',
             serial_number: card.querySelector('.draft-serial')?.value?.trim() || '', ipl_group: card.dataset.groupKey || '',
-            // Bare hardware is an explicit choice: do not restore an automatic
-            // parent ASSY (including legacy assemblies) on the server or in print.
-            manual_part_group_choice: 'component', manual_part_group_id: null,
-            assy_option_id: null, assy_selection_explicit: '1',
+            manual_part_group_choice: isAssyChoice ? 'assy' : 'component',
+            manual_part_group_id: isAssyChoice ? Number(choice.manual_part_group_id) : null,
+            manual_part_group_option_id: isAssyChoice ? Number(choice.manual_part_group_option_id) : null,
+            // Selecting an individual component leaves its parent ASSY explicitly empty.
+            assy_option_id: null, assy_selection_explicit: isAssyChoice ? '0' : '1',
         };
         if (card.dataset.draftKind === 'separate') {
             row.unit_index = Number(choice.unit_index || 0) || null;
@@ -374,6 +421,7 @@
     }
 
     async function createLogCard() {
+        if (actionPending) return;
         const included = Array.from(content.querySelectorAll('[data-draft-kind]')).filter(draftIncluded);
         const missing = included.find(card => !selectedDraftChoice(card));
         if (missing) {
@@ -387,23 +435,27 @@
             return;
         }
 
-        if (!await confirmChange(`Create this Log Card with ${rows.length} row(s)?`, {
-            title: 'Create Log Card',
-            okText: 'Create',
-        })) return;
-
-        setBusy(true);
+        actionPending = true;
         try {
-            await request(app.dataset.storeUrl, 'POST', { rows });
+            if (!await confirmChange(addingRows
+                ? `Add ${rows.length} row(s) to this Log Card? Existing rows will be kept.`
+                : `Create this Log Card with ${rows.length} row(s)?`, {
+                title: addingRows ? 'Update Log Card' : 'Create Log Card',
+                okText: addingRows ? 'Save' : 'Create',
+            })) return;
+            setBusy(true);
+            await request(addingRows ? app.dataset.updateUrl : app.dataset.storeUrl,
+                addingRows ? 'PUT' : 'POST', { rows, ...(addingRows ? { append_only: true } : {}) });
             draftReady = false;
             draftValue = null;
             draftDirty = true;
             await flushDraft().catch(() => notify('Log Card is saved, but its temporary draft could not be cleared.', 'warning'));
-            notify('Log Card created.', 'success');
+            notify(addingRows ? 'Log Card updated.' : 'Log Card created.', 'success');
             await loadCard();
         } catch (error) {
             notify(error.message, 'error');
         } finally {
+            actionPending = false;
             setBusy(false);
         }
     }
@@ -723,6 +775,8 @@
     }
 
     content.addEventListener('click', event => {
+        if (event.target.closest('[data-update-log-card]')) return void enterUpdateMode();
+        if (event.target.closest('[data-cancel-log-card]')) return void cancelUpdateMode();
         const option = event.target.closest('.draft-component');
         if (option && !option.disabled) {
             const card = option.closest('[data-draft-kind]');
@@ -752,8 +806,12 @@
 
     content.addEventListener('change', event => {
         const control = event.target;
-        if (control.matches('[data-row-variant]')) return void changeVariant(control);
-        if (control.matches('[data-row-field]')) return void saveRowField(control);
+        const change = control.matches('[data-row-variant]') ? changeVariant(control)
+            : (control.matches('[data-row-field]') ? saveRowField(control) : null);
+        if (change) {
+            pendingRowChanges.add(change);
+            change.finally(() => pendingRowChanges.delete(change));
+        }
     });
 
     content.addEventListener('input', event => {

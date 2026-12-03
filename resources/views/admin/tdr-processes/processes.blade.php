@@ -108,11 +108,6 @@
             background-color: rgba(110, 168, 254, 0.24) !important;
         }
 
-        .sortable-table tbody tr.dragging {
-            opacity: 0.5;
-            transform: rotate(5deg);
-            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
-        }
 
         .sortable-table tbody tr.drag-over {
             border-top: 3px solid #007bff;
@@ -498,9 +493,22 @@
                             @php
                                 // Определяем ID для EC (один раз в начале)
                                 $ecProcessNameId = \App\Models\ProcessName::whereIdentityName('EC')->value('id');
+                                $travelerGroupsRendered = [];
                             @endphp
                             @foreach($tdrProcesses as $processes)
                                 @if($processes->tdrs_id == $current_tdr->id)
+                                    @if($processes->in_traveler)
+                                        @php $travelerGroup = (int) ($processes->traveler_group ?: 1); @endphp
+                                        @if(empty($travelerGroupsRendered[$travelerGroup]))
+                                            @php
+                                                $travelerGroupsRendered[$travelerGroup] = true;
+                                                $tdrProcessRow = $processes;
+                                                $travelerMembers = $tdrProcesses->filter(fn ($p) => $p->in_traveler && (int) ($p->traveler_group ?: 1) === $travelerGroup);
+                                            @endphp
+                                            @include('admin.tdr-processes.partials.processes-traveler-rows')
+                                        @endif
+                                        @continue
+                                    @endif
                                     @php
                                         // Декодируем JSON-поле processes
                                         $processData = \App\Models\TdrProcess::normalizeStoredProcessIds($processes->processes);
@@ -590,7 +598,7 @@
                                             <td class="text-center">
                                                 {{$processes->notes ?? ''}}
                                             </td>
-                                            <td class="text-center">
+                                            <td data-process-no-drag class="text-center">
                                                 @if($isEcEditable)
                                                     {{-- Активные кнопки, когда EC единственный процесс --}}
                                                     <a href="{{ route('tdr-processes.edit', ['tdr_process' => $processes->id]) }}"
@@ -624,7 +632,7 @@
 {{--                                                    {{__('Delete')}}--}}
 {{--                                                </button>--}}
                                             </td>
-                                            <td class="text-center">
+                                            <td data-process-no-drag class="text-center">
                                                 <div class="d-flex gap-2 justify-content-center">
 {{--                                                    <select class="form-select form-select-sm vendor-select disabled" --}}
 {{--                                                            disabled--}}
@@ -671,7 +679,7 @@
                                             <td class="text-center">
                                                 {{$processes->notes ?? ''}}
                                             </td>
-                                            <td class="text-center">
+                                            <td data-process-no-drag class="text-center">
                                                 <a href="{{ route('tdr-processes.edit', ['tdr_process' => $processes->id]) }}"
                                                    class="btn btn-outline-primary btn-sm me-2">
                                                     <i class="bi bi-pencil-square" title=" Process Edit"></i>
@@ -685,7 +693,7 @@
                                                     </button>
                                                 </form>
                                             </td>
-                                            <td class="text-center">
+                                            <td data-process-no-drag class="text-center">
                                                 @if($canPrintForm)
                                                     <div class="d-flex gap-2 justify-content-center">
                                                         <select class="form-select form-select-sm vendor-select"
@@ -728,7 +736,7 @@
                                                     <td class="text-center">
                                                         {{$processes->notes ?? ''}}
                                                     </td>
-                                                    <td class="text-center">
+                                                    <td data-process-no-drag class="text-center">
 {{--                                                        <a href="{{ route('tdr-processes.edit', ['tdr_process' =>--}}
 {{--                                                        $processes->id]) }}" class="btn btn-sm btn-outline-primary">{{__('Edit')}}</a>--}}
                                                         <a href="{{ route('tdr-processes.edit', ['tdr_process' =>
@@ -753,7 +761,7 @@
 {{--                                                            </button>--}}
                                                         </form>
                                                     </td>
-                                                    <td class="text-center">
+                                                    <td data-process-no-drag class="text-center">
                                                         @if($canPrintForm)
                                                             <div class="d-flex gap-2 justify-content-center">
                                                                 <select class="form-select form-select-sm vendor-select"
@@ -981,6 +989,7 @@
         </div>
     </div>
 
+    <link rel="stylesheet" href="{{ asset('css/tdr-process-sort.css') }}?v={{ filemtime(public_path('css/tdr-process-sort.css')) }}">
     <!-- Подключение библиотеки SortableJS -->
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
 

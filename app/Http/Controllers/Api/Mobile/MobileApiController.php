@@ -27,6 +27,7 @@ use App\Models\ProcessName;
 use App\Models\Task;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
+use App\Models\WorkorderStdProcess;
 use App\Models\Team;
 use App\Models\Unit;
 use App\Models\User;
@@ -279,6 +280,7 @@ class MobileApiController extends Controller
     {
         $data = $request->validate([
             'manual_id' => ['nullable', 'integer', 'exists:manuals,id'],
+            'append_only' => ['nullable', 'boolean'],
         ]);
         $workorder = $this->findWorkorder($workorderId, ['unit.manual']);
         $access = app(LogCardTdrAccessService::class)->forWorkorder($workorder, $request->user());
@@ -406,6 +408,20 @@ class MobileApiController extends Controller
             }
         }
 
+        if ($request->boolean('append_only')) {
+            $stored = $this->decodeMobileLogCardRows(LogCard::where('workorder_id', $workorder->id)->first());
+            $storedIds = collect($stored)->pluck('component_id')->filter()->map(fn ($id) => (int) $id);
+            // A saved variant occupies its entire picker group, including excluded
+            // rows. Quantity instances are independent and use their unit index.
+            $assyGroups = $assyGroups->reject(fn ($group) => collect($group['choices'])
+                ->contains(fn ($choice) => $storedIds->contains((int) $choice['component_id'])))->values();
+            $groups = $groups->reject(fn ($group) => collect($group['variants'])
+                ->contains(fn ($choice) => $storedIds->contains((int) $choice['component_id'])))->values();
+            $separate = $separate->reject(fn ($choice) => collect($stored)->contains(fn ($row) =>
+                (int) ($row['component_id'] ?? 0) === (int) $choice['component_id']
+                && (int) ($row['unit_index'] ?? 0) === (int) $choice['unit_index']))->values();
+        }
+
         return $this->ok([
             'exists' => $exists,
             'read_only' => (bool) ($access['read_only'] ?? false),
@@ -438,13 +454,15 @@ class MobileApiController extends Controller
         return $this->persistMobileLogCard($request, $workorder, null);
     }
 
-    /** Full replacement of the selected rows, matching desktop Update Log Card. */
+    /** Full replacement for API clients, or additive mobile picker update. */
     public function updateLogCard(Request $request, int $workorderId): JsonResponse
     {
         $workorder = $this->findWorkorder($workorderId, ['unit.manual']);
-        $logCard = LogCard::query()->where('workorder_id', $workorder->id)->firstOrFail();
+        return DB::transaction(function () use ($request, $workorder) {
+            $logCard = LogCard::query()->where('workorder_id', $workorder->id)->lockForUpdate()->firstOrFail();
 
-        return $this->persistMobileLogCard($request, $workorder, $logCard);
+            return $this->persistMobileLogCard($request, $workorder, $logCard);
+        });
     }
 
     public function updateLogCardRow(Request $request, LogCard $logCard, int $row): JsonResponse
@@ -630,6 +648,7 @@ class MobileApiController extends Controller
         abort_if(($access['read_only'] ?? false), 423, $access['message'] ?? 'Log Card editing is locked.');
 
         $data = $request->validate([
+            'append_only' => ['nullable', 'boolean'],
             'rows' => ['required', 'array', 'min:1', 'max:500'],
             'rows.*.component_id' => ['required', 'integer', 'exists:components,id'],
             'rows.*.manual_id' => ['nullable', 'integer', 'exists:manuals,id'],
@@ -649,6 +668,26 @@ class MobileApiController extends Controller
             'rows.*.units_assy' => ['nullable', 'string', 'max:100'],
         ]);
         $rows = $this->buildMobileLogCardRows($data['rows'], $workorder, $logCard);
+        if ($logCard && $request->boolean('append_only')) {
+            $this->validateMobileLogCardAdditions($request, $workorder, $rows);
+            $stored = json_decode((string) $logCard->component_data, true) ?: [];
+            foreach (collect($rows)->where('row_type', '!=', 'manual')->groupBy('manual_id') as $manualId => $additions) {
+                $lastIndex = null;
+                foreach ($stored as $index => $row) {
+                    if ((int) ($row['manual_id'] ?? 0) === (int) $manualId) $lastIndex = $index;
+                }
+                if ($lastIndex === null) {
+                    $stored[] = collect($rows)->first(fn ($row) => ($row['row_type'] ?? '') === 'manual'
+                        && (int) $row['manual_id'] === (int) $manualId);
+                    array_push($stored, ...$additions->all());
+                } else {
+                    array_splice($stored, $lastIndex + 1, 0, $additions->all());
+                }
+            }
+            $rows = $stored;
+            abort_if(collect($rows)->where('row_type', '!=', 'manual')->count() > 500, 422,
+                'Log Card may not contain more than 500 component rows.');
+        }
 
         $inner = Request::create('', $logCard ? 'PUT' : 'POST', [
             'workorder_id' => $workorder->id,
@@ -677,6 +716,33 @@ class MobileApiController extends Controller
             'log_card_id' => (int) $saved->id,
             'rows_count' => collect($rows)->where('row_type', '!=', 'manual')->count(),
         ], [], $logCard ? 'Log Card updated.' : 'Log Card created.');
+    }
+
+    /** Validate against a fresh picker while holding the saved card lock. */
+    private function validateMobileLogCardAdditions(Request $request, Workorder $workorder, array $rows): void
+    {
+        foreach (collect($rows)->where('row_type', '!=', 'manual')->groupBy('manual_id') as $manualId => $additions) {
+            $templateRequest = Request::create('', 'GET', ['manual_id' => $manualId, 'append_only' => true]);
+            $templateRequest->setUserResolver(fn () => $request->user());
+            $template = $this->logCardTemplate($templateRequest, $workorder->id)->getData(true)['data'];
+            $slots = [];
+            foreach (array_merge($template['assy_groups'], $template['groups']) as $index => $group) {
+                foreach ($group['choices'] ?? $group['variants'] as $choice) {
+                    $slots[$choice['component_id'].':0'] = 'group:'.$index;
+                }
+            }
+            foreach ($template['separate'] as $choice) {
+                $key = $choice['component_id'].':'.$choice['unit_index'];
+                $slots[$key] = 'unit:'.$key;
+            }
+            $used = [];
+            foreach ($additions as $row) {
+                $slot = $slots[$row['component_id'].':'.(int) ($row['unit_index'] ?? 0)] ?? null;
+                abort_if($slot === null || isset($used[$slot]), 422,
+                    'A selected part is already in the Log Card or is no longer available. Cancel and reopen Update Log Card.');
+                $used[$slot] = true;
+            }
+        }
     }
 
     /** @param list<array<string, mixed>> $inputRows */
@@ -1824,7 +1890,14 @@ class MobileApiController extends Controller
 
         $source = (string) $request->input('source', '');
         if ($source === 'paint') {
-            $request->merge(['from_paint_index' => 1]);
+            $paintWorkorderId = $request->integer('paint_workorder_id');
+            if (! $paintWorkorderId) {
+                $ambiguousProcessId = WorkorderStdProcess::query()
+                    ->whereKey($tdrProcess->id)->where('std_type', 'paint')->exists();
+                abort_if($ambiguousProcessId, 422, 'This Paint process ID is ambiguous. Reload Paint and try again.');
+                $paintWorkorderId = (int) $tdrProcess->tdr->workorder_id;
+            }
+            $request->merge(['from_paint_index' => 1, 'paint_workorder_id' => $paintWorkorderId]);
         } elseif ($source === 'machining') {
             $request->merge(['from_machining_index' => 1]);
         }
@@ -3005,7 +3078,7 @@ class MobileApiController extends Controller
             'owner' => $isMaster && $workorder->user ? ['id' => $workorder->user->id, 'name' => $workorder->user->selection_name] : null,
             'start_date' => optional($lineStart)?->format('Y-m-d'),
             'finish_date' => optional($lineFinish)?->format('Y-m-d'),
-            'editable_process_id' => $editTp?->id,
+            'editable_process_id' => $editTp instanceof TdrProcess ? $editTp->id : null,
             'closed' => self::mobileMachiningDatePresent($lineStart) && self::mobileMachiningDatePresent($lineFinish),
         ];
     }

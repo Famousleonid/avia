@@ -98,7 +98,7 @@
             <div class="col-4 fs-7 text-end mt-3"><strong>CMM No:</strong></div>
             <div class="col-8 border-all">
                 @foreach($manuals as $manual)
-                    @if($manual->id == $current_wo->unit->manual_id)
+                    @if($manual->id == ($manual_id ?? $current_wo->unit->manual_id))
                         <h6 class="text-center mt-3"><strong>{{ format_cmm_number($manual->number) }}</strong></h6>
                     @endif
                 @endforeach

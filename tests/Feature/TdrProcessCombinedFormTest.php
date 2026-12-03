@@ -397,6 +397,41 @@ class TdrProcessCombinedFormTest extends TestCase
         $this->assertSame([$first->id], $standalone->fresh()->processes);
     }
 
+    public function test_description_limit_accepts_500_and_rejects_501_on_create_and_update(): void
+    {
+        [$admin, $tdr, $name] = $this->createFormContext();
+        $spec = Process::create(['process_names_id' => $name->id, 'process' => 'Description boundary']);
+        ManualProcess::create(['manual_id' => $tdr->workorder->unit->manual_id, 'processes_id' => $spec->id]);
+        $text = str_repeat('Ж', 500);
+        $data = ['process_names_id' => $name->id, 'processes' => [$spec->id],
+            'description' => $text, 'specification_descriptions' => [$spec->id => $text]];
+        $this->actingAs($admin)->postJson(route('tdr-processes.store'), [
+            'tdrs_id' => $tdr->id, 'processes' => [$data],
+        ])->assertSuccessful();
+        $row = $tdr->tdrProcesses()->sole();
+        $this->assertSame($text, $row->description);
+        $this->assertSame($text, $row->descriptionForSpecification($spec->id));
+        $changed = str_repeat('Я', 500);
+        $payload = ['tdrs_id' => $tdr->id,
+            'processes' => [['process_names_id' => $name->id, 'process' => [$spec->id]]],
+            'description' => $changed, 'specification_descriptions' => [$spec->id => $changed]];
+        $this->putJson(route('tdr-processes.update', $row->id), $payload)->assertSuccessful();
+        $this->assertSame($changed, $row->fresh()->description);
+        $this->assertSame($changed, $row->fresh()->descriptionForSpecification($spec->id));
+        foreach (['description', 'specification_descriptions'] as $field) {
+            $tooLong = $field === 'description' ? $text.'X' : [$spec->id => $text.'X'];
+            $invalidCreate = array_replace($data, [$field => $tooLong]);
+            $this->postJson(route('tdr-processes.store'), [
+                'tdrs_id' => $tdr->id, 'processes' => [$invalidCreate],
+            ])->assertUnprocessable();
+            $this->putJson(route('tdr-processes.update', $row->id), array_replace($payload, [$field => $tooLong]))
+                ->assertUnprocessable();
+        }
+        $this->assertSame(1, $tdr->tdrProcesses()->count());
+        $this->assertSame($changed, $row->fresh()->description);
+        $this->assertSame($changed, $row->fresh()->descriptionForSpecification($spec->id));
+    }
+
     private function createFormContext(): array
     {
         $admin = $this->createUserWithRole('Admin');

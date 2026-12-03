@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Models\WorkorderStdProcess;
 
 class PaintFinishAccess
 {
@@ -13,7 +14,10 @@ class PaintFinishAccess
         }
 
         foreach ($processes as $process) {
-            if (strtolower(trim((string) $process->processName?->identityName())) !== 'paint') {
+            $isPaint = $process instanceof WorkorderStdProcess
+                ? $process->std_type === 'paint'
+                : strtolower(trim((string) $process->processName?->identityName())) === 'paint';
+            if (! $isPaint) {
                 continue;
             }
 

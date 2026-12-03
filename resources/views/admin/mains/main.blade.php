@@ -1726,6 +1726,8 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
         <script src="{{ asset('js/mains/archived-tasks.js') }}?v={{ filemtime(public_path('js/mains/archived-tasks.js')) }}" defer></script>
     @endif
 
+    <script src="{{ asset('js/mains/ro-matrix.js') }}?v={{ filemtime(public_path('js/mains/ro-matrix.js')) }}"></script>
+
     {{-- Parts / PO / TDRS / Training --}}
     @include('admin.mains.partials.js.mains-parts-training')
 
@@ -1746,38 +1748,22 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                 let roLoadedAt = 0;
                 let activeTab = 'overview';
                 let tabSelectedByUser = false;
-                let roPopovers = [];
+                let roMatrix = null;
 
                 function hideRoPopovers() {
-                    roPopovers.forEach(instance => instance.hide());
+                    roMatrix?.hide();
                 }
 
                 document.addEventListener('keydown', event => {
                     if (event.key === 'Escape') hideRoPopovers();
                 });
 
-                function initRoPopovers(content) {
-                    roPopovers = Array.from(content.querySelectorAll('.main-ro-number')).map(button =>
-                        tippy(button, {
-                            content: button.nextElementSibling.content.firstElementChild.cloneNode(true),
-                            trigger: 'click', interactive: true, placement: 'auto',
-                            appendTo: () => document.body, theme: 'avia-dark', maxWidth: 280,
-                            aria: { content: 'describedby', expanded: false },
-                            onShow(instance) {
-                                roPopovers.forEach(other => { if (other !== instance) other.hide(); });
-                                button.setAttribute('aria-expanded', 'true');
-                            },
-                            onHide() { button.setAttribute('aria-expanded', 'false'); },
-                        })
-                    );
-                }
-
                 async function loadRoLines() {
                     if (!roPanel || roLoading || Date.now() - roLoadedAt < 30000) return;
                     roLoading = true;
                     const content = roPanel.querySelector('[data-ro-content]');
-                    roPopovers.forEach(instance => instance.destroy());
-                    roPopovers = [];
+                    roMatrix?.destroy();
+                    roMatrix = null;
                     content.setAttribute('aria-busy', 'true');
                     content.innerHTML = '<p class="p-3 text-muted">Loading synchronized RO lines…</p>';
                     try {
@@ -1789,7 +1775,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                         const data = await response.json();
                         if (typeof data.html !== 'string') throw new Error('Invalid RO response');
                         content.innerHTML = data.html;
-                        initRoPopovers(content);
+                        roMatrix = window.initWorkorderRoMatrix(content);
                         roLoadedAt = Date.now();
                     } catch (error) {
                         content.innerHTML = '<p class="p-3 text-danger" role="alert">Could not load RO lines. Reopen the RO tab to retry.</p>';

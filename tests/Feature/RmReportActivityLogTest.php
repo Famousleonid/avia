@@ -47,13 +47,14 @@ class RmReportActivityLogTest extends TestCase
         $this->assertSame(2, $logs()->count());
 
         $this->deleteJson(route('rm_reports.destroy', $id), ['workorder_id' => $wo->id])->assertOk();
-        $log = $logs()->where('event', 'deleted')->sole();
+        $log = $logs()->where('event', 'updated')->latest('id')->firstOrFail();
         $this->assertEquals($editor->id, $log->causer_id);
-        $this->assertStringContainsString('Revised repair', $log->properties->toJson());
-        $this->assertDatabaseMissing('rm_reports', ['id' => $id]);
+        $this->assertNotNull($log->properties['attributes']['archived_at']);
+        $this->assertSame('Revised repair', RmReport::findOrFail($id)->description);
+        $this->assertNotNull(RmReport::findOrFail($id)->archived_at);
     }
 
-    public function test_bulk_deletion_keeps_a_log_for_each_deleted_record(): void
+    public function test_bulk_archive_keeps_a_log_for_each_archived_record(): void
     {
         $admin = $this->createUserWithRole('Admin');
         $wo = $this->createWorkorder(['user_id' => $admin->id]);
@@ -72,9 +73,9 @@ class RmReportActivityLogTest extends TestCase
         ])->assertRedirect();
         foreach ($ids as $id) {
             $log = Activity::where('subject_type', RmReport::class)
-                ->where('subject_id', $id)->where('event', 'deleted')->sole();
+                ->where('subject_id', $id)->where('event', 'updated')->sole();
             $this->assertEquals($admin->id, $log->causer_id);
-            $this->assertDatabaseMissing('rm_reports', ['id' => $id]);
+            $this->assertNotNull(RmReport::findOrFail($id)->archived_at);
         }
     }
 }

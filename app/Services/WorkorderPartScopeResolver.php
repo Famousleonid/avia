@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Component;
 use App\Models\ManualPartGroup;
 use App\Models\ManualPartGroupOption;
-use App\Models\StdProcess;
 use App\Models\Unit;
 use App\Models\Workorder;
 use Illuminate\Support\Collection;
@@ -20,16 +19,6 @@ class WorkorderPartScopeResolver
      */
     public function componentQuantities(Workorder $workorder, ?string $formScope = null): ?array
     {
-        if ($workorder->relationLoaded('unit')
-            && (int) ($workorder->unit?->id ?? 0) !== (int) $workorder->unit_id) {
-            $workorder->unsetRelation('unit');
-        }
-        if ($workorder->relationLoaded('instruction')
-            && (int) ($workorder->instruction?->id ?? 0) !== (int) $workorder->instruction_id) {
-            $workorder->unsetRelation('instruction');
-        }
-        $workorder->loadMissing(['unit', 'instruction:id,name']);
-
         // An incorporated R&M assembly conversion changes the effective BOM
         // without overwriting the received Work Scope kept on the workorder.
         if ($workorder->modified_scope_part_group_option_id) {
@@ -51,8 +40,7 @@ class WorkorderPartScopeResolver
                     app(WorkorderAssyConfiguration::class)->selectedCoverageIds($workorder)
                 )
                 : [],
-            Unit::SCOPE_FULL_UNIT => null,
-            default => $this->legacyComponentQuantities($workorder),
+            default => null,
         };
     }
 
@@ -205,21 +193,7 @@ class WorkorderPartScopeResolver
             );
         }
 
-        if ($workorder->scope_type === null) {
-            $quantities = $this->componentQuantities($workorder);
-            if ($quantities !== null && $quantities !== []) {
-                $component = Component::withTrashed()->find(array_key_first($quantities));
-                if ($component) {
-                    return sprintf(
-                        'Part: %s · IPL %s (legacy)',
-                        trim((string) $component->part_number),
-                        trim((string) $component->ipl_num)
-                    );
-                }
-            }
-        }
-
-        return $workorder->scope_type === null ? 'Complete Unit (legacy)' : 'Complete Unit';
+        return 'Complete Unit';
     }
 
     /** @return array<int, int> */
@@ -290,48 +264,4 @@ class WorkorderPartScopeResolver
         }
     }
 
-    /**
-     * Preserve the old Overhaul P/N inference only for workorders predating
-     * explicit scope snapshots. New workorders always store a scope_type.
-     *
-     * @return array<int, int>|null
-     */
-    private function legacyComponentQuantities(Workorder $workorder): ?array
-    {
-        if (strcasecmp(trim((string) ($workorder->instruction?->name ?? '')), 'Overhaul') !== 0) {
-            return null;
-        }
-
-        $unit = $workorder->unit;
-        $manualId = (int) ($unit?->manual_id ?? 0);
-        $unitPartNumber = $this->normalizePartNumber($unit?->part_number);
-        if (! $unit || $manualId <= 0 || $unitPartNumber === '') {
-            return null;
-        }
-
-        $branchResolver = app(ManualIplBranchRuleResolver::class);
-        $matches = Component::query()
-            ->where('manual_id', $manualId)
-            ->whereNotNull('part_number')
-            ->get(['id', 'manual_id', 'ipl_num', 'part_number', 'eff_code'])
-            ->filter(function (Component $component) use ($unit, $manualId, $unitPartNumber, $branchResolver): bool {
-                return $this->normalizePartNumber($component->part_number) === $unitPartNumber
-                    && $branchResolver->allowsComponentForUnit($unit, (string) ($component->ipl_num ?? ''), $manualId)
-                    && StdProcess::stdRowEffMatchesUnit($component->eff_code, (string) ($unit->eff_code ?? ''));
-            })
-            ->sort(fn (Component $left, Component $right): int =>
-                StdProcess::compareIplValues($left->ipl_num, $right->ipl_num)
-                    ?: ((int) $left->id <=> (int) $right->id)
-            )
-            ->pluck('id')
-            ->mapWithKeys(fn ($id): array => [(int) $id => 1])
-            ->all();
-
-        return $matches !== [] ? $matches : null;
-    }
-
-    private function normalizePartNumber(?string $partNumber): string
-    {
-        return preg_replace('/[^\pL\pN]+/u', '', mb_strtoupper(trim((string) $partNumber))) ?? '';
-    }
 }

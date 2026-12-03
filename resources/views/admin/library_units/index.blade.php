@@ -468,7 +468,7 @@
 
                 ['part_number', 'name', 'description', 'eff_code'].forEach(function (field) {
                     const input = createForm.querySelector('[name="' + field + '"]');
-                    if (input) input.value = unit[field] || '';
+                    if (input) input.value = field === 'eff_code' ? '' : (unit[field] || '');
                 });
 
                 fillManualFields(createForm, unit);

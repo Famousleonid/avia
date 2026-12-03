@@ -348,48 +348,6 @@
         background: var(--main-pane-bg);
     }
     .main-ro-content { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
-    .main-ro-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
-    .main-ro-table {
-        width: max-content; min-width: 0;
-        table-layout: auto; border-collapse: separate; border-spacing: 0;
-        color: var(--main-pane-text); font-size: .8rem;
-    }
-    .main-ro-table th, .main-ro-table td {
-        font-weight: 400;
-        border-right: 1px solid var(--avia-border); border-bottom: 1px solid var(--avia-border);
-        padding: .3rem .6rem; vertical-align: top; text-align: center; white-space: nowrap;
-    }
-    .main-ro-table .main-ro-empty-column { min-width: 6rem; }
-    .main-ro-table .main-ro-empty-row { height: 2rem; }
-    .main-ro-table thead {
-        --ro-cell-bg: #253745;
-        position: sticky; top: 0; z-index: 3; background: var(--ro-cell-bg);
-    }
-    html[data-bs-theme="light"] .main-ro-table thead { --ro-cell-bg: #e8eef2; }
-    .main-ro-table thead th { background: var(--ro-cell-bg); }
-    .main-ro-table thead tr:last-child th { border-bottom: 1px solid #526d7c; }
-    .main-ro-table tr > :first-child {
-        position: sticky; left: 0; text-align: left;
-        z-index: 2; background: var(--ro-cell-bg, var(--avia-surface));
-    }
-    .main-ro-orders { display: inline-flex; align-items: baseline; }
-    .main-ro-entry { display: inline-flex; align-items: baseline; }
-    .main-ro-entry + .main-ro-entry::before { content: ', '; white-space: pre; }
-    .main-ro-number {
-        padding: .1rem .3rem; border: 0; border-radius: .2rem; background: transparent; color: inherit;
-        font: inherit; font-weight: 400; cursor: pointer;
-    }
-    .main-ro-number.main-ro-returned { background: #198754; color: #fff; }
-    .main-ro-number.main-ro-pending { color: #ffcf33; }
-    .main-ro-step-pending { padding: .1rem .3rem; color: #adb5bd; }
-    .main-ro-table thead th.main-ro-part-complete { color: #60bd00; font-weight: 400; }
-    html[data-bs-theme="light"] .main-ro-table thead th.main-ro-part-complete { color: #146c43; }
-    html[data-bs-theme="light"] .main-ro-number.main-ro-pending { color: #8a6100; }
-    html[data-bs-theme="light"] .main-ro-step-pending { color: #6c757d; }
-    .main-ro-number:hover { text-decoration: underline; }
-    .main-ro-number:focus-visible { outline: 2px solid var(--bs-info); outline-offset: 3px; }
-    .main-ro-popover { font-size: .8rem; line-height: 1.5; }
-    .main-ro-popover span { white-space: nowrap; }
 
     html[data-main-tab="tasks"] .main-tabs-shell .bottom-col.right,
     html[data-main-tab="bushings"] .main-tabs-shell .bottom-col.right,

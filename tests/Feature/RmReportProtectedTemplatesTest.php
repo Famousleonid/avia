@@ -41,7 +41,7 @@ class RmReportProtectedTemplatesTest extends TestCase
         $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword()])->putJson(route('rm_reports.updateRecord', $id), array_merge($payload, ['mod_repair_description' => 'Admin revision']))->assertOk();
         $this->assertDatabaseHas('rm_reports', ['id' => $id, 'description' => 'Admin revision', 'is_admin_template' => true]);
         $this->deleteJson(route('rm_reports.destroy', $id), ['workorder_id' => $wo->id])->assertOk();
-        $this->assertDatabaseMissing('rm_reports', ['id' => $id]);
+        $this->assertNotNull(RmReport::findOrFail($id)->archived_at);
     }
 
     public function test_templates_require_manager_or_admin_but_technicians_can_use_and_customize_them(): void
@@ -88,7 +88,7 @@ class RmReportProtectedTemplatesTest extends TestCase
         $this->actingAs($manager)->withSession(['auth.version' => (int) $manager->auth_version, 'password_hash_web' => $manager->getAuthPassword()]);
         $this->deleteJson(route('rm_reports.destroy', $id), ['workorder_id' => $wo->id])->assertOk();
         $this->deleteJson(route('rm_reports.destroy.multiple'), ['selected_records' => json_encode([$secondId]), 'workorder_id' => $wo->id])->assertRedirect();
-        $this->assertDatabaseMissing('rm_reports', ['id' => $id]);
-        $this->assertDatabaseMissing('rm_reports', ['id' => $secondId]);
+        $this->assertNotNull(RmReport::findOrFail($id)->archived_at);
+        $this->assertNotNull(RmReport::findOrFail($secondId)->archived_at);
     }
 }

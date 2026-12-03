@@ -94,6 +94,33 @@
         .rm-records-table-right td {
             font-size: 12px;
         }
+        .rm-records-table-right tr[data-record-id] > td:first-child {
+            position: relative;
+        }
+        .rm-records-table-right tr[data-admin-template="1"] > td:first-child {
+            padding-right: 24px;
+        }
+        .rm-records-table-right [data-admin-template-badge] {
+            position: absolute;
+            top: 5px;
+            right: 6px;
+            display: inline-flex;
+            line-height: 1;
+        }
+        .rm-records-table-right .rm-template-actions {
+            white-space: nowrap;
+        }
+        .rm-records-table-right .rm-template-actions .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            font-size: 12px;
+            line-height: 1;
+            vertical-align: middle;
+        }
         .rm-reports-partial .rm-section-title {
             font-size: 1rem;
             line-height: 1.15;
@@ -258,12 +285,16 @@
                                                     $targetAssyLabel = trim((string) $report->targetAssyOption?->part_number);
                                                 @endphp
                                                 <tr data-record-id="{{ $report->id }}" data-admin-template="{{ $report->is_admin_template ? 1 : 0 }}"
+                                                    data-archived="{{ $report->archived_at ? 1 : 0 }}"
                                                     data-changes-assembly-scope="{{ $report->changesAssemblyScope() ? '1' : '0' }}"
                                                     data-source-assy-label="{{ $sourceAssyLabel }}"
                                                     data-target-assy-label="{{ $targetAssyLabel }}">
                                                     <td class="border align-middle">
                                                         <span data-rm-cell="part-description">{{ $report->part_description }}</span>
-                                                        <small data-admin-template-badge class="text-warning d-block {{ $report->is_admin_template ? '' : 'd-none' }}">{{ __('Protected template') }}</small>
+                                                        <span data-admin-template-badge class="text-warning {{ $report->is_admin_template ? '' : 'd-none' }}" title="{{ __('Protected template — only Admin can edit or archive') }}" aria-label="{{ __('Protected template — only Admin can edit or archive') }}"><svg data-protected-lock width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><path d="M3 5V3a3 3 0 0 1 6 0v2h1a1 1 0 0 1 1 1v7H1V6a1 1 0 0 1 1-1h1zm1 0h4V3a2 2 0 0 0-4 0v2z"/></svg></span>
+                                                        @if($report->archived_at)
+                                                            <small data-archive-badge class="text-info d-block">{{ __('Archived — retained for this WO') }}</small>
+                                                        @endif
                                                         <small class="rm-assy-conversion-summary {{ $report->changesAssemblyScope() ? '' : 'd-none' }}" data-rm-conversion-summary>
                                                             {{ __('ASSY') }} {{ $sourceAssyLabel }} → {{ $targetAssyLabel }}
                                                         </small>
@@ -279,13 +310,13 @@
                                                             <label class="form-check-label" for="record_{{ $report->id }}">Select</label>
                                                         </div>
                                                     </td>
-                                                    <td class="align-middle">
-                                                        @if($canManageRmTemplates && (! $report->is_admin_template || auth()->user()->roleIs('Admin')))
-                                                        <button class="btn btn-sm btn-outline-primary me-1" onclick="window.rmPartialEditRecord({{ $report->id }})" data-bs-toggle="modal" data-bs-target="#editRmRecordModal">
-                                                            <i class="fas fa-edit"></i>
+                                                    <td class="align-middle rm-template-actions">
+                                                        @if(! $report->archived_at && $canManageRmTemplates && (! $report->is_admin_template || auth()->user()->roleIs('Admin')))
+                                                        <button class="btn btn-sm btn-outline-primary me-1" title="{{ __('Edit template') }}" onclick="window.rmPartialEditRecord({{ $report->id }})" data-bs-toggle="modal" data-bs-target="#editRmRecordModal">
+                                                            <i class="bi bi-pencil-square" aria-hidden="true"></i>
                                                         </button>
-                                                        <button class="btn btn-sm btn-outline-danger" onclick="window.rmPartialDeleteRecord({{ $report->id }})">
-                                                            <i class="fas fa-trash"></i>
+                                                        <button class="btn btn-sm btn-outline-danger" title="{{ __('Archive template') }}" onclick="window.rmPartialDeleteRecord({{ $report->id }})">
+                                                            <i class="bi bi-trash" aria-hidden="true"></i>
                                                         </button>
                                                         @endif
                                                     </td>
@@ -551,10 +582,12 @@
         row.dataset.adminTemplate = data.is_admin_template ? '1' : '0';
         var badge = row.querySelector('[data-admin-template-badge]');
         if (!badge) {
-            badge = document.createElement('small');
+            badge = document.createElement('span');
             badge.setAttribute('data-admin-template-badge', '');
-            badge.className = 'text-warning d-block';
-            badge.textContent = '{{ __('Protected template') }}';
+            badge.className = 'text-warning';
+            badge.title = '{{ __('Protected template — only Admin can edit or archive') }}';
+            badge.setAttribute('aria-label', badge.title);
+            badge.innerHTML = '<svg data-protected-lock width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><path d="M3 5V3a3 3 0 0 1 6 0v2h1a1 1 0 0 1 1 1v7H1V6a1 1 0 0 1 1-1h1zm1 0h4V3a2 2 0 0 0-4 0v2z"/></svg>';
             row.cells[0].appendChild(badge);
         }
         badge.classList.toggle('d-none', !data.is_admin_template);
@@ -670,29 +703,6 @@
         saveTimeout = setTimeout(performSave, DEBOUNCE_MS);
     }
 
-    async function confirmRecordSave(form) {
-        if (typeof window.confirmDialog !== 'function') {
-            notifyRm('{{ __('Confirmation dialog is unavailable. Nothing was saved.') }}', 'error');
-            return false;
-        }
-        var modalElement = form.closest('.modal');
-        var modal = bootstrap.Modal.getInstance(modalElement);
-        if (modal && modalElement.classList.contains('show')) {
-            await new Promise(function(resolve) {
-                modalElement.addEventListener('hidden.bs.modal', resolve, {once: true});
-                modal.hide();
-            });
-        }
-        var confirmed = await window.confirmDialog({title: '{{ __('Save R&M template') }}', message: '{{ __('Save this template for the manual?') }}', okText: '{{ __('Save') }}', cancelText: '{{ __('Cancel') }}'});
-        var confirmation = document.getElementById('globalConfirmModal');
-        if (confirmation && bootstrap.Modal.getInstance(confirmation)?._isTransitioning) {
-            await new Promise(function(resolve) { confirmation.addEventListener('hidden.bs.modal', resolve, {once: true}); });
-        }
-        restoreTemplatesFocus();
-        if (!confirmed && modal) modal.show();
-        return confirmed;
-    }
-
     function rmPartialConfirmDelete(message) {
         if (typeof window.confirmDialog !== 'function') {
             notifyRm('{{ __('Confirmation dialog is unavailable. Nothing was deleted.') }}', 'error');
@@ -700,9 +710,9 @@
         }
 
         return window.confirmDialog({
-            title: '{{ __('Delete Confirmation') }}',
+            title: '{{ __('Archive template') }}',
             message: message,
-            okText: '{{ __('Delete') }}',
+            okText: '{{ __('Archive') }}',
             cancelText: '{{ __('Cancel') }}',
             danger: true
         }).then(function(confirmed) {
@@ -800,6 +810,8 @@
                 cb.checked = !changedTo;
                 editorRows = previousEditorRows;
                 updatePreview();
+            } else if (!changedTo && row && row.dataset.archived === '1') {
+                row.remove();
             }
         });
     }
@@ -860,10 +872,9 @@
 
     document.querySelectorAll('.record-checkbox').forEach(bindRecordCheckbox);
 
-    document.getElementById('addRmRecordForm') && document.getElementById('addRmRecordForm').addEventListener('submit', async function(e) {
+    document.getElementById('addRmRecordForm') && document.getElementById('addRmRecordForm').addEventListener('submit', function(e) {
         e.preventDefault();
         var form = this;
-        if (!await confirmRecordSave(form)) return;
         var fd = new FormData(form);
         var submitBtn = form.querySelector('button[type="submit"]');
         var origHtml = submitBtn ? submitBtn.innerHTML : '';
@@ -888,7 +899,7 @@
                 if (tbody) {
                     var tr = document.createElement('tr');
                     tr.setAttribute('data-record-id', d.id);
-                    tr.innerHTML = '<td class="align-middle"><span data-rm-cell="part-description">' + escapeHtml(d.part_description) + '</span><small class="rm-assy-conversion-summary d-none" data-rm-conversion-summary></small></td><td class="align-middle" data-rm-cell="mod-repair">' + escapeHtml(d.mod_repair) + '</td><td class="align-middle" data-rm-cell="description">' + escapeHtml(d.description) + '</td><td class="align-middle" data-rm-cell="ident-method">' + escapeHtml(d.ident_method || '') + '</td><td class="align-middle"><div class="form-check"><input class="form-check-input record-checkbox" type="checkbox" id="record_' + d.id + '" value="' + d.id + '"><label class="form-check-label" for="record_' + d.id + '">Select</label></div></td><td class="align-middle"><button class="btn btn-sm btn-outline-primary me-1" onclick="window.rmPartialEditRecord(' + d.id + ')" data-bs-toggle="modal" data-bs-target="#editRmRecordModal"><i class="fas fa-edit"></i></button><button class="btn btn-sm btn-outline-danger" onclick="window.rmPartialDeleteRecord(' + d.id + ')"><i class="fas fa-trash"></i></button></td>';
+                    tr.innerHTML = '<td class="align-middle"><span data-rm-cell="part-description">' + escapeHtml(d.part_description) + '</span><small class="rm-assy-conversion-summary d-none" data-rm-conversion-summary></small></td><td class="align-middle" data-rm-cell="mod-repair">' + escapeHtml(d.mod_repair) + '</td><td class="align-middle" data-rm-cell="description">' + escapeHtml(d.description) + '</td><td class="align-middle" data-rm-cell="ident-method">' + escapeHtml(d.ident_method || '') + '</td><td class="align-middle"><div class="form-check"><input class="form-check-input record-checkbox" type="checkbox" id="record_' + d.id + '" value="' + d.id + '"><label class="form-check-label" for="record_' + d.id + '">Select</label></div></td><td class="align-middle rm-template-actions"><button class="btn btn-sm btn-outline-primary me-1" title="{{ __("Edit template") }}" onclick="window.rmPartialEditRecord(' + d.id + ')" data-bs-toggle="modal" data-bs-target="#editRmRecordModal"><i class="bi bi-pencil-square" aria-hidden="true"></i></button><button class="btn btn-sm btn-outline-danger" title="{{ __("Archive template") }}" onclick="window.rmPartialDeleteRecord(' + d.id + ')"><i class="bi bi-trash" aria-hidden="true"></i></button></td>';
                     tbody.appendChild(tr);
                     setRowConversionData(tr, d);
                     bindRecordCheckbox(tr.querySelector('.record-checkbox'));
@@ -913,10 +924,9 @@
         });
     });
 
-    document.getElementById('editRmRecordForm') && document.getElementById('editRmRecordForm').addEventListener('submit', async function(e) {
+    document.getElementById('editRmRecordForm') && document.getElementById('editRmRecordForm').addEventListener('submit', function(e) {
         e.preventDefault();
         var form = this;
-        if (!await confirmRecordSave(form)) return;
         var url = form.getAttribute('action');
         if (!url) return;
         var fd = new FormData(form);
@@ -992,8 +1002,15 @@
     };
 
     window.rmPartialDeleteRecord = function(recordId) {
-        rmPartialConfirmDelete('{{ __("Are you sure you want to delete this record?") }}').then(function(confirmed) {
+        rmPartialConfirmDelete('{{ __("Archive this template? Existing work orders will keep it. It will no longer be available for new selections.") }}').then(async function(confirmed) {
             if (!confirmed) return;
+            // Flush pending edits only; archiving by itself must not rewrite the WO.
+            var status = document.getElementById('rmEditorSaveStatus');
+            if (saveTimeout || (status && status.dataset.state === 'error')) {
+                if (!await performSave()) return;
+            } else if (await saveQueue === false) {
+                return;
+            }
             var fd = new FormData();
             fd.append('_token', csrfToken);
             fd.append('_method', 'DELETE');
@@ -1009,9 +1026,23 @@
             .then(function(res) {
                 if (res.success) {
                     var row = document.querySelector('tr[data-record-id="' + recordId + '"]');
-                    if (row) row.remove();
-                    updatePreview();
-                    triggerDebouncedSave();
+                    if (row) {
+                        var selected = row.querySelector('.record-checkbox:checked');
+                        if (selected) {
+                            row.dataset.archived = '1';
+                            row.cells[5].replaceChildren();
+                            if (!row.querySelector('[data-archive-badge]')) {
+                                var badge = document.createElement('small');
+                                badge.setAttribute('data-archive-badge', '');
+                                badge.className = 'text-info d-block';
+                                badge.textContent = '{{ __('Archived — retained for this WO') }}';
+                                row.cells[0].appendChild(badge);
+                            }
+                        } else {
+                            row.remove();
+                        }
+                    }
+                    notifyRm(res.message, 'success');
                 } else if (res.message && typeof showNotification === 'function') {
                     showNotification(res.message, 'error');
                 }

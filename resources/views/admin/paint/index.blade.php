@@ -4,14 +4,35 @@
     @include('admin.mains.partials.styles')
     <style>
         .paint-page-root {
-            min-height: calc(100dvh - 100px);
+            --paint-page-bg: #0e1319;
+            --dir-bg: var(--paint-page-bg);
+            background: var(--paint-page-bg);
+            flex: 1 1 0;
+            min-height: 0;
+            overflow: hidden;
             display: flex;
             flex-direction: column;
         }
         .paint-page-root .dir-panel {
+            background: var(--paint-page-bg);
+            flex: 1 1 0;
             height: auto;
-            max-height: calc(100dvh - 120px);
+            max-height: none;
+            min-height: 0;
             min-width: 0;
+            overflow: hidden;
+        }
+        .paint-page-root > .card,
+        .paint-page-root > .card > .card-body {
+            flex: 1 1 0;
+            min-height: 0;
+            overflow: hidden;
+        }
+        .paint-page-root > .card > .card-header {
+            flex: 0 0 auto;
+        }
+        .paint-page-root .paint-toolbar {
+            flex-wrap: wrap;
         }
         .paint-page-root {
             --paint-sidebar-bg: var(--sidebar-bg, #343A40);
@@ -19,94 +40,55 @@
             --paint-sidebar-text-strong: #fff;
             --paint-sidebar-muted: rgba(255, 255, 255, .82);
         }
-        .paint-table-scroll {
-            max-height: calc(100dvh - 130px);
+        html[data-bs-theme] .paint-page-root,
+        html[data-bs-theme] .paint-page-root > .card {
+            background: var(--paint-page-bg) !important;
         }
+        html[data-bs-theme="light"] .paint-page-root {
+            --paint-page-bg: #e8edf2;
+            --paint-sidebar-bg: #fff;
+            --paint-sidebar-text: #243447;
+            --paint-sidebar-text-strong: #172b40;
+            --paint-sidebar-muted: #526477;
+        }
+        html[data-bs-theme="light"] :is(.paint-page-root, #paintDocumentsModal, #paintLostModal, #paintLostAddModal) {
+            --bs-info: #08758b;
+            --bs-info-rgb: 8, 117, 139;
+        }
+        html[data-bs-theme="light"] :is(.paint-page-root, #paintDocumentsModal, #paintLostModal, #paintLostAddModal) .btn-outline-info {
+            --bs-btn-color: #08758b;
+            --bs-btn-border-color: #08758b;
+            --bs-btn-hover-bg: #08758b;
+            --bs-btn-hover-border-color: #08758b;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-active-bg: #08758b;
+            --bs-btn-active-color: #fff;
+            --bs-btn-disabled-color: #526477;
+            --bs-btn-disabled-border-color: #9cabb9;
+        }
+        html[data-bs-theme="light"] #paint-wo-table tbody tr.paint-row-master:hover td { background: #e9f3fb !important; }
+        html[data-bs-theme="light"] .paint-page-root .paint-owner-action { color: #344e68 !important; }
+        html[data-bs-theme="light"] .paint-page-root .paint-queue-position-input.is-unqueued { color: #526477 !important; border-color: #9cabb9 !important; }
+        html[data-bs-theme="light"] .paint-page-root .paint-drag-handle { color: #63788c; }
+        html[data-bs-theme="light"] #paint-wo-table tbody input.paint-date-display { color-scheme: light; }
         .paint-table-outer.paint-table-scroll {
-            max-height: calc(100dvh - 130px);
-        }
-        /* Нижний блок lost parts — одна рамка (без вложенного .paint-page-bottom) */
-        .paint-lost-fieldset {
-            flex: 1 1 auto;
-            min-height: 120px;
-            margin: .75rem 0 0;
-            min-width: 0;
-            border: 1px solid var(--dir-border, rgba(255, 255, 255, .18));
-            border-radius: var(--dir-radius-lg, .75rem);
-            padding: .55rem .65rem .65rem;
-            background: linear-gradient(180deg, rgba(0, 0, 0, .12), rgba(0, 0, 0, .42));
-        }
-        .paint-lost-drawer-wrap {
-            position: relative;
-            margin-top: .55rem;
-        }
-        .paint-lost-drawer-toggle {
-            position: absolute;
-            right: .35rem;
-            top: -.15rem;
-            z-index: 5;
-            width: 2rem;
-            height: 2rem;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-        }
-        .paint-lost-drawer-wrap.is-collapsed .paint-lost-fieldset {
-            max-height: 0;
+            flex: 1 1 0;
             min-height: 0;
-            margin-top: 0;
-            margin-bottom: 0;
-            padding-top: 0;
-            padding-bottom: 0;
-            border-width: 0;
-            opacity: 0;
-            transform: translateY(14px);
-            pointer-events: none;
+            max-height: none;
         }
-        .paint-lost-fieldset {
-            max-height: 260px;
-            opacity: 1;
-            transform: translateY(0);
-            overflow: hidden;
-            transition-property: max-height, opacity, transform, margin, padding, border-width;
-            transition-duration: 1s, 1s, 1s, 1s, 1s, 1s;
-            transition-timing-function: cubic-bezier(.23,1,.32,1), cubic-bezier(.23,1,.32,1), cubic-bezier(.23,1,.32,1), cubic-bezier(.23,1,.32,1), cubic-bezier(.23,1,.32,1), cubic-bezier(.23,1,.32,1);
-        }
-        .paint-lost-drawer-wrap.is-collapsed .paint-lost-drawer-toggle i {
-            transform: rotate(180deg);
-        }
-        .paint-lost-drawer-toggle i {
-            transition: transform 1s cubic-bezier(.23,1,.32,1);
-        }
-        .paint-lost-fieldset .paint-lost-legend {
-            float: none;
-            width: auto;
-            max-width: 100%;
-            margin: -.85rem 0 .4rem -.1rem;
-            padding: 0 .4rem;
-            font-size: .875rem;
-            line-height: 1.3;
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: .5rem .85rem;
-            /* фон как у блока — «разрыв» линии рамки у легенды */
-            background: linear-gradient(180deg, rgba(0, 0, 0, .12), rgba(0, 0, 0, .42));
-        }
-        .paint-lost-fieldset .paint-lost-search-input {
-            flex: 1 1 10rem;
-            min-width: 9rem;
-            max-width: 22rem;
-        }
-        .paint-lost-scroll {
-            -webkit-overflow-scrolling: touch;
-            scrollbar-width: thin;
-        }
-        .paint-lost-thumb {
-            object-fit: cover;
-            display: block;
+        #paintLostModal .modal-dialog { width: calc(100% - 2rem); max-width: 1000px; margin: 1rem auto; min-height: calc(100% - 2rem); }
+        #paintLostModal .modal-content { height: min(70dvh, 640px); min-height: 0; overflow: hidden; }
+        #paintLostModal .modal-header { flex: 0 0 auto; }
+        #paintLostPanel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; gap: 1rem; }
+        .paint-lost-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; flex: 0 0 auto; }
+        .paint-lost-search-input { flex: 1 1 12rem; width: auto; max-width: 28rem; min-width: 0; }
+        .paint-lost-scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: .4rem; }
+        .paint-lost-track { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem; align-content: start; }
+        .paint-lost-item { min-width: 0; }
+        .paint-lost-thumb { object-fit: cover; display: block; }
+        @media (max-width: 767px) {
+            #paintLostModal .modal-dialog { width: calc(100% - 1rem); margin: .5rem auto; min-height: calc(100% - 1rem); }
+            #paintLostModal .modal-content { height: min(80dvh, 640px); }
         }
         .paint-drag-handle {
             cursor: grab;
@@ -135,7 +117,7 @@
             max-width: 100%;
             overflow-x: hidden;
             overflow-y: auto;
-            background: var(--paint-sidebar-bg) !important;
+            background: var(--paint-page-bg) !important;
         }
         #paint-wo-table {
             --dir-table-bg: var(--paint-sidebar-bg);
@@ -323,9 +305,9 @@
             border: 1px solid rgba(148, 163, 184, .12);
         }
         html[data-bs-theme="light"] #paint-wo-table .paint-detail-pill {
-            background: rgba(148, 163, 184, .08);
-            border-color: rgba(148, 163, 184, .12);
-            color: rgba(226, 232, 240, .9) !important;
+            background: #edf4fa;
+            border-color: #b9cbd9;
+            color: #294b65 !important;
         }
         .paint-row-master .paint-detail-pill {
             background: rgba(13, 202, 240, .08);
@@ -465,6 +447,8 @@
         }
         .paint-header-search {
             min-width: 0;
+            flex: 1 1 12rem;
+            max-width: 456px;
         }
         .paint-header-search .form-control {
             max-width: 440px;
@@ -474,14 +458,26 @@
             font-size: .86rem;
             color: var(--dir-muted, #adb5bd);
         }
-        .paint-header-filter-col + .paint-header-filter-col {
-            margin-left: .75rem;
+        .paint-header-filters {
+            margin-left: auto;
+            padding-right: .75rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+        @media (max-width: 767px) {
+            .paint-toolbar > :first-child { flex-basis: 100%; }
+            .paint-header-search { flex-basis: 8rem; }
         }
         .paint-table-state {
             position: relative;
             min-width: 0;
-            min-height: 12rem;
-            background: var(--paint-sidebar-bg);
+            min-height: 0;
+            flex: 1 1 0;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--paint-page-bg);
         }
         .paint-table-state .paint-table-outer {
             transition: opacity .14s ease;
@@ -555,7 +551,7 @@
         <div class="card border-0 dir-page shadow-sm">
             <div class="card-header p-0 mx-0 bg-transparent border-0 dir-topbar">
                 <div class="dir-topbar px-3 py-2">
-                    <div class="row g-2 align-items-center flex-nowrap">
+                    <div class="row g-2 align-items-center paint-toolbar">
                         <div class="col-auto flex-shrink-0">
                             <h5 class="mb-0 text-info text-nowrap"
                                 title="{{ $queuedCount }} workorder(s) in paint queue">
@@ -574,13 +570,19 @@
                                    placeholder="Search (WO, customer, P/N, owner, dates…)"
                                    autocomplete="off">
                         </div>
-                        <div class="col-auto flex-shrink-0 paint-header-filter-col">
+                        <div class="col-auto">
+                            <button type="button" class="btn btn-outline-info btn-sm" id="paintDocumentsButton"
+                                    data-bs-toggle="modal" data-bs-target="#paintDocumentsModal">Documents (<span data-paint-document-count>{{ $paintDocumentCount ?? 0 }}</span>)</button>
+                        </div>
+                        <div class="col-auto ms-3">
+                            <button type="button" class="btn btn-outline-info btn-sm" id="paintLostButton"
+                                    data-bs-toggle="modal" data-bs-target="#paintLostModal">Lost parts ({{ ($lostParts ?? collect())->count() }})</button>
+                        </div>
+                        <div class="col-auto flex-shrink-0 paint-header-filters">
                             <label class="d-inline-flex align-items-center gap-2 m-0 paint-header-hide-closed" for="paintOnlyDateStartRows">
                                 <input type="checkbox" id="paintOnlyDateStartRows" checked>
                                 <span>Date start only</span>
                             </label>
-                        </div>
-                        <div class="col-auto flex-shrink-0 paint-header-filter-col">
                             <label class="d-inline-flex align-items-center gap-2 m-0 paint-header-hide-closed" for="paintHideClosedRows">
                                 <input type="checkbox" id="paintHideClosedRows">
                                 <span>Hide closed</span>
@@ -634,6 +636,9 @@
                                 @php
                                     $wo = $row->workorder;
                                     $editTp = $row->edit_paint_process;
+                                    $dateUpdateRoute = $editTp instanceof \App\Models\WorkorderStdProcess
+                                        ? 'workorder_std_processes.updateDate'
+                                        : 'tdrprocesses.updateDate';
                                     $woDigits = (string) ((int) $wo->number);
                                     $woPrefix = mb_substr($woDigits, 0, 3);
                                     $woTail = mb_substr($woDigits, 3);
@@ -748,7 +753,7 @@
                                     <td class="paint-col-date-cell">
                                         @if ($editTp)
                                             <form method="POST"
-                                                  action="{{ route('tdrprocesses.updateDate', $editTp) }}"
+                                                  action="{{ route($dateUpdateRoute, $editTp) }}"
                                                   class="js-ajax mb-0"
                                                   data-no-spinner
                                                   data-success="Saved"
@@ -756,6 +761,7 @@
                                                 @csrf
                                                 @method('PATCH')
                                                 <input type="hidden" name="from_paint_index" value="1">
+                                                <input type="hidden" name="paint_workorder_id" value="{{ $wo->id }}">
                                                 <div class="paint-date-input-wrap">
                                                     <input type="hidden"
                                                            name="date_start"
@@ -793,7 +799,7 @@
                                     <td class="paint-col-date-cell">
                                         @if ($editTp && ($canEditPaintFinish ?? false))
                                             <form method="POST"
-                                                  action="{{ route('tdrprocesses.updateDate', $editTp) }}"
+                                                  action="{{ route($dateUpdateRoute, $editTp) }}"
                                                   class="js-ajax mb-0"
                                                   data-no-spinner
                                                   data-success="Saved"
@@ -801,6 +807,7 @@
                                                 @csrf
                                                 @method('PATCH')
                                                 <input type="hidden" name="from_paint_index" value="1">
+                                                <input type="hidden" name="paint_workorder_id" value="{{ $wo->id }}">
                                                 <div class="paint-date-input-wrap">
                                                     <input type="hidden"
                                                            name="date_finish"
@@ -852,13 +859,15 @@
                         </div>
                     </div>
                 </div>
-                @include('admin.paint.partials.lost-parts', ['lostParts' => $lostParts ?? collect()])
             </div>
         </div>
     </div>
 
+    @include('admin.paint.partials.lost-parts', ['lostParts' => $lostParts ?? collect()])
+    @include('admin.paint.partials.documents')
 @endsection
 
 @section('scripts')
     @include('admin.paint.partials.scripts')
+    <script src="{{ asset('js/paint-documents.js') }}?v={{ filemtime(public_path('js/paint-documents.js')) }}"></script>
 @endsection

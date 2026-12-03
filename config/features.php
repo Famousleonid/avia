@@ -37,6 +37,14 @@ return [
         'allow_is_admin' => true,
     ],
 
+    'paint.mobile_queue' => [
+        'label' => 'Paint — Mobile queue priorities',
+        'group' => 'Capabilities',
+        'managed' => true,
+        'roles' => [],
+        'allow_is_admin' => false,
+    ],
+
     'machining' => [
         'label' => 'Machining',
         'roles' => ['Admin', 'Manager', 'Machining'],

@@ -678,7 +678,6 @@ class ManualController extends Controller
                     $unitName = trim((string) $unitName) !== '' ? $unitName : ($existingUnit->name ?? $cmm->title);
                     $existingUnit->update([
                         'name' => $unitName,
-                        'eff_code' => null,
                     ]);
                     $newUnits[] = $existingUnit->id;
                 } else {

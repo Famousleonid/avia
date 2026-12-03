@@ -111,7 +111,7 @@ class LibraryUnitController extends Controller
     }
 
     /**
-     * @return array{part_number:string, manual_id:?int, verified:bool, eff_code:?string, name:?string, description:?string}
+     * @return array{part_number:string, manual_id:?int, verified:bool, name:?string, description:?string}
      */
     private function validatedUnitData(Request $request): array
     {
@@ -119,7 +119,6 @@ class LibraryUnitController extends Controller
             'part_number' => ['required', 'string', 'max:255'],
             'manual_id' => ['nullable', 'integer', 'exists:manuals,id'],
             'verified' => ['nullable', 'boolean'],
-            'eff_code' => ['nullable', 'string', 'max:255'],
             'name' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:255'],
         ]);
@@ -131,7 +130,6 @@ class LibraryUnitController extends Controller
             'part_number' => trim((string) $data['part_number']),
             'manual_id' => $manualId,
             'verified' => $request->boolean('verified'),
-            'eff_code' => $this->nullableString($data['eff_code'] ?? null),
             'name' => $this->nullableString($data['name'] ?? null),
             'description' => $this->nullableString($data['description'] ?? null),
         ];

@@ -9,6 +9,12 @@ Read this reference when a manual-package task includes new Part Groups, assembl
 - Preserve existing component IDs. Restore a matching soft-deleted row instead of creating a replacement ID. Never silently replace a conflicting P/N.
 - Import the numeric IPL quantity; a blank or letter-coded quantity (including `AR`/`RF`) becomes `1`, following `source-and-database-mapping.md`. Preserve the printed token in audit evidence. Do not infer quantity from how many times a part is referenced by parent assemblies.
 
+## Whole-leg boundary
+
+For a landing-gear package, do not create an ASSY group whose selectable assembly is the complete leg, and do not give that leg automatic coverage of its package Parts. The leg remains the main Unit in the manual Components tab (`units`); retain its ID and WO/history links. A root configuration/title row does not become a new Part merely to construct a whole-leg group. If an orderable top-level Part already exists or has another justified purpose, preserving that row does not authorize creating its whole-leg composition.
+
+This restriction does not prohibit internal ASSY groups with a clearly established PDF composition. Apply normal applicability, quantities and ambiguity checks to them. Do not delete or dismantle existing whole-leg groups automatically: report them and prepare a separately reviewed change if needed.
+
 ## Reading the printed assembly hierarchy
 
 - Use the PDF's printed indentation dots as hierarchy levels: a two-dot row belongs under the nearest preceding valid one-dot parent assembly; a one-dot row belongs under the appropriate enclosing assembly. Apply the same rule recursively for deeper levels.
@@ -75,6 +81,29 @@ If two complete ASSY P/Ns are alternatives, keep one ASSY group for each distinc
 - Preserve legacy rows and component IDs needed by current TDR/Log Card history. When an exact legacy composition row corresponds to a new coverage, retain its reference in `legacy_component_assembly_id`.
 - Do not use legacy data as authority when it contradicts the PDF. Report the conflict.
 - Completed workorders do not require behavioral migration testing, but their historical references must remain valid.
+
+## Mandatory SQL group-conflict gate
+
+Apply this gate to every Deploy Manual / manual SQL review that changes Parts, groups, options or composition, including an externally supplied package. Direct SQL bypasses `ManualPartGroupController` and `PartVariantGroupWriteGuard`; passing the package's own count/hash checks does not establish structural validity.
+
+### Conflict identity and scope
+
+- Compare active `manual_part_groups` of type `alternative_pn` or `oversize`, with active `manual_part_group_options`. Ignore soft-deleted groups/options; include restored records in the proposed final state. Compare resolved component IDs within the target manual, not P/N text alone: the same P/N at different IPLs is not automatically the same component.
+- A component must not belong to two different variant groups with intersecting **effective** scopes. Include groups already in the target DB, unmanaged groups that the import preserves, and every proposed insert/update/restore. Check both new-versus-existing and new-versus-new; changing type, scope or option membership can introduce a conflict without adding a group.
+- Match `PartVariantGrouping::effectiveScopes`: empty/null legacy `applies_to` means PRL, NDT, CAD, Stress and Paint; each `oversize` group additionally applies to `bushing` regardless of its form scopes; an `alternative_pn` group applies to `bushing` when PRL is enabled. Two oversize groups can therefore conflict even with disjoint form checkboxes. Read the actual deployed resolver if versions differ; never assume deploying the form guard also protects SQL imports.
+- Distinct effective scopes are allowed. An ASSY/KIT reusing a component through composition is not this variant-identity conflict; retain the separate nesting, cycle, quantity and applicability checks. Different parent ASSY/configuration names do not exempt overlapping variant groups: the current variant resolver has no parent-ASSY discriminator.
+- Report manual ID/number, component ID, P/N, IPL, both group IDs/codes/names, common effective scopes and whether each membership is existing or proposed. Also report duplicate options inside one group, wrong-manual/missing component or nested-option references, and direct/indirect composition cycles as structural failures.
+
+### Required evidence and stop condition
+
+1. Read the actual SQL, including generated/encoded statements, and snapshot the affected target manual's Parts, groups, options, coverages and relevant saved WO selections. Resolve proposed component identities before comparing memberships. Flag existing conflicts separately from newly introduced ones.
+2. In an isolated local DB seeded from that snapshot, execute the **actual delivered SQL bytes** and inspect the final structure independently of the package's own expected rows. Run `PartVariantGrouping::explicitKeys` for `prl`, `ndt`, `cad`, `stress`, `paint`, and `bushing`, plus applicable KIT/PRL/STD and nested composition checks. Local simulation does not authorize a production write.
+3. Put equivalent SELECT-only diagnostics into the preflight and verification files. The import must lock the target manual row for its transaction, enforce the same invariant against its final state **before COMMIT**, and roll back the entire import on conflict. A printed warning, an unchanged success counter, or skipping later statements after earlier writes is not a rollback. Preflight-only checking cannot protect against changed target data at application time.
+4. Test rejection and atomic rollback on the isolated DB by introducing an existing-versus-new overlap, a new-versus-new overlap, a scope expansion, and an Original/Oversize bushing-only overlap. Verify no partial Parts/groups/options/coverage writes remain. Also verify legitimate disjoint scopes, ASSY/KIT composition reuse and deleted groups/options do not falsely fail; run the normal repeat-import test after success.
+5. With any unresolved conflict, mark the package **blocked / not ready for import**, provide the conflict rows and a proposed repair, and do not issue SUCCESS or mark Deploy Manual complete. Do not silently delete a group, drop a member, narrow scopes, broaden IPL-family applicability, or bypass resolver validation. Before an authorized repair, inspect incoming nested coverages, saved WO selections and historical references so the correction preserves intended composition.
+6. After the user imports the reviewed SQL, repeat the independent SELECT-only diagnostics on production and record the outcome. Preserve historical package-conformance evidence but distinguish it from this structural check.
+
+Regression example: manual93 / 32-11-35 contained a singleton `49312-3 / 5-40A` group and another group containing `49312-1 / 5-40` plus that same `49312-3 / 5-40A`, both in all form scopes. The package and its verification agreed, yet KIT/PRL validation stopped Process Vendor refresh. Such a package must fail this gate. The singleton also had incoming ASSY links, so deleting it blindly would be an unsafe repair.
 
 ## Deterministic SQL handoff
 

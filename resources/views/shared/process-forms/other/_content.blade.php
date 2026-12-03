@@ -81,7 +81,7 @@
                 <div class="col-1 border-l-b details-cell text-center" style="min-height: 34px">{{ $ep->qty ?? $data['qty'] ?? 1 }}</div>
                 <div class="col-2 border-l-b-r details-cell text-center" style="min-height: 34px">
                     @foreach($manuals ?? [] as $manual)
-                        @if($manual->id == $current_wo->unit->manual_id)
+                        @if($manual->id == ($manual_id ?? $current_wo->unit->manual_id))
                             <h6 class="text-center mt-2">{{ format_cmm_number($manual->number) }}</h6>
                         @endif
                     @endforeach
@@ -133,7 +133,7 @@
                 <div class="col-1 border-l-b details-cell text-center" style="min-height: 34px">{{ max(1, (int) $component->tdr->qty) }}</div>
                 <div class="col-2 border-l-b-r details-cell text-center" style="min-height: 34px">
                     @foreach($manuals ?? [] as $manual)
-                        @if($manual->id == $current_wo->unit->manual_id)
+                        @if($manual->id == ($manual_id ?? $current_wo->unit->manual_id))
                             <h6 class="text-center mt-2">{{ format_cmm_number($manual->number) }}</h6>
                         @endif
                     @endforeach

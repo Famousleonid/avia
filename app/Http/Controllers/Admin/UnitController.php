@@ -47,7 +47,6 @@ class UnitController extends Controller
                         Rule::unique('units', 'part_number')
                             ->where(fn($q) => $q->where('manual_id', $request->input('manual_id'))),
                     ],
-                    'eff_code'    => 'nullable|string|max:255',
                     'name'        => 'nullable|string|max:255',
                     'description' => 'nullable|string|max:255',
                     'default_scope_type' => ['nullable', Rule::in(Unit::validScopeTypes())],
@@ -61,7 +60,6 @@ class UnitController extends Controller
                 $unit = Unit::create([
                     'manual_id'   => $data['manual_id'],
                     'part_number' => $data['part_number'],
-                    'eff_code'    => $data['eff_code'] ?? null,
                     'name'        => $data['name'] ?? null,
                     'description' => $data['description'] ?? null,
                     'verified'    => true,
@@ -260,7 +258,6 @@ class UnitController extends Controller
             ],
             'name'        => 'nullable|string|max:255',
             'verified'    => 'required|boolean',
-            'eff_code'    => 'sometimes|nullable|string|max:255',
             'default_scope_type' => ['sometimes', Rule::in(Unit::validScopeTypes())],
             'default_scope_component_id' => ['nullable', 'integer', 'exists:components,id'],
             'default_scope_part_group_option_id' => ['nullable', 'integer', 'exists:manual_part_group_options,id'],
@@ -268,11 +265,7 @@ class UnitController extends Controller
             'part_number.unique' => 'Part number already exists in this CMM (manual).',
         ]);
 
-        if ($request->has('eff_code')) {
-            $data['eff_code'] = $request->filled('eff_code')
-                ? (string) $request->input('eff_code')
-                : null;
-        }
+        // EFF Code is edited only by the manual Components editor (update).
 
         $manualId = (int) $unit->manual_id;
 

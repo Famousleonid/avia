@@ -1,91 +1,89 @@
 @forelse($cards as $card)
     @php
         $wo = $card['workorder'];
+        $progress = $card['process_progress'];
+        $manualEcd = format_project_date($wo->expected_completion_date);
+        $customer = $wo->customer?->name ?: 'No customer';
+        $partNumber = $wo->unit?->part_number ?: '—';
+        $serialNumber = $wo->serial_number ?: '—';
+        $processesComplete = ($progress['has_tracked_processes'] ?? false) && $progress['total_remaining'] === 0;
+        $detailsId = "ws-{$wo->id}-details";
+        $openPanels = is_array($uiState['open'] ?? null) ? $uiState['open'] : [];
+        $processesOpen = in_array("ws-{$wo->id}-processes", $openPanels, true);
+        $ecOpen = in_array("ws-{$wo->id}-ec", $openPanels, true);
+        $cardOpen = in_array($detailsId, $openPanels, true)
+            || $processesOpen || $ecOpen
+            || in_array("ws-{$wo->id}-parts", $openPanels, true);
     @endphp
-    <section class="ws-card" data-workorder="{{ $wo->id }}">
-        <div class="ws-identity" tabindex="0" aria-label="Toggle all panels for w{{ $wo->number }}">
-            <a class="ws-number" href="{{ route('mains.show', $wo->id) }}">w{{ $wo->number }}</a>
-            <span @class(['ws-active' => !$wo->done_at && $wo->approve_at, 'ws-awaiting-approval' => !$wo->done_at && !$wo->approve_at])>{{ $wo->done_at ? 'Completed' : 'approve' }}@if(!$wo->done_at && $wo->approve_at) (@projectDate($wo->approve_at))@endif</span>
-            <span>{{ $wo->unit?->part_number }}</span><span class="ws-secondary-data">S/N {{ $wo->serial_number ?: '—' }}</span>
-            <span>{{ $wo->customer?->name ?: 'No customer' }}</span>
-            @php
-                $manualEcd = $wo->expected_completion_date?->copy()->startOfDay();
-                $manualEcdClass = !$manualEcd ? '' : ($manualEcd->lt(today()) ? 'ws-esd-overdue' : ($manualEcd->lte(today()->addDays(14)) ? 'ws-esd-soon' : 'ws-esd-future'));
-            @endphp
-            <form class="ws-ecd-form" action="{{ route('workorders.status.completion-date', $wo) }}" data-no-spinner>
-                <label for="ws-ecd-{{ $wo->id }}">ECD:</label>
-                <input id="ws-ecd-{{ $wo->id }}" class="ws-ecd-input {{ $manualEcdClass }}" name="expected_completion_date" type="text" data-project-date autocomplete="off" placeholder="dd/Mmm/yyyy" value="{{ format_project_date($manualEcd) }}" data-saved="{{ format_project_date($manualEcd) }}" aria-label="ECD for w{{ $wo->number }}">
-                <button type="button" class="ws-ecd-calendar-button ws-ecd-save" data-ws-calendar aria-label="Open ECD calendar for w{{ $wo->number }}" title="Choose ECD"><i class="bi bi-calendar3"></i></button>
-                <span class="ws-ecd-message" role="status"></span>
-            </form>
-            @if($wo->approve_at)
-                <span class="ws-estimate ws-secondary-data" title="Routes start at Approval in parallel. Each part follows its processes sequentially; STD lists follow their own sequence. Actual return dates adjust remaining time. Traveler uses its longest included process duration.">Process days: <span>{{ $card['duration_days'] }}</span></span>
-                @php
-                    $esd = $card['isd']?->copy()->startOfDay();
-                    $esdClass = !$esd ? '' : ($esd->lt(today()) ? 'ws-esd-overdue' : ($esd->lte(today()->addDays(14)) ? 'ws-esd-soon' : 'ws-esd-future'));
-                @endphp
-                <span class="ws-estimate">Calculated ECD: <span class="{{ $esdClass }}">@if($esd)@projectDate($esd)@else — @endif</span></span>
-                <button type="button" class="ws-remaining-toggle" data-ws-forecast data-ws-remaining="ws-{{ $wo->id }}-forecast" aria-haspopup="dialog" aria-expanded="false" aria-controls="ws-{{ $wo->id }}-forecast" aria-label="Process days breakdown for w{{ $wo->number }}" title="Process days breakdown"><i class="bi bi-eye"></i></button>
-                <template id="ws-{{ $wo->id }}-forecast-template">
-                    @include('admin.workorders.partials.status-forecast')
-                </template>
-            @endif
+    <section @class(['ws-card', 'ws-no-processes' => $processesComplete]) data-workorder="{{ $wo->id }}"
+        data-ws-processes-url="{{ route('workorders.status.panel', [$wo, 'processes']) }}"
+        data-ws-parts-url="{{ route('workorders.status.panel', [$wo, 'parts']) }}">
+        <div class="ws-identity">
+            <div class="ws-identity-data">
+                <a class="ws-number" href="{{ route('mains.show', $wo->id) }}">w{{ $wo->number }}</a>
+                <div class="ws-identity-pair">
+                    <span @class(['ws-active' => !$wo->done_at && $wo->approve_at, 'ws-awaiting-approval' => !$wo->done_at && !$wo->approve_at])>{{ $wo->done_at ? 'Completed' : 'approve' }}@if(!$wo->done_at && $wo->approve_at) (@projectDate($wo->approve_at))@endif</span>
+                    <span title="{{ $customer }}">{{ $customer }}</span>
+                </div>
+                <div class="ws-identity-pair">
+                    <span title="{{ $partNumber }}">{{ $partNumber }}</span>
+                    <span class="ws-secondary-data" title="S/N {{ $serialNumber }}">S/N {{ $serialNumber }}</span>
+                </div>
+            </div>
+            <div class="ws-estimates" aria-live="polite">
+                <form class="ws-ecd-form" action="{{ route('workorders.status.completion-date', $wo) }}" method="post" data-no-spinner>
+                    @csrf
+                    @method('PATCH')
+                    <label for="ws-ecd-{{ $wo->id }}">ECD</label>
+                    <input id="ws-ecd-{{ $wo->id }}" class="ws-ecd-input" name="expected_completion_date" type="text" autocomplete="off" value="{{ $manualEcd }}" data-saved="{{ $manualEcd }}" data-ecd-history="{{ $card['ecd_history'] }}" data-ecd-tone="{{ $card['ecd_tone'] }}" aria-label="ECD for w{{ $wo->number }}">
+                    <button type="button" class="ws-ecd-clear" data-ws-clear-ecd aria-label="Clear ECD for w{{ $wo->number }}" title="Clear ECD" @if(!$manualEcd) hidden @endif><span aria-hidden="true">×</span></button>
+                    <span class="ws-ecd-saving spinner-border" aria-hidden="true"></span>
+                </form>
+                <span class="ws-secondary-data" title="Total forecast days from Approval, including completed operations.">Process days: <span data-ws-days>—</span></span>
+                <span><span data-ws-ecd-label>Calculated ECD:</span> <span data-ws-ecd>—</span></span>
+                <div class="ws-remaining-metric">
+                    @if($progress['has_processes'] ?? false)
+                        Remaining processes: <strong data-ws-pending title="Parts / Bushings">{{ $progress['remaining_parts'] }}/{{ $progress['remaining_bushings'] }}</strong>
+                    @else
+                        <span class="ws-secondary-data">No processes created</span>
+                    @endif
+                </div>
+                <div class="ws-estimate-actions">
+                    <button type="button" class="ws-forecast-toggle" data-ws-forecast="{{ route('workorders.status.panel', [$wo, 'forecast']) }}" data-ws-remaining="ws-{{ $wo->id }}-forecast" aria-controls="ws-{{ $wo->id }}-forecast" aria-label="Calculate forecast for w{{ $wo->number }}" @disabled(!$wo->approve_at) @if(!$wo->approve_at) title="Approval is required to calculate the forecast" @endif><i class="bi bi-calculator" aria-hidden="true"></i> <span>Calculate</span></button>
+                    <button type="button" class="ws-ro-toggle" data-ws-ro="{{ route('mains.quantum-ro-lines', $wo) }}" data-ws-number="w{{ $wo->number }}" aria-haspopup="dialog" aria-controls="wsRoModal" aria-label="RO Envelope for w{{ $wo->number }}">RO Envelope</button>
+                </div>
+            </div>
+            <button type="button" class="ws-card-toggle" aria-controls="{{ $detailsId }}" aria-expanded="{{ $cardOpen ? 'true' : 'false' }}" aria-label="Details for w{{ $wo->number }}"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
         </div>
-        <div class="ws-halves">
+        <div class="ws-halves" id="{{ $detailsId }}" @if(!$cardOpen) hidden @endif>
             <div class="ws-half">
-                <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-processes" aria-controls="ws-{{ $wo->id }}-processes" aria-expanded="{{ in_array("ws-{$wo->id}-processes", $uiState['open'] ?? [], true) ? 'true' : 'false' }}">
+                <button type="button" class="ws-half-toggle" data-ws-default-open data-ws-detail="ws-{{ $wo->id }}-processes" aria-controls="ws-{{ $wo->id }}-processes" aria-expanded="{{ $processesOpen ? 'true' : 'false' }}">
                     <span class="ws-half-label">Parts / Processes</span>
-                    <span>Total <strong>{{ $card['process_total_qty'] }}</strong></span>
-                    <span>Unfinished <strong class="{{ $card['unfinished_qty'] ? 'ws-pending' : 'ws-clear' }}">{{ $card['unfinished_qty'] }}</strong></span>
+                    <span hidden>Total <strong data-ws-count="total"></strong></span>
+                    <span hidden>Unfinished <strong data-ws-count="unfinished" data-ws-highlight></strong></span>
                     <i class="bi bi-chevron-down"></i>
                 </button>
-                <div class="ws-detail" id="ws-{{ $wo->id }}-processes" @if(!in_array("ws-{$wo->id}-processes", $uiState['open'] ?? [], true)) hidden @endif>
-                    @include('admin.workorders.partials.status-processes', ['rows' => $card['processes'], 'sentOnly' => false])
+                <div class="ws-detail" id="ws-{{ $wo->id }}-processes" data-ws-panel="processes" @if(!$processesOpen) hidden @endif>
+                    <div class="ws-empty" role="status">Loading…</div>
                 </div>
             </div>
             <div class="ws-half ws-ec">
-                <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-ec" aria-controls="ws-{{ $wo->id }}-ec" aria-expanded="{{ in_array("ws-{$wo->id}-ec", $uiState['open'] ?? [], true) ? 'true' : 'false' }}">
-                    <span class="ws-half-label">EC</span><strong>{{ $card['ec']->count() }}</strong><i class="bi bi-chevron-down"></i>
+                <button type="button" class="ws-half-toggle" data-ws-default-open data-ws-detail="ws-{{ $wo->id }}-ec" aria-controls="ws-{{ $wo->id }}-ec" aria-expanded="{{ $ecOpen ? 'true' : 'false' }}">
+                    <span class="ws-half-label">EC</span><strong data-ws-count="ec" hidden></strong><i class="bi bi-chevron-down"></i>
                 </button>
-                <div class="ws-detail" id="ws-{{ $wo->id }}-ec" @if(!in_array("ws-{$wo->id}-ec", $uiState['open'] ?? [], true)) hidden @endif>
-                    <table class="dir-table ws-table ws-ec-table"><colgroup><col style="width:28%"><col style="width:12%"><col style="width:30%"><col style="width:30%"></colgroup><thead><tr><th>Part</th><th>EC</th><th>Sent</th><th>Received</th></tr></thead><tbody>
-                    @forelse($card['ec'] as $ec)
-                        @php
-                            $component = $ec->tdr?->component ?? $ec->tdr?->orderComponent;
-                            $partTitle = trim(($component?->ipl_num ?? '').' · '.($component?->part_number ?? '').' · '.($component?->name ?: $ec->description ?: $ec->tdr?->description));
-                        @endphp
-                        <tr><td title="{{ $partTitle }}">{{ $component?->part_number ?: $component?->name ?: '—' }}</td><td class="num" title="{{ $ec->date_finish ? 'EC received' : ($ec->date_start ? 'EC sent' : 'EC open') }}{{ $ec->concession_number ? ' · '.$ec->concession_number : '' }}">
-                            @if($ec->date_finish)
-                                <i class="bi bi-box-arrow-in-left ws-ec-returned" role="img" aria-label="EC received"></i>
-                            @elseif($ec->date_start)
-                                <i class="bi bi-arrow-right ws-ec-sent" role="img" aria-label="EC sent"></i>
-                            @else
-                                <span class="ws-ec-open" aria-label="EC open">EC</span>
-                            @endif
-                        </td><td title="{{ format_project_date($ec->date_start) }}">{{ format_project_date($ec->date_start) ?: '—' }}</td><td title="{{ format_project_date($ec->date_finish) }}">{{ format_project_date($ec->date_finish) ?: '—' }}</td></tr>
-                    @empty
-                        <tr><td colspan="4" class="ws-empty">No EC records.</td></tr>
-                    @endforelse
-                    </tbody></table>
+                <div class="ws-detail" id="ws-{{ $wo->id }}-ec" data-ws-panel="ec" @if(!$ecOpen) hidden @endif>
+                    <div class="ws-empty" role="status">Loading…</div>
                 </div>
             </div>
             <div class="ws-half">
-                <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-parts" aria-controls="ws-{{ $wo->id }}-parts" aria-expanded="{{ in_array("ws-{$wo->id}-parts", $uiState['open'] ?? [], true) ? 'true' : 'false' }}">
+                <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-parts" aria-controls="ws-{{ $wo->id }}-parts" aria-expanded="false">
                     <span class="ws-half-label">Replacement Parts</span>
-                    <span>Ordered <strong>{{ $card['ordered_qty'] }}</strong></span>
-                    <span>Missing <strong class="{{ $card['missing_qty'] ? 'ws-pending' : 'ws-clear' }}">{{ $card['missing_qty'] }}</strong></span>
+                    <span hidden>Ordered <strong data-ws-count="ordered"></strong></span>
+                    <span hidden>Missing <strong data-ws-count="missing" data-ws-highlight></strong></span>
                     <i class="bi bi-chevron-down"></i>
                 </button>
-                <div class="ws-detail" id="ws-{{ $wo->id }}-parts" @if(!in_array("ws-{$wo->id}-parts", $uiState['open'] ?? [], true)) hidden @endif>
-                    @if($card['parts']->isEmpty())
-                        <div class="ws-empty">No outstanding quantities recorded.</div>
-                    @else
-                        <table class="dir-table ws-table ws-receipt-table"><colgroup><col style="width:12%"><col style="width:22%"><col style="width:24%"><col style="width:8%"><col style="width:11%"><col style="width:12%"><col style="width:11%"></colgroup><thead><tr><th>IPL</th><th>Part number</th><th>Description</th><th>List</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Missing</th></tr></thead><tbody>
-                        @foreach($card['parts'] as $part)
-                            <tr><td title="{{ $part['ipl'] }}">{{ $part['ipl'] }}</td><td title="{{ $part['pn'] }}">{{ $part['pn'] ?: '—' }}</td><td title="{{ $part['name'] }}">{{ $part['name'] }}</td><td>{{ $part['kit'] ? 'KIT' : 'PRL' }}</td><td class="num">{{ $part['ordered'] }}</td><td class="num">{{ $part['received'] }}</td><td class="num ws-missing">{{ $part['missing'] }}</td></tr>
-                        @endforeach
-                        </tbody></table>
-                    @endif
+                <div class="ws-detail" id="ws-{{ $wo->id }}-parts" data-ws-panel="parts" hidden>
+                    <div class="ws-empty" role="status">Loading…</div>
                 </div>
             </div>
         </div>

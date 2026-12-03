@@ -54,7 +54,18 @@
             <button type="button" class="btn btn-outline-primary w-100" id="pv-orders-open"><i class="bi bi-clock-history" aria-hidden="true"></i> Repair Orders</button>
         </aside>
     </div>
-    <footer class="pv-footer"><span id="pv-load-status" role="timer" aria-live="off">Loading saved queue…</span><button class="btn btn-primary pv-mobile-selection" type="button" id="pv-selection-jump">Shipping selection</button><button class="btn btn-outline-primary" type="button" id="pv-clear" disabled>Clear selection</button></footer>
+    <footer class="pv-footer"><span id="pv-load-status" role="timer" aria-live="off">Loading saved queue…</span><button class="btn btn-outline-warning" type="button" id="pv-failure-open" hidden>View update error</button><button class="btn btn-primary pv-mobile-selection" type="button" id="pv-selection-jump">Shipping selection</button><button class="btn btn-outline-primary" type="button" id="pv-clear" disabled>Clear selection</button></footer>
+    <dialog id="pv-failure" class="pv-failure-dialog" aria-labelledby="pv-failure-title">
+        <header><h2 id="pv-failure-title">Queue update failed</h2><button type="button" class="btn-close" id="pv-failure-close" aria-label="Close update error"></button></header>
+        <div class="pv-failure-body">
+            <p>The previous saved queue is retained. It has not been replaced by a partial result.</p>
+            <p id="pv-failure-message" class="fw-bold"></p>
+            <p id="pv-failure-context"></p>
+            <div id="pv-failure-groups"></div>
+            <h3>How to resolve</h3><p id="pv-failure-action"></p>
+        </div>
+        <footer><a id="pv-failure-manual" class="btn btn-outline-primary" target="_blank" rel="noopener" hidden>Open manual · Parts</a><button type="button" class="btn btn-secondary" id="pv-failure-dismiss">Close</button></footer>
+    </dialog>
     <dialog id="pv-settings" class="pv-settings-dialog" aria-labelledby="pv-settings-title">
         <form id="pv-settings-form" data-no-spinner>
             <header><h2 id="pv-settings-title">Process tabs</h2><button type="button" class="btn-close" id="pv-settings-close" aria-label="Close settings"></button></header>

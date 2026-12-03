@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\WorkorderStdProcess;
 use App\Services\ManualDateRepairOrderSync;
+use App\Services\PaintFinishAccess;
+use App\Services\PaintQueue;
 use App\Services\ProcessSequenceGuard;
 use App\Services\ProcessSequenceNotifier;
 use Carbon\Carbon;
@@ -35,6 +37,14 @@ class WorkorderStdProcessController extends Controller
         }
 
         $data = $v->validated();
+
+        $fromPaintIndex = $request->boolean('from_paint_index');
+        if ($fromPaintIndex) {
+            abort_unless($stdProcess->std_type === 'paint'
+                && (int) $stdProcess->workorder_id === $request->integer('paint_workorder_id'),
+                422, 'This Paint row no longer matches the selected workorder. Reload Paint and try again.');
+            app(PaintFinishAccess::class)->authorizeUpdate($request->user(), [$stdProcess], $data);
+        }
 
         if (! array_key_exists('date_start', $data) && ! array_key_exists('date_finish', $data) && ! array_key_exists('date_promise', $data)) {
             if ($isAjax) {
@@ -124,6 +134,9 @@ class WorkorderStdProcessController extends Controller
         $stdProcess->user_id = $authId;
         $stdProcess->save();
 
+        $paintQueueChanged = $fromPaintIndex
+            && app(PaintQueue::class)->removeIfCompleted((int) $stdProcess->workorder_id);
+
         $newFinishForNotification = $stdProcess->date_finish ? $stdProcess->date_finish->format('Y-m-d') : null;
         if ($oldFinish === null && $newFinishForNotification !== null) {
             app(ProcessSequenceNotifier::class)->notifyReady($nextProcessForNotification, $stdProcess);
@@ -141,6 +154,7 @@ class WorkorderStdProcessController extends Controller
                 'repair_order' => $stdProcess->repair_order,
                 'date_start_user' => $stdProcess->dateStartUpdatedBy?->selection_name ?: $stdProcess->date_start_user,
                 'date_finish_user' => $stdProcess->dateFinishUpdatedBy?->selection_name ?: $stdProcess->date_finish_user,
+                'paint_queue_changed' => $paintQueueChanged,
             ], 200);
         }
 

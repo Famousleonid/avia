@@ -4,18 +4,15 @@
     $lostTotal = $lostParts->count();
 @endphp
 
-<div class="paint-lost-drawer-wrap is-collapsed" id="paintLostDrawerWrap">
-    <button type="button"
-            class="btn btn-outline-info btn-sm paint-lost-drawer-toggle"
-            id="paintLostDrawerToggle"
-            aria-label="Show lost panel"
-            aria-expanded="false"
-            title="Hide/show lost panel">
-        <i class="bi bi-chevron-up" aria-hidden="true"></i>
-    </button>
-
-<fieldset class="paint-lost-fieldset" id="paintLostPanel">
-    <legend class="paint-lost-legend text-secondary">
+<div class="modal fade" id="paintLostModal" tabindex="-1" aria-labelledby="paintLostTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="paintLostTitle">Lost parts</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="paintLostPanel">
+    <div class="paint-lost-toolbar text-secondary">
         <span id="paintLostCountWrap"
               class="paint-lost-count flex-shrink-0"
               data-total="{{ $lostTotal }}"
@@ -28,13 +25,14 @@
                placeholder="Search part number..."
                autocomplete="off"
                aria-label="Search part number">
-    </legend>
-    <div class="d-flex flex-row align-items-start gap-2">
-        <div class="flex-grow-1 paint-lost-scroll overflow-x-auto overflow-y-hidden">
+        <button type="button" class="btn btn-outline-success btn-sm" data-bs-toggle="modal"
+                data-bs-target="#paintLostAddModal" id="paintLostAddButton">Add lost part</button>
+    </div>
+        <div class="paint-lost-scroll">
             @if($lostParts->isEmpty())
                 <p class="text-muted small mb-0 py-2 px-1">No lost parts recorded.</p>
             @else
-                <div class="d-flex flex-nowrap gap-3 pb-2 align-items-start paint-lost-track">
+                <div class="paint-lost-track">
                     @foreach ($lostParts as $lost)
                         @php
                             $thumb = $lost->getFirstMediaThumbnailUrl('lost');
@@ -44,7 +42,6 @@
                             $lostSearchHay = \Illuminate\Support\Str::lower((string) ($lost->part_number ?? ''));
                         @endphp
                         <div class="flex-shrink-0 paint-lost-item text-center"
-                             style="width: 100px;"
                              data-paint-lost-search="{{ e($lostSearchHay) }}">
                             <div class="small text-secondary text-truncate mb-1 px-0" title="{{ $lost->part_number }}">{{ $lost->part_number }}</div>
                             <div class="position-relative d-inline-block px-1 ">
@@ -53,8 +50,8 @@
                                    data-fancybox="paint-lost"
                                    data-caption="{{ $caption }}">
                                     <img src="{{ $thumb }}"
-                                         width="80"
-                                         height="80"
+                                         width="120"
+                                         height="120"
                                          class="rounded border border-secondary border-opacity-50 paint-lost-thumb"
                                          alt=""
                                          loading="lazy">
@@ -73,30 +70,22 @@
                 </div>
             @endif
         </div>
-        <div class="flex-shrink-0 pt-0">
-            <button type="button"
-                    class="btn btn-outline-success btn-sm"
-                    data-bs-toggle="modal"
-                    data-bs-target="#paintLostAddModal"
-                    title="Add lost part">
-                <i class="bi bi-plus-lg"></i>
-            </button>
-        </div>
+      </div>
     </div>
-</fieldset>
+  </div>
 </div>
 
 {{-- Модалка: part number / serial / photo / comment --}}
 <div class="modal fade" id="paintLostAddModal" tabindex="-1" aria-labelledby="paintLostAddModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content bg-dark text-light border-secondary">
+        <div class="modal-content border-secondary">
             <form id="paintLostForm"
                   enctype="multipart/form-data"
                   autocomplete="off">
                 @csrf
                 <div class="modal-header border-secondary py-2">
                     <h6 class="modal-title" id="paintLostAddModalLabel">Lost part</h6>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-2">

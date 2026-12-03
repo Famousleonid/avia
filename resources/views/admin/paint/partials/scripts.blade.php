@@ -77,8 +77,6 @@
         if (!cell) return;
 
         var fullyClosed = rows.length > 0 && rows.every(function (r) {
-            var finish = r.querySelector('input[name="date_finish"].js-paint-date-ymd');
-            if (finish) return !!finish.value;
             return r.getAttribute('data-paint-closed') === '1';
         });
 
@@ -128,6 +126,7 @@
     }
 
     function openPaintDatePicker(aid) {
+        if (aid.disabled) return;
         if (typeof aid.showPicker === 'function') {
             try {
                 aid.showPicker();
@@ -138,20 +137,6 @@
     }
 
     function initPaintNativeDateInputs() {
-        function clearPaintDateWrap(wrap) {
-            var ymd = wrap.querySelector('.js-paint-date-ymd');
-            var display = wrap.querySelector('.paint-date-display');
-            var aid = wrap.querySelector('.js-paint-picker-aid');
-            if (ymd) ymd.value = '';
-            if (aid) aid.value = '';
-            if (display) {
-                display.value = '';
-                syncPaintDateDisplayState(display);
-                display.classList.add('is-invalid');
-                setTimeout(function () { display.classList.remove('is-invalid'); }, 1200);
-            }
-        }
-
         function collectFirstError(data) {
             if (!data) return '';
             if (data.errors && typeof data.errors === 'object') {
@@ -163,14 +148,16 @@
             return String(data.message || '');
         }
 
-        async function submitPaintDateForm(form, wrap) {
+        async function submitPaintDateForm(form, ymd, aid) {
             var url = form && form.getAttribute ? form.getAttribute('action') : '';
             if (!url) return;
             if (form.classList.contains('is-saving')) return;
             form.classList.add('is-saving');
+            aid.disabled = true;
 
             try {
                 var fd = new FormData(form);
+                fd.set(ymd.name, aid.value || '');
                 var res = await fetch(url, {
                     method: 'POST',
                     headers: {
@@ -182,45 +169,19 @@
                 });
                 var data = await res.json().catch(function () { return {}; });
 
-                if (res.status === 422 || data?.success === false) {
-                    var msg = collectFirstError(data) || 'Validation error';
-                    if (typeof window.notifyError === 'function') window.notifyError(msg, 2500);
-
-                    if (msg === 'The end date cannot be earlier than the start date.') {
-                        clearPaintDateWrap(wrap);
-                        var clearedYmd = wrap.querySelector('.js-paint-date-ymd');
-                        if (clearedYmd) clearedYmd.dataset.original = '';
-                        return;
-                    }
-
-                    var ymd = wrap.querySelector('.js-paint-date-ymd');
-                    var display = wrap.querySelector('.paint-date-display');
-                    var aid = wrap.querySelector('.js-paint-picker-aid');
-                    var prev = String(wrap.dataset.prevYmd || '');
-                    if (ymd) ymd.value = prev;
-                    if (aid) aid.value = prev;
-                    if (display) {
-                        display.value = prev ? formatPaintDateFromYmd(prev) : '';
-                        syncPaintDateDisplayState(display);
-                    }
-                    return;
+                if (!res.ok || data?.success !== true) {
+                    var message = res.status === 404
+                        ? 'This Paint row is no longer available. Reload Paint and try again.'
+                        : collectFirstError(data);
+                    throw new Error(message || 'Could not save the Paint date.');
                 }
-
-                if (!res.ok) throw new Error('Request failed');
 
                 if (data && data.paint_queue_changed) {
                     window.location.reload();
                     return;
                 }
 
-                var okYmd = wrap.querySelector('.js-paint-date-ymd');
-                if (okYmd) okYmd.dataset.original = okYmd.value || '';
-                var display = wrap.querySelector('.paint-date-display');
-                if (display && okYmd) {
-                    var userName = okYmd.name === 'date_finish' ? data.date_finish_user : data.date_start_user;
-                    display.title = paintDateTitle(okYmd.name, userName || data.user || '');
-                }
-                var row = wrap.closest('tr[data-wo-id]');
+                var row = form.closest('tr[data-wo-id]');
                 if (row && Object.prototype.hasOwnProperty.call(data, 'date_start')) {
                     syncPaintDateFieldFromPayload(row, 'date_start', data.date_start, data.date_start_user || data.user || '');
                 }
@@ -237,8 +198,10 @@
                     window.showNotification(okText, 'success', 2000);
                 }
             } catch (e) {
-                if (typeof window.notifyError === 'function') window.notifyError('Request failed', 2500);
+                aid.value = ymd.value || '';
+                if (typeof window.notifyError === 'function') window.notifyError(e?.message || 'Could not save the Paint date.', 2500);
             } finally {
+                aid.disabled = false;
                 form.classList.remove('is-saving');
                 if (typeof window.safeHideSpinner === 'function') window.safeHideSpinner();
             }
@@ -275,14 +238,47 @@
             });
 
             aid.addEventListener('change', function () {
-                wrap.dataset.prevYmd = String(ymd.value || '');
-                ymd.value = aid.value || '';
-                display.value = aid.value ? formatPaintDateFromYmd(aid.value) : '';
-                syncPaintDateDisplayState(display);
                 var form = wrap.closest('form');
                 if (!form) return;
-                submitPaintDateForm(form, wrap);
+                submitPaintDateForm(form, ymd, aid);
             });
+        });
+    }
+
+    // Queue position belongs to the WO, not to its List/detail process.
+    // Move the existing controls so their value and event handlers survive filtering.
+    function syncVisiblePaintQueueRows() {
+        var groups = new Map();
+        document.querySelectorAll('#paint-sortable-tbody tr[data-wo-id]').forEach(function (row) {
+            var id = row.getAttribute('data-wo-id');
+            if (!groups.has(id)) groups.set(id, []);
+            groups.get(id).push(row);
+        });
+        groups.forEach(function (rows) {
+            var current = rows.find(function (row) { return row.classList.contains('paint-row-master'); });
+            var visible = rows.find(function (row) { return !row.classList.contains('d-none'); }) || rows[0];
+            if (current && current !== visible) {
+                var source = current.querySelector('.paint-col-priority');
+                var target = visible.querySelector('.paint-col-priority');
+                if (!source || !target) return;
+                var placeholder = Array.from(target.childNodes);
+                target.replaceChildren.apply(target, Array.from(source.childNodes));
+                source.replaceChildren.apply(source, placeholder);
+                if (canManagePaintQueue) {
+                    var sourceHandle = current.cells[0];
+                    var targetHandle = visible.cells[0];
+                    var handlePlaceholder = Array.from(targetHandle.childNodes);
+                    targetHandle.replaceChildren.apply(targetHandle, Array.from(sourceHandle.childNodes));
+                    sourceHandle.replaceChildren.apply(sourceHandle, handlePlaceholder);
+                    targetHandle.classList.toggle('paint-drag-handle', current.classList.contains('paint-row-queued'));
+                    sourceHandle.classList.remove('paint-drag-handle');
+                    sourceHandle.removeAttribute('title');
+                    if (current.classList.contains('paint-row-queued')) targetHandle.title = 'Drag';
+                }
+                current.classList.remove('paint-row-master');
+                visible.classList.add('paint-row-master');
+            }
+            syncPaintQueueAddControl(visible);
         });
     }
 
@@ -325,6 +321,7 @@
                 var hideByClosed = needHideClosed && isClosed;
                 tr.classList.toggle('d-none', hideBySearch || hideByDateStart || hideByClosed);
             });
+            syncVisiblePaintQueueRows();
         }
 
         window.paintApplyTableFilter = applyFilter;
@@ -420,9 +417,7 @@
                         if (ok) runPaintLostDelete(url);
                     });
                 } else {
-                    window.appConfirm('Delete this record?', { okText: 'Delete', okClass: 'btn-danger' }).then(function (ok) {
-                        if (ok) runPaintLostDelete(url);
-                    });
+                    window.showNotification('Confirmation is unavailable. The lost part was not deleted.', 'error', 4000);
                 }
             });
         });
@@ -507,52 +502,28 @@
         });
     }
 
-    function initPaintLostDrawer() {
-        var wrap = document.getElementById('paintLostDrawerWrap');
-        var btn = document.getElementById('paintLostDrawerToggle');
-        if (!wrap || !btn) return;
-
-        var KEY = 'paint_lost_drawer_open';
-        var isOpen = false;
-        var shouldAnimateOpen = false;
-        try {
-            var saved = window.UserScopedSessionStorage.getItem(KEY);
-            if (saved === '1') {
-                shouldAnimateOpen = true;
-            }
-        } catch (_) {}
-
-        function render() {
-            wrap.classList.toggle('is-collapsed', !isOpen);
-            btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-            btn.setAttribute('aria-label', isOpen ? 'Hide lost panel' : 'Show lost panel');
-            btn.title = isOpen ? 'Hide lost panel' : 'Show lost panel';
-        }
-
-        btn.addEventListener('click', function () {
-            isOpen = !isOpen;
-            render();
-            try {
-                window.UserScopedSessionStorage.setItem(KEY, isOpen ? '1' : '0');
-            } catch (_) {}
+    function initPaintLostModal() {
+        var gallery = document.getElementById('paintLostModal');
+        var add = document.getElementById('paintLostAddModal');
+        if (!gallery || !add) return;
+        document.body.appendChild(gallery);
+        document.body.appendChild(add);
+        var returnToGallery = false;
+        add.addEventListener('show.bs.modal', function (event) {
+            returnToGallery = !!event.relatedTarget && gallery.contains(event.relatedTarget);
         });
-
-        render();
-        if (shouldAnimateOpen) {
-            setTimeout(function () {
-                isOpen = true;
-                render();
-            }, 90);
-        }
+        add.addEventListener('hidden.bs.modal', function () {
+            if (returnToGallery) bootstrap.Modal.getOrCreateInstance(gallery).show();
+            returnToGallery = false;
+        });
     }
-
     function bootPaintPage() {
         initPaintNativeDateInputs();
         initPaintTableSearch();
         initPaintLostSearch();
         initPaintLostDelete();
         initPaintLostParts();
-        initPaintLostDrawer();
+        initPaintLostModal();
 
         @if($canReorderPaint ?? false)
         (function initPaintSortable() {

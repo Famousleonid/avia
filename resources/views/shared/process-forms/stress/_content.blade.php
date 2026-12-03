@@ -23,7 +23,7 @@
     <div class="col-3 text-end pe-2 pt-3"><strong>MANUAL REF:</strong></div>
     <div class="col-3 border-all text-center" style="height: 55px">
         @foreach($manuals as $manual)
-            @if($manual->id == $current_wo->unit->manual_id)
+            @if($manual->id == ($manual_id ?? $current_wo->unit->manual_id))
                 <h6 class="text-center mt-3"><strong>{{ format_cmm_number($manual->number) }}</strong></h6>
             @endif
         @endforeach

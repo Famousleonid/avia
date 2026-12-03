@@ -102,18 +102,13 @@ class DestructionCertificatePartTest extends TestCase
         $this->assertNull(LogCard::where('workorder_id', $wo->id)->first()->component_data);
     }
 
-    public function test_legacy_scope_requires_exactly_one_resolved_part(): void
+    public function test_empty_scope_does_not_supply_a_part_to_the_certificate(): void
     {
         [$wo, $part] = $this->receivedPart();
         $wo->unit->update(['part_number' => $part->part_number]);
         $wo->update([
             'scope_type' => null, 'scope_component_id' => null,
             'instruction_id' => $this->createInstruction(['name' => 'Overhaul'])->id,
-        ]);
-        $this->assertSame('RECEIVED-PN', Certificate::rowsForWorkorder($wo->fresh())[0]['part_number']);
-        Component::create([
-            'manual_id' => $part->manual_id, 'part_number' => $part->part_number,
-            'name' => 'Other IPL', 'ipl_num' => '9-100',
         ]);
         $this->assertSame([], Certificate::rowsForWorkorder($wo->fresh()));
     }

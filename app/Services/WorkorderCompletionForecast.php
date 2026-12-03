@@ -24,26 +24,43 @@ class WorkorderCompletionForecast
         return $days > 0 ? $days : max(0, (int) config('workorder_completion.fallback_days.'.$key, 0));
     }
 
-    public function tdrOperations(Collection $rows): Collection
+    public function tdrOperations(Collection $rows, bool $includeShipment = true, bool $includeExcluded = false): Collection
     {
-        return $rows->sortBy([['sort_order', 'asc'], ['id', 'asc']])
-            ->filter(fn ($row) => !$row->ignore_row && $this->includes($row->processName))
-            ->groupBy(fn ($row) => $row->in_traveler ? 'traveler:'.($row->traveler_group ?: 1) : 'process:'.$row->id)
-            ->map(function ($group, $key) {
+        return $this->tdrOperationGroups($rows->sortBy([['sort_order', 'asc'], ['id', 'asc']]), $includeExcluded)
+            ->map(function ($group, $key) use ($includeShipment) {
                 $isTraveler = str_starts_with($key, 'traveler:');
                 $first = $group->first();
-                $shipment = $group->first(fn ($row) => $row->date_start && !$row->date_finish) ?? $first;
-                return [
+                $operation = [
                     'name' => $isTraveler ? 'Traveler' : $first->processName->name,
                     // A Traveler is one shipment: use its longest member, then continue the route.
                     'days' => (int) $group->max(fn ($row) => $this->days($row->processName)),
-                    'start' => $group->pluck('date_start')->filter()->min(),
                     'finish' => $group->every(fn ($row) => (bool) $row->date_finish)
                         ? $group->pluck('date_finish')->max() : null,
-                    'ro' => $shipment->repair_order,
-                    'vendor' => $shipment->vendor?->name,
                 ];
+                if ($includeShipment) {
+                    $shipment = $group->first(fn ($row) => $row->date_start && !$row->date_finish) ?? $first;
+                    $operation['start'] = $group->pluck('date_start')->filter()->min();
+                    $operation['ro'] = $shipment->repair_order;
+                    $operation['vendor'] = $shipment->vendor?->name;
+                }
+                return $operation;
             })->values();
+    }
+
+    public function tdrOperationCounts(Collection $rows): array
+    {
+        $groups = $this->tdrOperationGroups($rows);
+
+        return [
+            'total' => $groups->count(),
+            'remaining' => $groups->filter(fn ($group) => $group->contains(fn ($row) => !$row->date_finish))->count(),
+        ];
+    }
+
+    private function tdrOperationGroups(Collection $rows, bool $includeExcluded = false): Collection
+    {
+        return $rows->filter(fn ($row) => !$row->ignore_row && $row->processName && ($includeExcluded || $this->includes($row->processName)))
+            ->groupBy(fn ($row) => $row->in_traveler ? 'traveler:'.($row->traveler_group ?: 1) : 'process:'.$row->id);
     }
 
     public function bushingOperations(Collection $rows): Collection
@@ -58,16 +75,20 @@ class WorkorderCompletionForecast
             ])->values();
     }
 
-    public function stdOperations(Collection $rows): Collection
+    public function stdOperations(Workorder $workorder, Collection $rows): Collection
     {
         // STD lists travel as one list, not once per member/quantity.
-        return $rows->filter(fn ($row) => !$row->ignore_row && in_array($row->std_type, ['ndt', 'cad'], true))
-            ->filter(fn ($row) => app(WorkorderStdApplicability::class)->appliesTo($row))
+        $rows = $rows->filter(fn ($row) => !$row->ignore_row && in_array($row->std_type, ['ndt', 'cad'], true));
+        if ($rows->isEmpty()) return $rows;
+
+        $types = (new WorkorderFormCalculation($workorder))->applicableStdTypes($rows->pluck('std_type')->unique()->all());
+
+        return $rows->whereIn('std_type', $types)
             ->sortBy(fn ($row) => $row->std_type === 'ndt' ? 0 : 1)
             ->map(fn ($row) => ['name' => strtoupper($row->std_type).' STD', 'days' => $this->days($row->processName), 'finish' => $row->date_finish])->values();
     }
 
-    public function calculate(Workorder $workorder, Collection $routes): array
+    public function calculate(Workorder $workorder, Collection $routes, bool $includeBreakdown = true): array
     {
         if (!$workorder->approve_at) return ['days' => null, 'date' => null, 'routes' => []];
         $routes = $routes->filter(fn ($route) => $route->isNotEmpty());
@@ -91,11 +112,15 @@ class WorkorderCompletionForecast
                     if (!$first) $cursor->addDays(max(0, (int) config('workorder_completion.between_process_days', 2)));
                     $cursor->addDays($operation['days']);
                 }
-                if ($cursor->gt($routeEnd)) $routeEnd = $cursor->copy();
-                $steps[] = ['name' => $operation['name'] ?? 'Process', 'days' => $operation['days'], 'gap' => $gap, 'finish' => $operation['finish'], 'end' => $cursor->copy()];
+                if ($includeBreakdown) {
+                    if ($cursor->gt($routeEnd)) $routeEnd = $cursor->copy();
+                    $steps[] = ['name' => $operation['name'] ?? 'Process', 'days' => $operation['days'], 'gap' => $gap, 'finish' => $operation['finish'], 'end' => $cursor->copy()];
+                }
                 $first = false;
             }
-            $details[] = ['label' => $label, 'steps' => $steps, 'days' => (int) $approval->diffInDays($routeEnd), 'end' => $routeEnd];
+            if ($includeBreakdown) {
+                $details[] = ['label' => $label, 'steps' => $steps, 'days' => (int) $approval->diffInDays($routeEnd), 'end' => $routeEnd];
+            }
             // Routes run in parallel; operations within each route run sequentially.
             if ($cursor->gt($end)) $end = $cursor->copy();
         }

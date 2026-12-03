@@ -6,16 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Models\{Customer, UserUiSetting, Workorder};
 use App\Services\WorkorderStatus;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class WorkorderStatusController extends Controller
 {
+    private const SORT_MODES = ['remaining', 'ecd'];
+
     public function efficiency(Request $request, \App\Services\WorkorderEfficiency $efficiency)
     {
         $data = $request->validate(['part_number' => ['nullable', 'string', 'max:255']]);
         return view('admin.workorders.efficiency', $efficiency->report($data['part_number'] ?? null));
     }
 
-    public function updateCompletionDate(Request $request, Workorder $workorder)
+    public function updateCompletionDate(Request $request, Workorder $workorder, WorkorderStatus $status)
     {
         abort_unless($request->user()?->roleIs(['Admin', 'Manager']), 403);
         $data = $request->validate([
@@ -24,7 +27,49 @@ class WorkorderStatusController extends Controller
         $workorder->expected_completion_date = parse_project_date($data['expected_completion_date']);
         $workorder->save();
 
-        return response()->json(['date' => format_project_date($workorder->expected_completion_date)]);
+        return response()->json([
+            'date' => format_project_date($workorder->expected_completion_date),
+            'ecd_history' => $status->completionDateHistory([$workorder->id])->get($workorder->id),
+            'ecd_tone' => $status->manualEcdTone($workorder->expected_completion_date),
+        ]);
+    }
+
+    public function panel(Request $request, Workorder $workorder, string $section, WorkorderStatus $status)
+    {
+        abort_unless($request->user()?->roleIs(['Admin', 'Manager']), 403);
+
+        if ($section === 'processes') {
+            $card = $status->processDetails($workorder);
+            $panels = [
+                'processes' => [
+                    'html' => view('admin.workorders.partials.status-processes', ['card' => $card, 'rows' => $card['processes']])->render(),
+                    'counts' => ['total' => $card['process_total_qty'], 'unfinished' => $card['unfinished_qty']],
+                ],
+                'ec' => [
+                    'html' => view('admin.workorders.partials.status-ec', ['rows' => $card['ec']])->render(),
+                    'counts' => ['ec' => $card['ec']->count()],
+                ],
+            ];
+        } elseif ($section === 'parts') {
+            $card = $status->replacementParts($workorder);
+            $panels = ['parts' => [
+                'html' => view('admin.workorders.partials.status-parts', ['rows' => $card['parts']])->render(),
+                'counts' => ['ordered' => $card['ordered_qty'], 'missing' => $card['missing_qty']],
+            ]];
+        } else {
+            abort_unless($section === 'forecast' && $workorder->approve_at, 404);
+            $card = $status->forecastDetails($workorder);
+            $date = $card['isd'];
+            $panels = ['forecast' => [
+                'html' => view('admin.workorders.partials.status-forecast', ['card' => $card, 'wo' => $workorder])->render(),
+                'days' => $card['duration_days'],
+                'date' => format_project_date($date),
+                'last_return' => format_project_date($card['last_return']),
+                'tone' => $date?->lt(today()) ? 'overdue' : ($date?->lte(today()->addDays(14)) ? 'soon' : 'future'),
+            ]];
+        }
+
+        return response()->json(['panels' => $panels], 200, ['Cache-Control' => 'no-store']);
     }
 
     public function index(Request $request, WorkorderStatus $status)
@@ -35,13 +80,16 @@ class WorkorderStatusController extends Controller
             ->where('scope', 'wo-status')->where('key', 'state')->value('value');
         $saved = is_array($saved) ? $saved : [];
         $savedFilters = is_array($saved['filters'] ?? null) ? $saved['filters'] : [];
+        $savedSort = $savedFilters['sort'] ?? null;
+        if (!in_array($savedSort, self::SORT_MODES, true)) $savedSort = null;
         // Restore on the server so the first screen already contains the user's results.
-        if (!$json && !$request->hasAny(['customer_id', 'workorder_id', 'number', 'state'])) {
+        if (!$json && !$request->hasAny(['customer_id', 'workorder_id', 'number', 'state', 'sort'])) {
             $customer = $savedFilters['customer_id'] ?? null;
             $request->merge([
                 'customer_id' => is_scalar($customer) && Customer::whereKey($customer)->exists() ? $customer : null,
                 'number' => substr(preg_replace('/\D/', '', is_scalar($savedFilters['number'] ?? null) ? (string) $savedFilters['number'] : ''), 0, 20),
                 'state' => $this->normalizeStates($savedFilters['state'] ?? 'active'),
+                'sort' => $savedSort,
             ]);
         }
         $filters = $request->validate([
@@ -50,6 +98,7 @@ class WorkorderStatusController extends Controller
             'number' => ['nullable', 'string', 'max:20', 'regex:/^[wW\s\d]*$/'],
             'page' => ['nullable', 'integer', 'min:1'],
             'state' => ['nullable', 'string', 'max:100', 'regex:/^(all|active|approved|completed)(,(all|active|approved|completed))*$/'],
+            'sort' => ['nullable', Rule::in(self::SORT_MODES)],
         ]);
         $query = Workorder::query()->when($filters['customer_id'] ?? null, fn ($q, $id) => $q->where('customer_id', $id));
         $query->when($filters['workorder_id'] ?? null, fn ($q, $id) => $q->whereKey($id));
@@ -63,21 +112,37 @@ class WorkorderStatusController extends Controller
         }
         $selectedNumber = $number ?: (($filters['workorder_id'] ?? null) ? Workorder::whereKey($filters['workorder_id'])->value('number') : '');
         $activeFilters = ['customer_id' => (string) ($filters['customer_id'] ?? ''), 'number' => (string) $selectedNumber, 'state' => $states];
+        $sort = $filters['sort'] ?? null;
+        if ($sort) $activeFilters['sort'] = $sort;
         $matchesSaved = $activeFilters === [
             'customer_id' => (string) ($savedFilters['customer_id'] ?? ''),
             'number' => preg_replace('/\D/', '', is_scalar($savedFilters['number'] ?? null) ? (string) $savedFilters['number'] : ''),
             'state' => $this->normalizeStates($savedFilters['state'] ?? 'active'),
-        ];
+        ] + ($savedSort ? ['sort' => $savedSort] : []);
         $uiState = !$json && $matchesSaved ? $saved : [];
         $uiState['filters'] = $activeFilters;
         unset($uiState['pages'], $uiState['lastWorkorder']);
         $uiState['scroll'] = ['left' => (int) ($uiState['scroll']['left'] ?? 0)];
         $page = $json ? (int) ($filters['page'] ?? 1) : 1;
-        $workorders = $query->with(['customer', 'unit.manual'])->orderByDesc('number')->orderByDesc('id')
-            ->paginate(8, ['*'], 'page', $page)
+        $processProgress = null;
+        if ($sort === 'remaining') {
+            $processProgress = $status->processProgress((clone $query)->get(['id']))
+                ->filter(fn ($progress) => $progress['has_processes']);
+            $query->whereIntegerInRaw('workorders.id', $processProgress->keys()->all());
+            $nonzero = $processProgress->map(fn ($progress) => $progress['total_remaining'])->filter();
+            if ($nonzero->isNotEmpty()) {
+                $query->orderByRaw('CASE workorders.id '.$nonzero->map(fn () => 'WHEN ? THEN ?')->implode(' ').' ELSE 0 END',
+                    $nonzero->flatMap(fn ($count, $id) => [$id, $count])->all());
+            }
+        } elseif ($sort === 'ecd') {
+            $query->orderByRaw('workorders.expected_completion_date IS NULL')
+                ->orderBy('workorders.expected_completion_date');
+        }
+        $workorders = $query->with(['customer', 'unit:id,part_number'])->orderByDesc('number')->orderByDesc('id')
+            ->paginate(15, ['*'], 'page', $page)
             ->appends(array_filter($activeFilters, fn ($value) => $value !== ''));
         $nextUrl = $workorders->nextPageUrl();
-        $cards = $workorders->getCollection()->map(fn ($wo) => $status->forWorkorder($wo));
+        $cards = $status->summaries($workorders->getCollection(), $processProgress);
         if ($json) {
             return response()->json([
                 'html' => view('admin.workorders.partials.status-cards', compact('cards'))->render(),

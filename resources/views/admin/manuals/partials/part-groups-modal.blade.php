@@ -731,7 +731,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (group) groups = groups.map(function (item) { return item.id === group.id ? Object.assign(data.group, { update_url: group.update_url, delete_url: group.delete_url }) : item; });
             else window.location.reload();
             renderList(); renderTableGroupBadges(); highlightGroupInList(data.group.id); showNotification(data.message, 'success');
-        } catch (error) { showNotification(error.message, 'error'); } finally { refreshBushingWarning(); }
+        } catch (error) { showNotification(escapeHtml(error.message), 'error'); } finally { refreshBushingWarning(); }
     });
     document.getElementById('manual-part-group-delete').addEventListener('click', async function () {
         const group = groups.find(function (item) { return item.id === Number(document.getElementById('manual-part-group-id').value); });

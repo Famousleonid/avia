@@ -1,5 +1,6 @@
 {{-- Partial: Part Processes body (table + modals) for modal --}}
 {{-- Requires: $current_tdr, $current_wo, $tdrProcesses, $proces, $vendors, $ecEligibleProcessNameIds --}}
+<link rel="stylesheet" href="{{ asset('css/tdr-process-sort.css') }}?v={{ filemtime(public_path('css/tdr-process-sort.css')) }}">
 @php
     $ecProcessNameId = \App\Models\ProcessName::whereIdentityName('EC')->value('id');
     $comp = $current_tdr->component;
@@ -16,39 +17,6 @@
             ->all()
         : [];
 
-    $travelerVisualRowCount = 0;
-    foreach ($tdrProcesses as $_tp) {
-        if ((int) $_tp->tdrs_id !== (int) $current_tdr->id || ! $_tp->processName) {
-            continue;
-        }
-        $_processData = \App\Models\TdrProcess::normalizeStoredProcessIds($_tp->processes);
-        $_processName = $_tp->processName->name;
-        $_isEc = ($ecProcessNameId !== null && (int) $_tp->process_names_id === (int) $ecProcessNameId);
-        $_isNdtWithPlus = strpos($_tp->processName?->identityName() ?? '', 'NDT-') === 0 && ! empty($_tp->plus_process);
-        if ($_isEc) {
-            if ((bool) $_tp->in_traveler) {
-                $travelerVisualRowCount++;
-            }
-            continue;
-        }
-        if ($_isNdtWithPlus || \App\Models\ProcessName::isMachiningPrintedForm($_tp->processName)) {
-            if ((bool) $_tp->in_traveler) {
-                $travelerVisualRowCount++;
-            }
-            continue;
-        }
-        if (is_array($_processData) && $_processData !== []) {
-            foreach ($_processData as $_) {
-                if ((bool) $_tp->in_traveler) {
-                    $travelerVisualRowCount++;
-                }
-            }
-            continue;
-        }
-        if ((bool) $_tp->in_traveler) {
-            $travelerVisualRowCount++;
-        }
-    }
     $travelerFormRendered = [];
     $travelerCheckboxRendered = [];
     $processVisualRowNumber = 0;
@@ -420,10 +388,10 @@
                         $processStructureLocked = $assignedRoStructureRestricted
                             && filled(trim((string) $tdrProcessRow->repair_order));
                         /* без table-secondary — иначе Bootstrap даёт свой бледный hover */
-                        $trClass = $inTr ? ' traveler-block-row traveler-locked' : '';
+                        $trClass = $inTr ? ' traveler-block-row' : '';
                     @endphp
 
-                    @if(!$tdrProcessRow->processName) @continue @endif
+                    @if(!$tdrProcessRow->processName && !$inTr) @continue @endif
 
                     @if($isEc)
                         @php $processVisualRowNumber++; @endphp
@@ -445,12 +413,12 @@
                             <td class="text-center process-description-cell">{{ $tdrProcessRow->description ?? '' }}</td>
                             @php $showTravelerCheckbox = empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
                             @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', ['showTravelerCheckbox' => $showTravelerCheckbox])
-                            <td class="text-center process-action-cell">
+                            <td data-process-no-drag class="text-center process-action-cell">
                                 @if($processStructureLocked)
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>
                                     @include('admin.tdr-processes.partials.processes-body-ro-delete-lock')
                                 @elseif($inTr)
-                                    <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled title="{{ __('UnGroup Traveler to edit') }}"><i class="bi bi-pencil-square"></i></button>
+                                    <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}"><i class="bi bi-pencil-square"></i></button>
                                     <button type="button" class="btn btn-outline-danger btn-sm disabled" disabled title="{{ __('UnGroup Traveler to delete') }}"><i class="bi bi-trash"></i></button>
                                 @elseif($isEcEditable)
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}">
@@ -468,15 +436,15 @@
                                 @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
                                 @if(empty($travelerFormRendered[$travelerGroup]))
                                     @php $travelerFormRendered[$travelerGroup] = true; @endphp
-                                    <td class="text-center align-middle p-2 traveler-merged-form-cell">
+                                    <td data-process-no-drag class="text-center align-middle p-2 traveler-merged-form-cell">
                                         @include('admin.tdr-processes.partials.processes-body-traveler-form-controls')
 
                                     </td>
                                 @else
-                                    <td class="text-center align-middle text-muted small">— </td>
+                                    <td data-process-no-drag class="text-center align-middle text-muted small">— </td>
                                 @endif
                             @else
-                            <td class="text-center">
+                            <td data-process-no-drag class="text-center">
                                 @include('admin.tdr-processes.partials.processes-body-standard-form-controls', ['combinedFormProcessId' => null])
                             </td>
                             @endif
@@ -513,12 +481,12 @@
                             @unless($isMachining)<td class="text-center process-description-cell">{{ $tdrProcessRow->description ?? '' }}</td>@endunless
                             @php $showTravelerCheckbox = empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
                             @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', ['showTravelerCheckbox' => $showTravelerCheckbox])
-                            <td class="text-center process-action-cell">
+                            <td data-process-no-drag class="text-center process-action-cell">
                                 @if($processStructureLocked)
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>
                                     @include('admin.tdr-processes.partials.processes-body-ro-delete-lock')
                                 @elseif($inTr)
-                                    <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled><i class="bi bi-pencil-square"></i></button>
+                                    <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}"><i class="bi bi-pencil-square"></i></button>
                                     <button type="button" class="btn btn-outline-danger btn-sm disabled" disabled><i class="bi bi-trash"></i></button>
                                 @else
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
@@ -529,15 +497,15 @@
                                 @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
                                 @if(empty($travelerFormRendered[$travelerGroup]))
                                     @php $travelerFormRendered[$travelerGroup] = true; @endphp
-                                    <td class="text-center align-middle p-2 traveler-merged-form-cell">
+                                    <td data-process-no-drag class="text-center align-middle p-2 traveler-merged-form-cell">
                                         @include('admin.tdr-processes.partials.processes-body-traveler-form-controls')
 
                                     </td>
                                 @else
-                                    <td class="text-center align-middle text-muted small">— </td>
+                                    <td data-process-no-drag class="text-center align-middle text-muted small">— </td>
                                 @endif
                             @else
-                            <td class="text-center">
+                            <td data-process-no-drag class="text-center">
                                 @include('admin.tdr-processes.partials.processes-body-standard-form-controls', ['combinedFormProcessId' => null])
                             </td>
                             @endif
@@ -560,12 +528,12 @@
                                         'showTravelerCheckbox' => $showTravelerCheckbox,
                                         'travelerSpecificationId' => $process,
                                     ])
-                                    <td class="text-center process-action-cell">
+                                    <td data-process-no-drag class="text-center process-action-cell">
                                         @if($processStructureLocked)
                                             <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>
                                             @include('admin.tdr-processes.partials.processes-body-ro-delete-lock')
                                         @elseif($inTr)
-                                            <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled><i class="bi bi-pencil-square"></i></button>
+                                            <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}"><i class="bi bi-pencil-square"></i></button>
                                             <button type="button" class="btn btn-outline-danger btn-sm disabled" disabled><i class="bi bi-trash"></i></button>
                                         @else
                                             <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
@@ -576,15 +544,15 @@
                                         @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
                                         @if(empty($travelerFormRendered[$travelerGroup]))
                                             @php $travelerFormRendered[$travelerGroup] = true; @endphp
-                                            <td class="text-center align-middle p-2 traveler-merged-form-cell">
+                                            <td data-process-no-drag class="text-center align-middle p-2 traveler-merged-form-cell">
                                                 @include('admin.tdr-processes.partials.processes-body-traveler-form-controls')
 
                                             </td>
                                         @else
-                                            <td class="text-center align-middle text-muted small">— </td>
+                                            <td data-process-no-drag class="text-center align-middle text-muted small">— </td>
                                         @endif
                                     @else
-                                    <td class="text-center">
+                                    <td data-process-no-drag class="text-center">
                                         @include('admin.tdr-processes.partials.processes-body-standard-form-controls', ['combinedFormProcessId' => $process])
                                     </td>
                                     @endif
@@ -599,12 +567,12 @@
                                 <td class="text-center process-description-cell">{{ $tdrProcessRow->description ?? '' }}</td>
                                 @php $showTravelerCheckbox = empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
                                 @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', ['showTravelerCheckbox' => $showTravelerCheckbox])
-                                <td class="text-center process-action-cell">
+                                <td data-process-no-drag class="text-center process-action-cell">
                                     @if($processStructureLocked)
                                         <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>
                                         @include('admin.tdr-processes.partials.processes-body-ro-delete-lock')
                                     @elseif($inTr)
-                                        <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled><i class="bi bi-pencil-square"></i></button>
+                                        <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}"><i class="bi bi-pencil-square"></i></button>
                                         <button type="button" class="btn btn-outline-danger btn-sm disabled" disabled><i class="bi bi-trash"></i></button>
                                     @else
                                         <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
@@ -615,15 +583,15 @@
                                     @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
                                     @if(empty($travelerFormRendered[$travelerGroup]))
                                         @php $travelerFormRendered[$travelerGroup] = true; @endphp
-                                        <td class="text-center align-middle p-2 traveler-merged-form-cell">
+                                        <td data-process-no-drag class="text-center align-middle p-2 traveler-merged-form-cell">
                                             @include('admin.tdr-processes.partials.processes-body-traveler-form-controls')
 
                                         </td>
                                     @else
-                                        <td class="text-center align-middle text-muted small">— </td>
+                                        <td data-process-no-drag class="text-center align-middle text-muted small">— </td>
                                     @endif
                                 @else
-                                <td class="text-center">
+                                <td data-process-no-drag class="text-center">
                                     @include('admin.tdr-processes.partials.processes-body-standard-form-controls', ['combinedFormProcessId' => null])
                                 </td>
                                 @endif
@@ -657,7 +625,7 @@
                     </button>
                 </td>
                 <td>
-                    <input type="text" class="form-control form-control-sm" data-inline-process-description placeholder="{{ __('Page & Fig') }}">
+                    <input type="text" class="form-control form-control-sm" data-inline-process-description maxlength="500" placeholder="{{ __('Page & Fig') }}">
                 </td>
                 <td></td>
                 <td class="text-center">

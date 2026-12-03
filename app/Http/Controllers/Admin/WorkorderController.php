@@ -736,9 +736,7 @@ class WorkorderController extends Controller
         $this->authorize('create', Workorder::class);
 
         $customers = Customer::query()->orderBy('name')->get();
-        $units = Unit::with(['manual', 'defaultScopeComponent', 'defaultScopePartGroupOption.group'])->get();
-        $scopeResolver = app(\App\Services\WorkorderPartScopeResolver::class);
-        $units->each(fn (Unit $unit) => $unit->setAttribute('work_scope_display', $scopeResolver->displayLabelForUnit($unit)));
+        $units = Unit::with('manual')->get();
         $instructions = Instruction::all();
         $manuals = Manual::query()
             ->orderByRaw('CASE WHEN number IS NULL OR number = "" THEN 1 ELSE 0 END')
@@ -949,9 +947,8 @@ class WorkorderController extends Controller
         $instructions = $instructionsQuery->get();
         $current_wo = $workorder;
         $customers = Customer::all();
-        $units = Unit::with(['manual', 'defaultScopeComponent', 'defaultScopePartGroupOption.group'])->get();
+        $units = Unit::with('manual')->get();
         $scopeResolver = app(\App\Services\WorkorderPartScopeResolver::class);
-        $units->each(fn (Unit $unit) => $unit->setAttribute('work_scope_display', $scopeResolver->displayLabelForUnit($unit)));
         $manuals = Manual::query()
             ->orderByRaw('CASE WHEN number IS NULL OR number = "" THEN 1 ELSE 0 END')
             ->orderBy('number')
@@ -1143,8 +1140,7 @@ class WorkorderController extends Controller
         ]));
 
         if ($submittedScope !== null) {
-            // A Unit change snapshots its default scope in the model event. The
-            // explicit Workorder selection on this form must win afterwards.
+            // Apply the explicit choice after the model resets scope for a changed Unit.
             $workorder->forceFill($submittedScope)->save();
         }
 

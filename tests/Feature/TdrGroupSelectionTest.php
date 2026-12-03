@@ -36,9 +36,13 @@ class TdrGroupSelectionTest extends TestCase
         // A cycle must terminate; an incoming parent must not leak into the picker.
         $nested[1]->coverages()->create(['covered_manual_part_group_option_id' => $root[1]->id, 'qty' => 1]);
         $unrelated[0]->coverages()->create(['covered_manual_part_group_option_id' => $axle[0]->id, 'qty' => 1]);
-        $unit = $this->createUnit(['manual_id' => $manual->id, 'default_scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
-            'default_scope_part_group_option_id' => $root[0]->id]);
-        $wo = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $tech->id]);
+        $unit = $this->createUnit(['manual_id' => $manual->id]);
+        $wo = $this->createWorkorder([
+            'unit_id' => $unit->id,
+            'user_id' => $tech->id,
+            'scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
+            'scope_part_group_option_id' => $root[0]->id,
+        ]);
         $wo->update(['modified_scope_part_group_option_id' => $root[1]->id]);
         $resolver = app(WorkorderPartScopeResolver::class);
         $before = $resolver->componentQuantities($wo);

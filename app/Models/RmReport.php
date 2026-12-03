@@ -24,13 +24,13 @@ class RmReport extends Model
 
     ];
 
-    protected $casts = ['is_admin_template' => 'boolean'];
+    protected $casts = ['is_admin_template' => 'boolean', 'archived_at' => 'datetime'];
 
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
             ->useLogName('rm_report')
-            ->logOnly($this->fillable)
+            ->logOnly([...$this->fillable, 'archived_at'])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs();
     }
@@ -38,6 +38,15 @@ class RmReport extends Model
     public function scopeTemplatesFirst($query)
     {
         return $query->orderByDesc('is_admin_template')->orderBy('id');
+    }
+
+    // No global archive scope: historical WO links and printed forms must still resolve.
+    public function scopeAvailableForWorkorder($query, Workorder $workorder)
+    {
+        $savedIds = collect(data_get(json_decode((string) $workorder->rm_report, true), 'rm_records', []))
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        return $query->where(fn ($q) => $q->whereNull('archived_at')->orWhereIn('id', $savedIds));
     }
 
     public function serviceBulletin(): BelongsTo

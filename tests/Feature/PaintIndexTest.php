@@ -7,6 +7,7 @@ use App\Models\ProcessName;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\Workorder;
+use App\Models\WorkorderStdProcess;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -15,6 +16,86 @@ class PaintIndexTest extends TestCase
 {
     use BuildsDomainData;
     use DatabaseTransactions;
+
+    public function test_paint_list_uses_std_dates_even_when_its_id_matches_another_workorders_tdr_process(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $workorder = $this->createWorkorder([
+            'user_id' => $admin->id,
+            'instruction_id' => $this->createOverhaulInstruction()->id,
+            'approve_at' => '2026-06-01',
+            'paint_queue_order' => 10,
+        ]);
+        $otherWorkorder = $this->createWorkorder(['user_id' => $admin->id]);
+        $stdName = ProcessName::query()->firstOrCreate(['name' => 'STD Paint List'], ['process_sheet_name' => 'STD', 'form_number' => 'STD']);
+        $silverName = ProcessName::query()->firstOrCreate(['name' => 'Silver plating'], ['process_sheet_name' => 'Silver', 'form_number' => 'SIL']);
+        $sharedId = max((int) WorkorderStdProcess::max('id'), (int) TdrProcess::max('id')) + 1;
+        $unrelated = $this->attachPaintDetail($otherWorkorder, 'UNRELATED-SILVER', '2026-06-01');
+        $unrelated->forceFill([
+            'id' => $sharedId,
+            'process_names_id' => $silverName->id,
+            'date_finish' => '2026-06-02',
+        ])->save();
+        $std = new WorkorderStdProcess([
+            'workorder_id' => $workorder->id,
+            'process_name_id' => $stdName->id,
+            'std_type' => 'paint',
+            'date_start' => '2026-06-03',
+        ]);
+        $std->id = $sharedId;
+        $std->save();
+        $detail = $this->attachPaintDetail($workorder, 'PAINT-DETAIL', '2026-06-03');
+
+        $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword()]);
+        $stdUrl = route('workorder_std_processes.updateDate', $std);
+        $detailUrl = route('tdrprocesses.updateDate', $detail);
+        $tdrUrl = route('tdrprocesses.updateDate', $unrelated);
+        foreach (['paint.index', 'mobile.paint'] as $page) {
+            $pageStdUrl = $page === 'mobile.paint' ? route('mobile.paint.finish', ['kind' => 'std', 'process' => $std->id]) : $stdUrl;
+            $pageDetailUrl = $page === 'mobile.paint' ? route('mobile.paint.finish', ['kind' => 'part', 'process' => $detail->id]) : $detailUrl;
+            $this->get(route($page))->assertOk()
+                ->assertSee('action="' . $pageStdUrl . '"', false)
+                ->assertSee('action="' . $pageDetailUrl . '"', false)
+                ->assertDontSee('action="' . $tdrUrl . '"', false);
+        }
+
+        $paintRequest = ['from_paint_index' => 1, 'paint_workorder_id' => $workorder->id];
+        $this->patchJson($tdrUrl, ['from_paint_index' => 1, 'date_finish' => '2026-06-04'])->assertStatus(422);
+        $this->patchJson($tdrUrl, $paintRequest + ['date_finish' => '2026-06-04'])->assertStatus(422);
+        $this->patchJson($stdUrl, $paintRequest + ['date_start' => '2026-06-01'])->assertOk()
+            ->assertJsonPath('date_start', '2026-06-01');
+        $this->assertSame('2026-06-03', $detail->fresh()->date_start->toDateString());
+        $this->patchJson($detailUrl, $paintRequest + ['date_start' => '2026-06-02'])->assertOk()
+            ->assertJsonPath('date_start', '2026-06-02');
+
+        $this->patchJson($stdUrl, $paintRequest + ['date_finish' => '2026-06-04'])->assertOk()
+            ->assertJsonPath('date_finish', '2026-06-04')
+            ->assertJsonPath('paint_queue_changed', false);
+        $this->assertNull($detail->fresh()->date_finish);
+        $this->patchJson($detailUrl, $paintRequest + ['date_finish' => '2026-06-05'])->assertOk()
+            ->assertJsonPath('date_finish', '2026-06-05')
+            ->assertJsonPath('paint_queue_changed', true);
+        $this->assertNull($workorder->fresh()->paint_queue_order);
+
+        $this->patchJson($stdUrl, $paintRequest + ['date_finish' => null])->assertOk()
+            ->assertJsonPath('date_finish', null);
+        $this->assertSame('2026-06-05', $detail->fresh()->date_finish->toDateString());
+        $this->patchJson($stdUrl, $paintRequest + ['date_finish' => '2026-06-04'])->assertOk();
+        $this->patchJson($detailUrl, $paintRequest + ['date_finish' => null])->assertOk()
+            ->assertJsonPath('date_finish', null);
+        $this->assertSame('2026-06-04', $std->fresh()->date_finish->toDateString());
+        $this->patchJson($detailUrl, $paintRequest + ['date_finish' => '2026-06-05'])->assertOk();
+
+        $this->assertSame('2026-06-02', $unrelated->fresh()->date_finish->toDateString());
+        $main = $this->get(route('mains.show', $workorder))->assertOk();
+        $dom = new \DOMDocument();
+        @$dom->loadHTML($main->getContent());
+        $xpath = new \DOMXPath($dom);
+        $finishInput = '//form[@action="' . $stdUrl . '"]/input[@name="date_finish"]';
+        $this->assertSame('2026-06-04', $xpath->evaluate('string(' . $finishInput . '/@value)'));
+        $detailFinishInput = '//form[@action="' . $detailUrl . '"]/input[@name="date_finish"]';
+        $this->assertSame('2026-06-05', $xpath->evaluate('string(' . $detailFinishInput . '/@value)'));
+    }
 
     public function test_paint_index_defaults_to_date_start_filter_and_marks_rows(): void
     {
@@ -80,7 +161,11 @@ class PaintIndexTest extends TestCase
         $this->assertSame($allowed ? 1 : 0, $xpath->query($row . '//input[@name="date_finish"]')->length);
 
         $this->patchJson(route('tdrprocesses.updateDate', $process), ['date_start' => '2026-06-02'])->assertOk();
-        $response = $this->patchJson(route('tdrprocesses.updateDate', $process), ['date_finish' => '2026-06-04', 'from_paint_index' => 1]);
+        $response = $this->patchJson(route('tdrprocesses.updateDate', $process), [
+            'date_finish' => '2026-06-04',
+            'from_paint_index' => 1,
+            'paint_workorder_id' => $wo->id,
+        ]);
         if ($allowed) {
             $response->assertOk();
             $this->assertSame('2026-06-04', $process->fresh()->date_finish->format('Y-m-d'));

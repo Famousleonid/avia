@@ -45,13 +45,6 @@ class WorkorderScopeService
             return $this->partSelection('part_group_option', (int) $workorder->scope_part_group_option_id);
         }
 
-        if ($workorder->scope_type === null) {
-            $quantities = app(WorkorderPartScopeResolver::class)->componentQuantities($workorder);
-            if (is_array($quantities) && $quantities !== []) {
-                return $this->partSelection('component', (int) array_key_first($quantities));
-            }
-        }
-
         return ['mode' => Unit::SCOPE_FULL_UNIT, 'target' => ''];
     }
 
@@ -80,13 +73,15 @@ class WorkorderScopeService
         }
 
         if ($mode === Unit::SCOPE_FULL_UNIT) {
-            $selection = [
+            if ($workorder->scope_type === null && (int) $workorder->unit_id === (int) $unit->id) {
+                return $this->values($workorder);
+            }
+
+            return [
                 'scope_type' => Unit::SCOPE_FULL_UNIT,
                 'scope_component_id' => null,
                 'scope_part_group_option_id' => null,
             ];
-
-            return $this->preserveLegacyWhenUnchanged($unit, $workorder, $mode, '', $selection);
         }
 
         if ($mode !== self::MODE_PART_ASSEMBLY) {
@@ -102,11 +97,9 @@ class WorkorderScopeService
             ]);
         }
 
-        $selection = $matches[1] === 'component'
+        return $matches[1] === 'component'
             ? $this->componentSelection($manualId, (int) $matches[2])
             : $this->assySelection($manualId, (int) $matches[2]);
-
-        return $this->preserveLegacyWhenUnchanged($unit, $workorder, $mode, $target, $selection);
     }
 
     /**
@@ -174,15 +167,13 @@ class WorkorderScopeService
             ->values()
             ->all();
 
-        $defaultSelection = $this->businessSelectionForUnit($unit);
-
         return [
             'unit' => [
                 'id' => (int) $unit->id,
                 'manual_id' => $manualId ?: null,
-                'default_scope_mode' => $defaultSelection['mode'],
-                'default_scope_target' => $defaultSelection['target'],
-                // Keep the original fields for older callers.
+                'default_scope_mode' => Unit::SCOPE_FULL_UNIT,
+                'default_scope_target' => '',
+                // The catalogue metadata is separate from the workorder default.
                 'default_scope_type' => $unit->default_scope_type ?: Unit::SCOPE_FULL_UNIT,
                 'default_scope_component_id' => $unit->default_scope_component_id
                     ? (int) $unit->default_scope_component_id
@@ -196,44 +187,6 @@ class WorkorderScopeService
             'scope_components' => $componentRows->all(),
             'scope_group_options' => $assyRows->all(),
         ];
-    }
-
-    /** @return array{mode:string,target:string} */
-    private function businessSelectionForUnit(Unit $unit): array
-    {
-        if ($unit->default_scope_type === Unit::SCOPE_COMPONENT && $unit->default_scope_component_id) {
-            return $this->partSelection('component', (int) $unit->default_scope_component_id);
-        }
-
-        if ($unit->default_scope_type === Unit::SCOPE_PART_GROUP_OPTION
-            && $unit->default_scope_part_group_option_id
-            && $unit->defaultScopePartGroupOption?->group?->type === ManualPartGroup::TYPE_ASSY) {
-            return $this->partSelection('part_group_option', (int) $unit->default_scope_part_group_option_id);
-        }
-
-        return ['mode' => Unit::SCOPE_FULL_UNIT, 'target' => ''];
-    }
-
-    /**
-     * @param array{scope_type:?string,scope_component_id:?int,scope_part_group_option_id:?int} $selection
-     * @return array{scope_type:?string,scope_component_id:?int,scope_part_group_option_id:?int}
-     */
-    private function preserveLegacyWhenUnchanged(
-        Unit $unit,
-        Workorder $workorder,
-        string $mode,
-        string $target,
-        array $selection
-    ): array {
-        if ($workorder->scope_type !== null || (int) $workorder->unit_id !== (int) $unit->id) {
-            return $selection;
-        }
-
-        $current = $this->businessSelectionForWorkorder($workorder);
-
-        return $current['mode'] === $mode && $current['target'] === $target
-            ? $this->values($workorder)
-            : $selection;
     }
 
     /** @return array{scope_type:string,scope_component_id:int,scope_part_group_option_id:null} */

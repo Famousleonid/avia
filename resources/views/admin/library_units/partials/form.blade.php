@@ -40,6 +40,8 @@
                type="text"
                class="form-control"
                name="eff_code"
+               readonly
+               title="{{ __('Edit in Manuals → Components') }}"
                maxlength="255">
     </div>
 

@@ -227,7 +227,7 @@ class WorkordersWriteTest extends TestCase
         $this->assertSame('Later catalog name', $unit->fresh()->name);
     }
 
-    public function test_created_overhaul_for_a_manual_part_has_only_the_head_part_in_std(): void
+    public function test_created_overhaul_uses_complete_unit_even_when_catalog_defaults_to_part(): void
     {
         $admin = $this->createUserWithRole('Admin');
         $this->createDraftInstruction();
@@ -282,9 +282,10 @@ class WorkordersWriteTest extends TestCase
         $workorder = Workorder::query()->withDrafts()->where('number', $number)->firstOrFail();
         $rows = StdProcess::snapshotComponentsForWorkorder($workorder, StdProcess::STD_NDT);
 
-        $this->assertCount(1, $rows);
-        $this->assertSame('52141-1', $rows[0]['part_number']);
-        $this->assertSame(1, $rows[0]['qty']);
+        $this->assertSame(Unit::SCOPE_FULL_UNIT, $workorder->scope_type);
+        $this->assertNull($workorder->scope_component_id);
+        $this->assertSame(['52141-1', 'OTHER-OVERHAUL-PART'], array_column($rows, 'part_number'));
+        $this->assertSame([4, 2], array_column($rows, 'qty'));
     }
 
     public function test_draft_match_lookup_finds_same_part_number_across_different_units(): void

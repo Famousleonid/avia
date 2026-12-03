@@ -42,16 +42,7 @@ final class PaintIndexRowsBuilder
             $showListRow = $listEditProcess !== null && ! ((bool) ($listEditProcess->ignore_row ?? false));
 
             $detailRows = $active
-                ->filter(static function (TdrProcess $tp) use ($listEditProcess) {
-                    if (trim((string) ($tp->tdr?->component?->part_number ?? '')) === '') {
-                        return false;
-                    }
-                    if ($listEditProcess !== null && (int) $tp->id === (int) $listEditProcess->id) {
-                        return false;
-                    }
-
-                    return true;
-                })
+                ->filter(static fn (TdrProcess $tp) => trim((string) ($tp->tdr?->component?->part_number ?? '')) !== '')
                 ->map(static function (TdrProcess $tp) use ($wo) {
                     $detailPn = trim((string) ($tp->tdr?->component?->part_number ?? ''));
 

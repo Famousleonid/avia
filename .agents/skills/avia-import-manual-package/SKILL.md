@@ -1,6 +1,6 @@
 ---
 name: avia-import-manual-package
-description: Prepare, audit, reconcile, and import an AVIA component-manual package from numbered scanned IPL/FIG PDFs and a standard XLS/XLSX process workbook. Use for Parts, Service Bulletins, LLP/Log Card, NDT, CAD, Paint, PRL/KIT and manual-specific In-Process Check Sheet extraction, SQL handoff and production verification.
+description: Prepare, audit, reconcile, and import an AVIA component-manual package from scanned IPL/FIG PDFs and a standard XLS/XLSX workbook. Use for Deploy Manual, review of supplied manual-import SQL, Parts/ASSY groups, SB, Log Card, STD processes, PRL/KIT, Check Sheets and production verification.
 ---
 
 # AVIA Manual Package Import
@@ -13,6 +13,7 @@ Turn a standard manual package into reviewed AVIA import data. The normal user i
 Read [references/source-and-database-mapping.md](references/source-and-database-mapping.md) before processing a package.
 For every XLS/XLSX package, also read [references/in-process-check-sheet.md](references/in-process-check-sheet.md): import the manual-specific `IN PROCESS CHECK SHEET` as a separate mandatory stage.
 When the request includes ASSY, alternate P/N, bushing Original/Oversize, nested composition, or production SQL for Part Groups, also read [references/part-groups-and-assemblies.md](references/part-groups-and-assemblies.md).
+For **Deploy Manual** and review of supplied import SQL, always perform the [SQL group-conflict gate](references/part-groups-and-assemblies.md#mandatory-sql-group-conflict-gate) when the file changes Parts, groups, options or composition. This applies equally to SQL prepared elsewhere, even when no PDF/XLS extraction is requested.
 
 ## Non-negotiable safety
 
@@ -21,10 +22,16 @@ When the request includes ASSY, alternate P/N, bushing Original/Oversize, nested
 - Production SSH and production DB access remain read-only under project rules. Apply confirmed data locally and prepare artifacts/instructions for the user's manual production import or deployment.
 - Never resolve an IPL/part-number mismatch silently. Show the existing and source values and wait for a decision.
 - Use a single DB transaction for an authorized local import. Guard the manual ID/number, current counts, duplicate IPLs, part-number matches, and final counts.
+- Do not approve SQL based only on counts, repeatability or agreement with its own verification file. Independently validate the resulting group structure against existing target data and the application's grouping/coverage rules; unresolved conflicts block the handoff and completion.
 - Preserve existing component IDs when correcting an existing row so TDR/log-card/process references remain valid.
 - Existing process flags may be turned on when the source requires them; never turn an existing true flag off merely because the workbook omits it.
 - Classify BUSH/BUSHING details from the reviewed PDF independently of Original/Oversize groups. For `is_bush=1`, require `ndt_list=0` and `cad_list=0`; guarded clearing of conflicting flags within the scoped manual is the explicit exception to additive preservation. See source mapping.
 - XLS/XLSX packages require actual STD NDT and STD CAD process import, including source process values and manual process links; component checkboxes alone are insufficient. Follow the dedicated STD stage in source mapping.
+
+## Landing-gear packages: whole-leg ASSY and side codes
+
+- Do not create a top-level ASSY Part Group or automatic coverage for the complete landing-gear leg. Preserve its existing Unit, identity and WO/history links. Internal assemblies may be composed only from a confirmed PDF composition; see [assembly rules](references/part-groups-and-assemblies.md#whole-leg-boundary).
+- Use `eff_code` = `L` or `R` for confirmed side-specific main Units and Parts. Shared Parts have an empty `eff_code`. PDF applicability is evidence to interpret, not text to copy verbatim into this side filter. Follow [side-code mapping](references/source-and-database-mapping.md#landing-gear-side-codes).
 
 ## Workflow
 
@@ -113,6 +120,8 @@ Record confirmed resolutions in the run output. Re-run the analyzer/reconciliati
 
 ### 6. Apply locally and verify
 
+Before approving a generated or supplied SQL handoff, run the mandatory group-conflict gate on an isolated target snapshot and the proposed final state. Require a zero-conflict guard in the delivered SQL before COMMIT, plus SELECT-only diagnostics in preflight/verify. Check existing-versus-new and new-versus-new memberships; a form/API guard does not protect direct SQL. Save the conflict report and negative rollback evidence with the run artifacts.
+
 Apply an authorized local import transactionally. The ordinary Parts CSV upload is create-only and intentionally ignores process flags, so do not claim completion after uploading `parts.csv` alone. Apply the reviewed flag plan and SB plan separately, with guarded current-value checks.
 
 Verify after commit:
@@ -133,7 +142,7 @@ Prepare the exact user-facing production handoff. Never write production through
 
 ### 7. Verify after the user's production import
 
-The user runs the production SQL. After they report the import, inspect the current production database using only read-only queries. Compare against the reviewed package, not merely against aggregate counts: expected IPL/P/N identities, names and quantities, preserved IDs, flags, SB identities, group types/options, direct and nested composition, and required quantities. Report missing or differing records per FIG; prepare a separate reviewed corrective SQL if needed, never execute it on production. Update the persistent ledger with the verification date, results, and remaining work. Only mark completion when all required stages pass.
+The user runs the production SQL. After they report the import, inspect the current production database using only read-only queries. Compare against the reviewed package, not merely against aggregate counts: expected IPL/P/N identities, names and quantities, preserved IDs, flags, SB identities, group types/options, direct and nested composition, and required quantities. Independently repeat the group-conflict diagnostics against the actual final data: matching an invalid package is not a successful verification. Report missing or differing records per FIG; prepare a separate reviewed corrective SQL if needed, never execute it on production. Update the persistent ledger with the verification date, results, and remaining work. Only mark completion when all required stages pass.
 
 ## Completion report
 

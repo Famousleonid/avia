@@ -22,9 +22,10 @@ class ManualPartGroupController extends Controller
     public function store(Request $request, Manual $manual): JsonResponse
     {
         $this->authorizeManualUpdate($request, $manual, true);
-        $data = $this->validatedData($request, $manual);
-
-        $group = DB::transaction(function () use ($request, $manual, $data): ManualPartGroup {
+        $group = DB::transaction(function () use ($request, $manual): ManualPartGroup {
+            Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
+            $data = $this->validatedData($request, $manual);
+            app(\App\Services\PartVariantGroupWriteGuard::class)->validate((int) $manual->id, $data);
             $group = ManualPartGroup::query()->create([
                 'manual_id' => $manual->id,
                 'manual_service_bulletin_id' => $data['manual_service_bulletin_id'] ?? null,
@@ -60,9 +61,11 @@ class ManualPartGroupController extends Controller
     {
         $this->authorizeManualUpdate($request, $manual, true);
         $this->ensureGroupBelongsToManual($partGroup, $manual);
-        $data = $this->validatedData($request, $manual, $partGroup);
-
-        DB::transaction(function () use ($partGroup, $data): void {
+        DB::transaction(function () use ($request, $manual, $partGroup): void {
+            Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
+            $partGroup = ManualPartGroup::whereKey($partGroup->id)->lockForUpdate()->firstOrFail();
+            $data = $this->validatedData($request, $manual, $partGroup);
+            app(\App\Services\PartVariantGroupWriteGuard::class)->validate((int) $manual->id, $data, (int) $partGroup->id);
             $oldBehavior = $partGroup->behavior;
             $oldType = $partGroup->type;
             $newBehavior = ManualPartGroup::behaviorForType($data['type']);

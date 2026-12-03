@@ -44,7 +44,7 @@ class RmReportController extends Controller
         session(['current_workorder_id' => $id]);
         
         // Получаем существующие записи R&M для этого workorder
-        $rm_reports = RmReport::where('manual_id', $manual_id)->templatesFirst()->get();
+        $rm_reports = RmReport::where('manual_id', $manual_id)->availableForWorkorder($current_wo)->templatesFirst()->get();
 
         return view('admin.rm_reports.create', compact('current_wo', 'rm_reports'));
     }
@@ -120,7 +120,7 @@ class RmReportController extends Controller
         app(\App\Services\WorkorderRepairRows::class)->initialize($current_wo);
         $manual_id = $current_wo->unit->manual_id;
 
-        $rm_reports = RmReport::where('manual_id', $manual_id)->templatesFirst()
+        $rm_reports = RmReport::where('manual_id', $manual_id)->availableForWorkorder($current_wo)->templatesFirst()
             ->with(['serviceBulletin', 'sourceAssyOption.group', 'targetAssyOption.group'])
             ->get();
         [$assyOptions, $serviceBulletins] = $this->recordFormOptions((int) $manual_id);
@@ -139,7 +139,7 @@ class RmReportController extends Controller
         $current_wo = Workorder::findOrFail($id);
         $manual_id = $current_wo->unit->manual_id;
 
-        $rm_reports = RmReport::where('manual_id', $manual_id)->templatesFirst()
+        $rm_reports = RmReport::where('manual_id', $manual_id)->availableForWorkorder($current_wo)->templatesFirst()
             ->with(['serviceBulletin', 'sourceAssyOption.group', 'targetAssyOption.group'])
             ->get();
         [$assyOptions, $serviceBulletins] = $this->recordFormOptions((int) $manual_id);
@@ -211,7 +211,7 @@ public function rmRecordForm(Request $request, $id)
         session(['current_workorder_id' => $id]);
         
         // Получаем существующие записи R&M для этого workorder
-        $rm_reports = RmReport::where('manual_id', $manual_id)->templatesFirst()->get();
+        $rm_reports = RmReport::where('manual_id', $manual_id)->availableForWorkorder($current_wo)->templatesFirst()->get();
 
         return view('admin.rm_reports.edit', compact('current_wo', 'rm_reports'));
     }
@@ -256,49 +256,51 @@ public function rmRecordForm(Request $request, $id)
             }
         }
         
-        $workorder = Workorder::findOrFail($workorder_id);
-        $recordIds = $this->selectedRecordIds($selectedRecords);
-        $rmRecords = $this->selectedRecordsForWorkorder($workorder, $recordIds);
-        $dataToSave = [];
-        $rowService = app(\App\Services\WorkorderRepairRows::class);
-        if ($request->has('editor_rows')) {
-            $allowedKeys = $rowService->rows($workorder, $rmRecords, [])->pluck('key')->all();
-            foreach ($request->input('editor_rows', []) as $row) {
-                if (!in_array($row['key'], $allowedKeys, true) && !$rowService::isCustomKey($row['key'])) {
-                    throw ValidationException::withMessages(['editor_rows' => 'The repair row does not belong to this work order.']);
+        return DB::transaction(function () use ($request, $workorder_id, $selectedRecords, $technicalNotes, $modificationService) {
+            $workorder = Workorder::whereKey($workorder_id)->lockForUpdate()->firstOrFail();
+            $recordIds = $this->selectedRecordIds($selectedRecords);
+            $rmRecords = $this->selectedRecordsForWorkorder($workorder, $recordIds);
+            $dataToSave = [];
+            $rowService = app(\App\Services\WorkorderRepairRows::class);
+            if ($request->has('editor_rows')) {
+                $allowedKeys = $rowService->rows($workorder, $rmRecords, [])->pluck('key')->all();
+                foreach ($request->input('editor_rows', []) as $row) {
+                    if (!in_array($row['key'], $allowedKeys, true) && !$rowService::isCustomKey($row['key'])) {
+                        throw ValidationException::withMessages(['editor_rows' => 'The repair row does not belong to this work order.']);
+                    }
                 }
+                $dataToSave['editor_rows'] = $rowService->rows($workorder, $rmRecords, $request->input('editor_rows'))->all();
+            } else {
+                $dataToSave['editor_rows'] = $rowService->rows($workorder, $rmRecords)->all();
             }
-            $dataToSave['editor_rows'] = $rowService->rows($workorder, $rmRecords, $request->input('editor_rows'))->all();
-        } else {
-            $dataToSave['editor_rows'] = $rowService->rows($workorder, $rmRecords)->all();
-        }
-        $savedData = json_decode((string) $workorder->rm_report, true) ?: [];
-        $dataToSave['tdr_snapshot'] = $savedData['tdr_snapshot'] ?? collect($dataToSave['editor_rows'])
-            ->filter(fn ($row) => str_starts_with($row['key'], 'tdr:'))->values()->all();
-        if ($rmRecords->isNotEmpty()) {
-            $dataToSave['rm_records'] = $this->recordSnapshots($rmRecords);
-        }
+            $savedData = json_decode((string) $workorder->rm_report, true) ?: [];
+            $dataToSave['tdr_snapshot'] = $savedData['tdr_snapshot'] ?? collect($dataToSave['editor_rows'])
+                ->filter(fn ($row) => str_starts_with($row['key'], 'tdr:'))->values()->all();
+            if ($rmRecords->isNotEmpty()) {
+                $dataToSave['rm_records'] = $this->recordSnapshots($rmRecords);
+            }
         
-        // Добавляем технические заметки
-        $dataToSave['technical_notes'] = $technicalNotes;
+            // Добавляем технические заметки
+            $dataToSave['technical_notes'] = $technicalNotes;
         
-        $modification = DB::transaction(function () use ($workorder, $dataToSave, $rmRecords, $modificationService): array {
-            $workorder->update(['rm_report' => json_encode($dataToSave)]);
+            $modification = DB::transaction(function () use ($workorder, $dataToSave, $rmRecords, $modificationService): array {
+                $workorder->update(['rm_report' => json_encode($dataToSave)]);
 
-            return $modificationService->sync($workorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']), $rmRecords);
+                return $modificationService->sync($workorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']), $rmRecords);
+            });
+        
+            $successMessage = '';
+            if (!empty($selectedRecords)) {
+                $successMessage .= count($selectedRecords) . ' R&M Record(s) and ';
+            }
+            $successMessage .= 'Technical Notes updated successfully';
+        
+            return response()->json([
+                'success' => true,
+                'message' => $successMessage,
+                'modification' => $modification,
+            ]);
         });
-        
-        $successMessage = '';
-        if (!empty($selectedRecords)) {
-            $successMessage .= count($selectedRecords) . ' R&M Record(s) and ';
-        }
-        $successMessage .= 'Technical Notes updated successfully';
-        
-        return response()->json([
-            'success' => true,
-            'message' => $successMessage,
-            'modification' => $modification,
-        ]);
     }
 
     /**
@@ -307,176 +309,46 @@ public function rmRecordForm(Request $request, $id)
      * @param  int  $id
      * @return \Illuminate\Http\RedirectResponse
      */
-        public function destroy($id)
+    public function destroy($id)
     {
         $this->authorizeTemplateManagement();
-        $rmReport = RmReport::findOrFail($id);
-        abort_if($rmReport->is_admin_template && ! auth()->user()?->roleIs('Admin'), 403, 'Only Admin can delete protected R&M templates.');
-        
-        // Получаем workorder_id из текущей сессии или из параметра запроса
-        $workorder_id = session('current_workorder_id') ?? request('workorder_id');
-        
-        // Если workorder_id не найден, попробуем получить его из связанных данных
-        if (!$workorder_id) {
-            // Попробуем найти workorder через manual
-            $workorder = Workorder::whereHas('unit', function($query) use ($rmReport) {
-                $query->where('manual_id', $rmReport->manual_id);
-            })->first();
-            
-            $workorder_id = $workorder ? $workorder->id : null;
-        }
-
-        // Проверяем, используется ли этот R&M record в других workorders
-        $usedInWorkorders = Workorder::whereNotNull('rm_report')
-            ->where('rm_report', '!=', '')
-            ->get()
-            ->filter(function($workorder) use ($rmReport) {
-                $rmData = json_decode($workorder->rm_report, true);
-                if ($rmData && isset($rmData['rm_records'])) {
-                    return collect($rmData['rm_records'])->contains('id', $rmReport->id);
-                }
-                return false;
-            });
-
-        // Если record используется в других workorders (не в текущем)
-        $usedInOtherWorkorders = $usedInWorkorders->filter(function($workorder) use ($workorder_id) {
-            return $workorder->id != $workorder_id;
+        DB::transaction(function () use ($id): void {
+            $record = RmReport::whereKey($id)->lockForUpdate()->firstOrFail();
+            abort_if($record->is_admin_template && ! auth()->user()?->roleIs('Admin'), 403,
+                'Only Admin can delete protected R&M templates.');
+            if (! $record->archived_at) {
+                $record->forceFill(['archived_at' => now()])->save();
+            }
         });
 
-        if ($rmReport->changesAssemblyScope() && $usedInWorkorders->isNotEmpty()) {
-            $workorderNumbers = $usedInWorkorders->pluck('number')->implode(', ');
-            $errorMessage = 'Cannot delete an active assembly conversion. Deselect it first in Workorder(s): '.$workorderNumbers;
-
-            if (request()->ajax() || request()->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $errorMessage], 422);
-            }
-
-            $redirectTo = $workorder_id ? route('rm_reports.show', $workorder_id) : url()->previous();
-
-            return redirect($redirectTo)->with('error', $errorMessage);
-        }
-
-        if ($usedInOtherWorkorders->count() > 0) {
-            $workorderNumbers = $usedInOtherWorkorders->pluck('number')->implode(', ');
-            $errorMessage = "Cannot delete R&M Record. It is used in the following work orders: " . $workorderNumbers;
-
-            if (request()->ajax() || request()->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $errorMessage], 422);
-            }
-            $redirectTo = $workorder_id ? route('rm_reports.show', $workorder_id) : url()->previous();
-            return redirect($redirectTo)->with('error', $errorMessage);
-        }
-
-        $rmReport->delete();
-
+        $message = 'Template archived. Existing work orders keep their references; new selections are disabled.';
         if (request()->ajax() || request()->wantsJson()) {
-            return response()->json([
-                'success' => true,
-                'message' => 'R&M Record deleted successfully',
-                'workorder_id' => $workorder_id
-            ]);
+            return response()->json(['success' => true, 'message' => $message]);
         }
 
-        if ($workorder_id) {
-            return redirect()->route('rm_reports.show', $workorder_id)
-                ->with('success', 'R&M Record deleted successfully');
-        }
-        return redirect()->back()->with('success', 'R&M Record deleted successfully');
+        return back()->with('success', $message);
     }
-    
-    /**
-     * Remove multiple specified resources from storage.
-     *
-     * @param  \Illuminate\Http\Request  $request
-     * @return \Illuminate\Http\RedirectResponse
-     */
+
     public function destroyMultiple(Request $request)
     {
         $this->authorizeTemplateManagement();
-        $selectedRecords = json_decode($request->selected_records, true);
-        abort_if(! auth()->user()?->roleIs('Admin') && RmReport::whereIn('id', $selectedRecords ?: [])->where('is_admin_template', true)->exists(), 403);
-        $workorder_id = $request->workorder_id;
-        
-        if (!empty($selectedRecords)) {
-            // Проверяем каждый record на использование в других workorders
-            $recordsToDelete = [];
-            $recordsInUse = [];
-            
-            foreach ($selectedRecords as $recordId) {
-                $rmReport = RmReport::find($recordId);
-                if ($rmReport) {
-                    // Проверяем, используется ли этот R&M record в других workorders
-                    $usedInWorkorders = Workorder::whereNotNull('rm_report')
-                        ->where('rm_report', '!=', '')
-                        ->get()
-                        ->filter(function($workorder) use ($rmReport) {
-                            $rmData = json_decode($workorder->rm_report, true);
-                            if ($rmData && isset($rmData['rm_records'])) {
-                                return collect($rmData['rm_records'])->contains('id', $rmReport->id);
-                            }
-                            return false;
-                        });
-
-                    // Если record используется в других workorders (не в текущем)
-                    $usedInOtherWorkorders = $usedInWorkorders->filter(function($workorder) use ($workorder_id) {
-                        return $workorder->id != $workorder_id;
-                    });
-
-                    if ($rmReport->changesAssemblyScope() && $usedInWorkorders->isNotEmpty()) {
-                        $workorderNumbers = $usedInWorkorders->pluck('number')->implode(', ');
-                        $recordsInUse[] = "Record ID {$rmReport->id} ({$rmReport->part_description}) - active assembly conversion in: ".$workorderNumbers;
-                    } elseif ($usedInOtherWorkorders->count() > 0) {
-                        $workorderNumbers = $usedInOtherWorkorders->pluck('number')->implode(', ');
-                        $recordsInUse[] = "Record ID {$rmReport->id} ({$rmReport->part_description}) - used in: " . $workorderNumbers;
-                    } else {
-                        $recordsToDelete[] = $recordId;
-                    }
+        $request->validate(['selected_records' => ['required', 'json']]);
+        $ids = $this->selectedRecordIds(json_decode($request->selected_records, true));
+        abort_if($ids === [], 422, 'No templates selected.');
+        DB::transaction(function () use ($ids): void {
+            $records = RmReport::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            abort_if($records->count() !== count($ids), 422, 'A selected template no longer exists.');
+            abort_if(! auth()->user()?->roleIs('Admin') && $records->contains('is_admin_template', true), 403);
+            foreach ($records as $record) {
+                if (! $record->archived_at) {
+                    $record->forceFill(['archived_at' => now()])->save();
                 }
             }
-            
-            // Удаляем только те records, которые не используются
-            if (!empty($recordsToDelete)) {
-                // Delete through model events so every removed record is audited.
-                DB::transaction(fn () => RmReport::destroy($recordsToDelete));
-            }
-            
-            // Формируем сообщение
-            $successMessage = '';
-            $errorMessage = '';
-            
-            if (!empty($recordsToDelete)) {
-                $successMessage = count($recordsToDelete) . ' R&M Record(s) deleted successfully.';
-            }
-            
-            if (!empty($recordsInUse)) {
-                $errorMessage = 'Cannot delete the following records: ' . implode('; ', $recordsInUse);
-            }
-            
-            // Определяем, на какую страницу возвращаться
-            $workorder = Workorder::find($workorder_id);
-            if ($workorder && $workorder->rm_report) {
-                $redirectRoute = 'rm_reports.edit';
-            } else {
-                $redirectRoute = 'rm_reports.create';
-            }
-            
-            $redirect = redirect()->route($redirectRoute, $workorder_id);
-            
-            if (!empty($successMessage)) {
-                $redirect->with('success', $successMessage);
-            }
-            
-            if (!empty($errorMessage)) {
-                $redirect->with('error', $errorMessage);
-            }
-            
-            return $redirect;
-        }
-        
-        return redirect()->route('rm_reports.create', $workorder_id)
-            ->with('error', 'No records selected for deletion');
+        });
+
+        return back()->with('success', count($ids).' template(s) archived. Existing work order references are preserved.');
     }
-    
+
     /**
      * Save selected R&M records to workorder as JSON.
      *
@@ -511,44 +383,46 @@ public function rmRecordForm(Request $request, $id)
         $dataToSave = [];
         
         // Получаем workorder для проверки существующих данных
-        $workorder = Workorder::findOrFail($workorder_id);
-        $existingEditor = json_decode((string) $workorder->rm_report, true) ?: [];
-        $dataToSave = array_intersect_key($existingEditor, array_flip(['tdr_snapshot', 'editor_rows']));
+        return DB::transaction(function () use ($request, $workorder_id, $selectedRecords, $technicalNotes, $modificationService) {
+            $workorder = Workorder::whereKey($workorder_id)->lockForUpdate()->firstOrFail();
+            $existingEditor = json_decode((string) $workorder->rm_report, true) ?: [];
+            $dataToSave = array_intersect_key($existingEditor, array_flip(['tdr_snapshot', 'editor_rows']));
         
-        // Добавляем R&M записи, если они выбраны
-        if (!empty($selectedRecords)) {
-            $recordIds = $this->selectedRecordIds($selectedRecords);
-            $rmRecords = $this->selectedRecordsForWorkorder($workorder, $recordIds);
-            $dataToSave['rm_records'] = $this->recordSnapshots($rmRecords);
-        } else {
-            // Если записи не выбраны, сохраняем существующие записи из workorder (если есть)
-            if ($workorder->rm_report) {
-                $existingData = json_decode($workorder->rm_report, true);
-                if ($existingData && isset($existingData['rm_records']) && !empty($existingData['rm_records'])) {
-                    $dataToSave['rm_records'] = $existingData['rm_records'];
+            // Добавляем R&M записи, если они выбраны
+            if (!empty($selectedRecords)) {
+                $recordIds = $this->selectedRecordIds($selectedRecords);
+                $rmRecords = $this->selectedRecordsForWorkorder($workorder, $recordIds);
+                $dataToSave['rm_records'] = $this->recordSnapshots($rmRecords);
+            } else {
+                // Если записи не выбраны, сохраняем существующие записи из workorder (если есть)
+                if ($workorder->rm_report) {
+                    $existingData = json_decode($workorder->rm_report, true);
+                    if ($existingData && isset($existingData['rm_records']) && !empty($existingData['rm_records'])) {
+                        $dataToSave['rm_records'] = $existingData['rm_records'];
+                    }
                 }
             }
-        }
         
-        // Добавляем технические заметки
-        $dataToSave['technical_notes'] = $technicalNotes;
+            // Добавляем технические заметки
+            $dataToSave['technical_notes'] = $technicalNotes;
         
-        $selectedSnapshotIds = collect($dataToSave['rm_records'] ?? [])->pluck('id')->map(fn ($recordId): int => (int) $recordId)->all();
-        $rmRecords = $this->selectedRecordsForWorkorder($workorder, $selectedSnapshotIds);
+            $selectedSnapshotIds = collect($dataToSave['rm_records'] ?? [])->pluck('id')->map(fn ($recordId): int => (int) $recordId)->all();
+            $rmRecords = $this->selectedRecordsForWorkorder($workorder, $selectedSnapshotIds);
 
-        DB::transaction(function () use ($workorder, $dataToSave, $rmRecords, $modificationService): void {
-            $workorder->update(['rm_report' => json_encode($dataToSave)]);
-            $modificationService->sync($workorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']), $rmRecords);
+            DB::transaction(function () use ($workorder, $dataToSave, $rmRecords, $modificationService): void {
+                $workorder->update(['rm_report' => json_encode($dataToSave)]);
+                $modificationService->sync($workorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']), $rmRecords);
+            });
+        
+            $successMessage = '';
+            if (!empty($selectedRecords)) {
+                $successMessage .= count($selectedRecords) . ' R&M Record(s) and ';
+            }
+            $successMessage .= 'Technical Notes saved to work order successfully';
+        
+            return redirect()->route('rm_reports.show', $workorder_id)
+                ->with('success', $successMessage);
         });
-        
-        $successMessage = '';
-        if (!empty($selectedRecords)) {
-            $successMessage .= count($selectedRecords) . ' R&M Record(s) and ';
-        }
-        $successMessage .= 'Technical Notes saved to work order successfully';
-        
-        return redirect()->route('rm_reports.show', $workorder_id)
-            ->with('success', $successMessage);
     }
 
     /**
@@ -577,87 +451,90 @@ public function rmRecordForm(Request $request, $id)
     public function updateRecord(Request $request, $id, WorkorderAssemblyModificationService $modificationService)
     {
         $this->authorizeTemplateManagement();
-        $rmReport = RmReport::findOrFail($id);
-        $request->validate(['workorder_id' => ['required', 'integer', 'exists:workorders,id']]);
-        $workorder = Workorder::findOrFail($request->integer('workorder_id'));
-        $validated = $this->validateRecord($request, $workorder, $rmReport);
+        return DB::transaction(function () use ($request, $id, $modificationService) {
+            $rmReport = RmReport::whereKey($id)->lockForUpdate()->firstOrFail();
+            abort_if($rmReport->archived_at !== null, 422, 'Archived templates cannot be edited. Create a new template instead.');
+            $request->validate(['workorder_id' => ['required', 'integer', 'exists:workorders,id']]);
+            $workorder = Workorder::findOrFail($request->integer('workorder_id'));
+            $validated = $this->validateRecord($request, $workorder, $rmReport);
 
-        $newDescription = (string) $validated['mod_repair_description'];
-        $oldDescription = (string) ($rmReport->description ?? '');
-        if ($newDescription !== $oldDescription && mb_strlen($newDescription) > 250) {
+            $newDescription = (string) $validated['mod_repair_description'];
+            $oldDescription = (string) ($rmReport->description ?? '');
+            if ($newDescription !== $oldDescription && mb_strlen($newDescription) > 250) {
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Description may not be greater than 250 characters.',
+                        'errors' => [
+                            'mod_repair_description' => ['Description may not be greater than 250 characters.'],
+                        ],
+                    ], 422);
+                }
+
+                return back()
+                    ->withErrors(['mod_repair_description' => 'Description may not be greater than 250 characters.'])
+                    ->withInput();
+            }
+        
+            DB::transaction(function () use ($rmReport, $validated, $newDescription, $modificationService): void {
+                $rmReport->update([
+                    'is_admin_template' => $validated['is_admin_template'],
+                    'manual_service_bulletin_id' => $validated['manual_service_bulletin_id'] ?? null,
+                    'source_assy_option_id' => $validated['source_assy_option_id'] ?? null,
+                    'target_assy_option_id' => $validated['target_assy_option_id'] ?? null,
+                    'part_description' => $validated['part_description'],
+                    'mod_repair' => $validated['mod_repair'],
+                    'description' => $newDescription,
+                    'ident_method' => $validated['ident_method'] ?? null,
+                ]);
+
+                // R&M rows are reusable manual templates. Refresh every Workorder
+                // currently using this row so its Modified P/N and effective scope
+                // cannot drift apart when the conversion is edited.
+                $this->workordersUsingRecord($rmReport)->each(function (Workorder $usedWorkorder) use ($modificationService): void {
+                    $selectedIds = collect(data_get(json_decode((string) $usedWorkorder->rm_report, true), 'rm_records', []))
+                        ->pluck('id')
+                        ->map(fn ($recordId): int => (int) $recordId)
+                        ->filter()
+                        ->all();
+                    $records = $this->selectedRecordsForWorkorder($usedWorkorder, $selectedIds);
+
+                    $modificationService->sync(
+                        $usedWorkorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']),
+                        $records
+                    );
+                });
+            });
+
+            $rmReport->refresh()->loadMissing(['serviceBulletin', 'sourceAssyOption', 'targetAssyOption']);
+
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
-                    'success' => false,
-                    'message' => 'Description may not be greater than 250 characters.',
-                    'errors' => [
-                        'mod_repair_description' => ['Description may not be greater than 250 characters.'],
-                    ],
-                ], 422);
+                    'success' => true,
+                    'message' => 'R&M Record updated successfully',
+                    'data' => [
+                        'id' => $rmReport->id,
+                        'is_admin_template' => $rmReport->is_admin_template,
+                        'part_description' => $rmReport->part_description,
+                        'mod_repair' => $rmReport->mod_repair,
+                        'description' => $rmReport->description,
+                        'ident_method' => $rmReport->ident_method,
+                        'manual_service_bulletin_id' => $rmReport->manual_service_bulletin_id,
+                        'source_assy_option_id' => $rmReport->source_assy_option_id,
+                        'target_assy_option_id' => $rmReport->target_assy_option_id,
+                        'changes_assembly_scope' => $rmReport->changesAssemblyScope(),
+                        'service_bulletin_label' => $this->serviceBulletinLabel($rmReport->serviceBulletin),
+                        'source_assy_label' => $this->assyOptionLabel($rmReport->sourceAssyOption),
+                        'target_assy_label' => $this->assyOptionLabel($rmReport->targetAssyOption),
+                        'source_assy_part_number' => $rmReport->sourceAssyOption?->part_number,
+                        'target_assy_part_number' => $rmReport->targetAssyOption?->part_number,
+                    ]
+                ]);
             }
 
-            return back()
-                ->withErrors(['mod_repair_description' => 'Description may not be greater than 250 characters.'])
-                ->withInput();
-        }
-        
-        DB::transaction(function () use ($rmReport, $validated, $newDescription, $modificationService): void {
-            $rmReport->update([
-                'is_admin_template' => $validated['is_admin_template'],
-                'manual_service_bulletin_id' => $validated['manual_service_bulletin_id'] ?? null,
-                'source_assy_option_id' => $validated['source_assy_option_id'] ?? null,
-                'target_assy_option_id' => $validated['target_assy_option_id'] ?? null,
-                'part_description' => $validated['part_description'],
-                'mod_repair' => $validated['mod_repair'],
-                'description' => $newDescription,
-                'ident_method' => $validated['ident_method'] ?? null,
-            ]);
-
-            // R&M rows are reusable manual templates. Refresh every Workorder
-            // currently using this row so its Modified P/N and effective scope
-            // cannot drift apart when the conversion is edited.
-            $this->workordersUsingRecord($rmReport)->each(function (Workorder $usedWorkorder) use ($modificationService): void {
-                $selectedIds = collect(data_get(json_decode((string) $usedWorkorder->rm_report, true), 'rm_records', []))
-                    ->pluck('id')
-                    ->map(fn ($recordId): int => (int) $recordId)
-                    ->filter()
-                    ->all();
-                $records = $this->selectedRecordsForWorkorder($usedWorkorder, $selectedIds);
-
-                $modificationService->sync(
-                    $usedWorkorder->fresh(['unit', 'scopeComponent', 'modifiedScopePartGroupOption']),
-                    $records
-                );
-            });
+            return redirect()->route('rm_reports.show', $validated['workorder_id'])
+                ->with('success', 'R&M Record updated successfully');
         });
-
-        $rmReport->refresh()->loadMissing(['serviceBulletin', 'sourceAssyOption', 'targetAssyOption']);
-
-        if ($request->ajax() || $request->wantsJson()) {
-            return response()->json([
-                'success' => true,
-                'message' => 'R&M Record updated successfully',
-                'data' => [
-                    'id' => $rmReport->id,
-                    'is_admin_template' => $rmReport->is_admin_template,
-                    'part_description' => $rmReport->part_description,
-                    'mod_repair' => $rmReport->mod_repair,
-                    'description' => $rmReport->description,
-                    'ident_method' => $rmReport->ident_method,
-                    'manual_service_bulletin_id' => $rmReport->manual_service_bulletin_id,
-                    'source_assy_option_id' => $rmReport->source_assy_option_id,
-                    'target_assy_option_id' => $rmReport->target_assy_option_id,
-                    'changes_assembly_scope' => $rmReport->changesAssemblyScope(),
-                    'service_bulletin_label' => $this->serviceBulletinLabel($rmReport->serviceBulletin),
-                    'source_assy_label' => $this->assyOptionLabel($rmReport->sourceAssyOption),
-                    'target_assy_label' => $this->assyOptionLabel($rmReport->targetAssyOption),
-                    'source_assy_part_number' => $rmReport->sourceAssyOption?->part_number,
-                    'target_assy_part_number' => $rmReport->targetAssyOption?->part_number,
-                ]
-            ]);
-        }
-
-        return redirect()->route('rm_reports.show', $validated['workorder_id'])
-            ->with('success', 'R&M Record updated successfully');
     }
 
     private function authorizeTemplateManagement(): void
@@ -806,14 +683,16 @@ public function rmRecordForm(Request $request, $id)
 
         $manualId = (int) ($workorder->unit?->manual_id ?? 0);
         $records = RmReport::query()
+            ->availableForWorkorder($workorder)
             ->whereIn('id', $recordIds)
             ->where('manual_id', $manualId)
             ->with(['serviceBulletin', 'sourceAssyOption.group', 'targetAssyOption.group'])
+            ->orderBy('id')->lockForUpdate()
             ->get();
 
         if ($records->count() !== count($recordIds)) {
             throw ValidationException::withMessages([
-                'selected_records' => __('Every selected R&M record must belong to this Workorder manual.'),
+                'selected_records' => __('Selected templates must belong to this manual. Archived templates can only be retained by work orders already using them.'),
             ]);
         }
 

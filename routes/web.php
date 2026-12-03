@@ -100,6 +100,15 @@ Route::get('/app/{filename}', [\App\Http\Controllers\Api\Android\AndroidApiContr
     ->name('android.download.legacy');
 
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::prefix('paint-documents')->middleware('can:feature.paint')->group(function () {
+        Route::get('aircraft', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'aircraft'])->name('paint.documents.aircraft');
+        Route::post('aircraft', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'storeAircraft'])->name('paint.documents.aircraft.store');
+        Route::patch('aircraft/{aircraft}', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'updateAircraft'])->name('paint.documents.aircraft.update');
+        Route::get('aircraft/{aircraft}/files', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'index'])->name('paint.documents.index');
+        Route::post('aircraft/{aircraft}/files', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'store'])->name('paint.documents.store');
+        Route::get('aircraft/{aircraft}/files/{media}', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'show'])->name('paint.documents.show');
+        Route::delete('aircraft/{aircraft}/files/{media}', [\App\Http\Controllers\Admin\PaintDocumentController::class, 'destroy'])->name('paint.documents.destroy');
+    });
     Route::get('/password/required', [RequiredPasswordChangeController::class, 'edit'])
         ->name('password.required');
     Route::post('/password/required', [RequiredPasswordChangeController::class, 'update'])
@@ -224,6 +233,10 @@ Route::prefix('mobile')->name('mobile.')->middleware(['auth','verified'])->group
     Route::post('/materials/{id}/update-description', [MobileController::class, 'updateMaterialDescription'])
         ->name('materials.updateDescription'); // фикс имени (без mobile.mobile...)
     Route::get('/paint', [MobileController::class, 'paint'])->name('paint');
+    Route::post('/paint/position', [MobileController::class, 'setPaintPosition'])
+        ->middleware('can:feature.paint.mobile_queue')->name('paint.position');
+    Route::patch('/paint/{kind}/{process}/finish', [MobileController::class, 'updatePaintFinish'])
+        ->where('kind', 'std|part')->whereNumber('process')->name('paint.finish');
     Route::post('/paint/lost', [MobileController::class, 'storePaintLost'])->name('paint.lost.store');
     Route::delete('/paint/lost/{paint}', [MobileController::class, 'destroyPaintLost'])->name('paint.lost.destroy');
 
@@ -269,6 +282,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/wo-status', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'index'])->name('workorders.status');
     Route::get('/wo-status/efficiency', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'efficiency'])->middleware('can:feature.wo_status.efficiency')->name('workorders.status.efficiency');
     Route::get('/wo-status/unit-history', [\App\Http\Controllers\Admin\QuantumUnitHistoryController::class, 'index'])->name('workorders.status.unit-history');
+    Route::get('/wo-status/{workorder}/{section}', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'panel'])
+        ->whereIn('section', ['processes', 'parts', 'forecast'])->name('workorders.status.panel');
     Route::patch('/wo-status/{workorder}/completion-date', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'updateCompletionDate'])->name('workorders.status.completion-date');
 
     Route::get('/cabinet', [CabinetController::class, 'index'])->name('cabinet.index');

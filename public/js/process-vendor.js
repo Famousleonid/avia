@@ -124,18 +124,55 @@
     }
     function cacheStatus(meta) {
         config.cache = meta;
+        if ($('pv-failure').open) {
+            if (meta.failure) showRefreshFailure();
+            else $('pv-failure').close();
+        }
         renderRefreshStatus();
     }
+    function showRefreshFailure() {
+        const failure = config.cache.failure;
+        if (!failure) return;
+        $('pv-failure-message').textContent = failure.message;
+        const part = failure.component, manual = failure.manual;
+        $('pv-failure-context').textContent = [failure.workorder ? `WO ${failure.workorder.number || '#' + failure.workorder.id}` : '',
+            part ? `${part.name || 'Component'} · P/N ${part.part_number || '—'} · IPL ${part.ipl || '—'} · ID ${part.id}` : '',
+            manual ? `Manual ${manual.number}` : '', failure.scope ? `Scope: ${failure.scope.toUpperCase()}` : ''].filter(Boolean).join('\n');
+        $('pv-failure-groups').replaceChildren();
+        (failure.groups || []).forEach(group => {
+            const section = document.createElement('section'), heading = document.createElement('h3'), list = document.createElement('ul');
+            heading.textContent = `Group #${group.id} · ${group.name}`;
+            (group.parts || []).forEach(part => {
+                const item = document.createElement('li');
+                item.textContent = `P/N ${part.part_number || '—'} · IPL ${part.ipl || '—'}`; list.append(item);
+            });
+            section.append(heading, list); $('pv-failure-groups').append(section);
+        });
+        $('pv-failure-action').textContent = failure.action;
+        const link = $('pv-failure-manual'); link.hidden = true; link.removeAttribute('href');
+        if (manual?.url) {
+            const url = new URL(manual.url, location.href);
+            if (url.origin === location.origin) { link.href = url.href; link.hidden = false; }
+        }
+        if (!$('pv-failure').open) $('pv-failure').showModal();
+    }
+    $('pv-failure-open').addEventListener('click', showRefreshFailure);
+    ['pv-failure-close', 'pv-failure-dismiss'].forEach(id => $(id).addEventListener('click', () => $('pv-failure').close()));
+    $('pv-failure').addEventListener('click', event => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.target === event.currentTarget && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) event.currentTarget.close();
+    });
     function renderRefreshStatus() {
-        const duration = seconds => seconds < 60 ? `${seconds} sec` : `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
+        const duration = seconds => seconds >= 86400 ? `${Math.floor(seconds / 86400)} d ${Math.floor(seconds % 86400 / 3600)} hr` : seconds >= 3600 ? `${Math.floor(seconds / 3600)} hr ${Math.floor(seconds % 3600 / 60)} min` : seconds < 60 ? `${seconds} sec` : `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
         const meta = config.cache, stamp = Date.parse(meta.updated_at || '');
         const age = Number.isFinite(stamp) ? Math.max(0, Math.floor((Date.now() - stamp) / 1000)) : null;
         const remaining = Math.max(0, Math.ceil((nextCheckAt - Date.now()) / 1000));
         const last = meta.ready && age !== null ? `Updated ${duration(age)} ago` : 'Waiting for the first background update';
         const next = manualRefreshing ? 'Updating queue now…' : awaitingManualRefresh ? 'Waiting for the current queue update…' : fetching ? 'Checking for updates…' : remaining === 0 && busy ? 'Next check after the current action' : `Next check in ${duration(remaining)}`;
-        const warning = refreshFailed ? ' · Connection interrupted' : age !== null && age > 660 ? ' · Background update delayed' : '';
+        const warning = refreshFailed ? ' · Connection interrupted' : meta.failure ? ' · Queue update failed — view error' : age !== null && age > 660 ? ' · Background update delayed' : '';
         $('pv-load-status').textContent = `${last} · ${next}${warning}`;
-        $('pv-load-status').classList.toggle('is-stale', refreshFailed || age > 660);
+        $('pv-load-status').classList.toggle('is-stale', refreshFailed || !!meta.failure || age > 660);
+        $('pv-failure-open').hidden = !meta.failure;
         const spinning = manualRefreshing || (awaitingManualRefresh && !refreshFailed);
         $('pv-load-status').classList.toggle('is-refreshing', spinning);
         $('pv-load-status').setAttribute('aria-busy', String(spinning));
@@ -174,7 +211,15 @@
         const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), manual ? 310000 : 15000);
         try {
             const response = await fetch(manual ? config.refreshUrl : config.queueUrl, {method:manual ? 'POST' : 'GET',headers:{Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content},signal:controller.signal,spinner:false});
-            if (!response.ok) throw new Error('Unable to update the saved queue.');
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                refreshFailed = false; awaitingManualRefresh = false;
+                config.cache.failure = data.failure || {message:`The server rejected the update request (HTTP ${response.status}).`,
+                    action: response.status === 401 || response.status === 419 ? 'Reload the page and sign in again, then retry Refresh.' : 'Ask an administrator to check the server response and error log, then retry Refresh.'};
+                renderRefreshStatus();
+                if (manual) showRefreshFailure();
+                return;
+            }
             const data = await response.json();
             refreshFailed = false;
             if (manual) awaitingManualRefresh = !!data.refresh?.busy;

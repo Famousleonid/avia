@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Component;
 use App\Models\LogCard;
+use App\Models\ManualPartGroup;
 use App\Models\Workorder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
@@ -131,6 +132,86 @@ class MobileLogCardWebTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.value', 'WEB-SN-002');
+    }
+
+    public function test_mobile_log_card_saves_enabled_assy_and_component_rows_from_their_manuals(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $additionalManual = $this->createManual();
+        $primaryManual = $this->createManual(['additional_manual_ids' => [$additionalManual->id]]);
+        $workorder = $this->createWorkorder([
+            'user_id' => $admin->id,
+            'unit_id' => $this->createUnit(['manual_id' => $primaryManual->id])->id,
+            'scope_type' => 'full_unit',
+        ]);
+        $assemblies = [];
+        foreach (['D60999' => '2-80A', 'D60983' => '1-230A'] as $partNumber => $ipl) {
+            $component = Component::create([
+                'manual_id' => $additionalManual->id, 'name' => 'PIN WITH PLATE',
+                'part_number' => $partNumber, 'ipl_num' => $ipl, 'units_assy' => 1, 'log_card' => true,
+            ]);
+            $group = ManualPartGroup::create([
+                'manual_id' => $additionalManual->id, 'code' => $partNumber, 'name' => $component->name,
+                'type' => ManualPartGroup::TYPE_ASSY, 'behavior' => ManualPartGroup::BEHAVIOR_BUNDLE,
+            ]);
+            $assemblies[$partNumber] = $group->options()->create([
+                'component_id' => $component->id, 'part_number' => $partNumber, 'ipl_num' => $ipl,
+            ]);
+        }
+        $untrackedPin = Component::create([
+            'manual_id' => $additionalManual->id, 'name' => 'PIN', 'part_number' => 'D60999-1',
+            'ipl_num' => '2-90A', 'units_assy' => 1, 'log_card' => false,
+        ]);
+        $assemblies['D60999']->coverages()->create(['component_id' => $untrackedPin->id, 'qty' => 1]);
+        $bearing = Component::create([
+            'manual_id' => $primaryManual->id, 'name' => 'BEARING', 'part_number' => 'QA-LC-BEARING',
+            'ipl_num' => '3-100A', 'units_assy' => 2, 'log_card' => true,
+        ]);
+
+        $this->actingAs($admin)->withSession([
+            'auth.version' => (int) $admin->auth_version,
+            'password_hash_web' => $admin->getAuthPassword(),
+        ]);
+        $template = $this->getJson(route('mobile.log-card.template', [
+            'workorderId' => $workorder->id, 'manual_id' => $additionalManual->id,
+        ]))->assertOk()->json('data');
+        $choices = collect($template['assy_groups'])->flatMap(fn ($group) => $group['choices']);
+        $this->assertCount(2, $choices);
+        $this->assertFalse($choices->contains('component_id', $untrackedPin->id));
+        $rows = [];
+        foreach ($assemblies as $partNumber => $option) {
+            $choice = $choices->firstWhere('part_number', $partNumber);
+            $this->assertSame('assy', $choice['choice_kind']);
+            $this->assertSame($option->id, $choice['manual_part_group_option_id']);
+            $rows[] = [
+                'component_id' => $choice['component_id'], 'manual_id' => $additionalManual->id,
+                'included' => '1', 'serial_number' => 'SN-'.$partNumber,
+                'manual_part_group_choice' => 'assy', 'manual_part_group_id' => $choice['manual_part_group_id'],
+                'manual_part_group_option_id' => $choice['manual_part_group_option_id'], 'assy_selection_explicit' => '0',
+            ];
+        }
+        $this->getJson(route('mobile.log-card.template', $workorder->id))->assertOk()
+            ->assertJsonPath('data.separate.1.component_id', $bearing->id)->assertJsonPath('data.separate.1.unit_index', 2);
+        $rows[] = [
+            'component_id' => $bearing->id, 'manual_id' => $primaryManual->id,
+            'included' => '1', 'serial_number' => 'SN-BEARING', 'unit_index' => 2, 'units_assy' => '2',
+            'manual_part_group_choice' => 'component', 'assy_selection_explicit' => '1',
+        ];
+        $this->postJson(route('mobile.log-card.store', $workorder->id), ['rows' => $rows])->assertOk()
+            ->assertJsonPath('data.rows_count', 3);
+
+        $card = LogCard::where('workorder_id', $workorder->id)->firstOrFail();
+        $saved = collect(json_decode($card->component_data, true))->keyBy('part_number');
+        foreach ($assemblies as $partNumber => $option) {
+            $row = $saved->get($partNumber);
+            $this->assertSame('assy', $row['manual_part_group_choice']);
+            $this->assertSame((int) $option->id, (int) $row['manual_part_group_option_id']);
+            $this->assertEmpty($row['assy_part_number']);
+            $this->assertSame('SN-'.$partNumber, $row['serial_number']);
+        }
+        $this->assertSame('2', (string) $saved->get($bearing->part_number)['unit_index']);
+        $reopenedRows = collect($this->getJson(route('mobile.log-card.data', $workorder->id))->assertOk()->json('data.rows'));
+        $this->assertSame(['SN-D60999', 'SN-D60983', 'SN-BEARING'], $reopenedRows->where('kind', 'component')->pluck('serial_number')->sortDesc()->values()->all());
     }
 
     public function test_mobile_log_card_photo_is_saved_to_logs_only_after_recognition_is_confirmed(): void

@@ -51,7 +51,7 @@
                 const field = document.createElement('textarea');
                 field.className = 'form-control form-control-sm';
                 field.name = 'specification_descriptions[' + input.value + ']';
-                field.maxLength = 255; field.rows = 3; field.placeholder = 'Description';
+                field.maxLength = 500; field.rows = 3; field.placeholder = 'Description';
                 field.setAttribute('aria-label', 'Description: ' + title.textContent);
                 this.descriptionDrafts ??= {...(this.config.specificationDescriptions || {})};
                 field.value = this.descriptionDrafts[input.value] ?? (document.querySelector('#editCPForm [name="description"]')?.value || '');
@@ -124,6 +124,7 @@
         },
 
         processUsesNotes(processNameId) {
+            if (this.config.inTraveler) return true;
             const p =
                 (this.config.processNamesData || {})[processNameId] ||
                 (this.config.processNamesData || {})[String(processNameId)];

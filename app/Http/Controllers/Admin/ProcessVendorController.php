@@ -75,7 +75,8 @@ class ProcessVendorController extends Controller
             $result = $queue->refresh();
         } catch (\Throwable $error) {
             report($error);
-            return response()->json(['message' => 'Unable to refresh the queue. The previous saved queue is retained.'], 503);
+            return response()->json(['message' => 'Unable to refresh the queue. The previous saved queue is retained.',
+                'failure' => $queue->failure() ?? \App\Services\ProcessVendorRefreshFailure::describe($error, null)], 503);
         }
         $response = $this->queue($queue);
         $response->setData($response->getData(true) + ['refresh' => $result]);

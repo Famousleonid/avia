@@ -21,8 +21,8 @@
 
     <script>
         (function () {
-            const savedTheme = window.UserScopedStorage.getItem('theme') || 'light';
-            document.documentElement.setAttribute('data-bs-theme', 'dark');
+            const savedTheme = window.UserScopedStorage.getItem('theme') || 'dark';
+            document.documentElement.setAttribute('data-bs-theme', @hasSection('theme-aware') savedTheme === 'light' ? 'light' : 'dark' @else 'dark' @endif);
         })();
 
         (function () {
@@ -90,7 +90,7 @@
     </style>
 
 </head>
-<body class="fade-page">
+<body class="fade-page @yield('body-class')">
 @include('components.status')
 <div class="app-container @yield('app-container-class')">
 

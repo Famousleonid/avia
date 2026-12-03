@@ -4,12 +4,20 @@ namespace App\Services;
 
 use App\Models\ManualPartGroup;
 use App\Models\Component;
-use Illuminate\Validation\ValidationException;
 
 /** Shared display identity for KIT, STD forms and their counters. */
 class PartVariantGrouping
 {
     private ?array $snapshotValues = null;
+
+    /** Shared by readers and the write guard, including the bushing projection. */
+    public static function effectiveScopes(string $type, ?array $scopes): array
+    {
+        if (! in_array($type, [ManualPartGroup::TYPE_ALTERNATIVE, ManualPartGroup::TYPE_OVERSIZE], true)) return [];
+        $scopes = $scopes ?: ManualPartGroup::validScopes();
+        if ($type === ManualPartGroup::TYPE_OVERSIZE || in_array('prl', $scopes, true)) $scopes[] = 'bushing';
+        return array_values(array_unique($scopes));
+    }
 
     /** Reuse catalogue reads only inside a single read-only calculation. */
     public function forSnapshot(): self
@@ -56,6 +64,7 @@ class PartVariantGrouping
     private function calculateExplicitKeys(array $manualIds, string $scope): array
     {
         $keys = [];
+        $owners = [];
         if ($manualIds === []) {
             return $keys;
         }
@@ -65,8 +74,7 @@ class PartVariantGrouping
             ->with('options:id,manual_part_group_id,component_id')
             ->get());
         foreach ($groups as $group) {
-            if (! ($scope === 'bushing' && $group->type === ManualPartGroup::TYPE_OVERSIZE)
-                && ! $group->appliesTo($scope === 'bushing' ? 'prl' : $scope)) {
+            if (! in_array($scope, self::effectiveScopes($group->type, $group->applies_to), true)) {
                 continue;
             }
             foreach ($group->options as $option) {
@@ -76,11 +84,10 @@ class PartVariantGrouping
                 }
                 $key = 'part-group|'.$group->manual_id.'|'.$group->id;
                 if (isset($keys[$id]) && $keys[$id] !== $key) {
-                    throw ValidationException::withMessages([
-                        'part_groups' => "Component #{$id} belongs to multiple variant groups. Review Part Groups before printing.",
-                    ]);
+                    throw new \App\Exceptions\PartVariantGroupConflictException($id, [$owners[$id], (int) $group->id], $scope);
                 }
                 $keys[$id] = $key;
+                $owners[$id] = (int) $group->id;
             }
         }
         // Letter variants inherit a position's explicit alternative identity.

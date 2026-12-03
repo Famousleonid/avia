@@ -37,6 +37,11 @@ class WorkorderFormCalculation
         return $this->std->snapshotRowsForWorkorder($this->workorder, $scope);
     }
 
+    public function applicableStdTypes(array $types): array
+    {
+        return $this->std->applicablePreviewTypes($this->workorder, $types);
+    }
+
     public function printedPrlRows()
     {
         return $this->print->prlPrintRows($this->workorder);

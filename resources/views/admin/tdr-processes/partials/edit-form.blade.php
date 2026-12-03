@@ -25,7 +25,7 @@
                 $currentPlusProcess = $current_tdr_processes->plus_process ?? '';
                 $currentProcessName = $current_tdr_processes->processName;
                 $isNdtProcess = $currentProcessName && strpos($currentProcessName->identityName(), 'NDT-') === 0;
-                $processUsesNotes = $currentProcessName && !\App\Models\ProcessName::canPrintProcessForm($currentProcessName);
+                $processUsesNotes = $current_tdr_processes->in_traveler || ($currentProcessName && !\App\Models\ProcessName::canPrintProcessForm($currentProcessName));
                 $currentPlusProcessIds = !empty($currentPlusProcess) ? explode(',', $currentPlusProcess) : [];
             @endphp
             <form method="POST" action="{{ route('tdr-processes.update', $current_tdr_processes->id) }}" enctype="multipart/form-data" id="editCPForm" data-no-spinner>
@@ -96,7 +96,7 @@
                 </div>
                 <div class="process-description-field">
                     <label for="description" class="form-label">{{ __('Description') }}</label>
-                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="255" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
+                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="500" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
                 </div>
                 <div class="text-end mb-2 mt-3">
                     <button type="submit" class="btn btn-outline-primary" id="updateButton">{{ __('Update') }}</button>
@@ -141,6 +141,7 @@
         processNamesData: @json($processNames->keyBy('id')),
         machiningEcProcessNameIds: @json(\App\Models\ProcessName::identityIds('Machining (EC)')),
         currentProcesses: @json(\App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes)),
+        inTraveler: @json((bool) $current_tdr_processes->in_traveler),
         specificationDescriptions: @json($current_tdr_processes->specification_descriptions ?? []),
         dropdownParent: document.body
     };

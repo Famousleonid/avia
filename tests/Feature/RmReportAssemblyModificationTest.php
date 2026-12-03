@@ -102,10 +102,13 @@ class RmReportAssemblyModificationTest extends TestCase
         $unit = $this->createUnit([
             'manual_id' => $manual->id,
             'part_number' => '2821A0200-02',
-            'default_scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
-            'default_scope_part_group_option_id' => $receivedOption->id,
         ]);
-        $workorder = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'unit_id' => $unit->id,
+            'user_id' => $admin->id,
+            'scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
+            'scope_part_group_option_id' => $receivedOption->id,
+        ]);
 
         $this->actingAs($admin)
             ->get(route('rm_reports.partial', $workorder->id))
@@ -251,7 +254,7 @@ class RmReportAssemblyModificationTest extends TestCase
             ->assertJsonPath('data.changes_assembly_scope', false);
     }
 
-    public function test_active_conversion_cannot_be_deleted_until_deselected(): void
+    public function test_archiving_active_conversion_preserves_scope_and_survives_resaving(): void
     {
         $admin = $this->createUserWithRole('Admin');
         $manual = $this->createManual();
@@ -271,10 +274,13 @@ class RmReportAssemblyModificationTest extends TestCase
         $unit = $this->createUnit([
             'manual_id' => $manual->id,
             'part_number' => 'DELETE-OLD',
-            'default_scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
-            'default_scope_part_group_option_id' => $source->id,
         ]);
-        $workorder = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'unit_id' => $unit->id,
+            'user_id' => $admin->id,
+            'scope_type' => Unit::SCOPE_PART_GROUP_OPTION,
+            'scope_part_group_option_id' => $source->id,
+        ]);
         $report = RmReport::query()->create([
             'manual_id' => $manual->id,
             'manual_service_bulletin_id' => $bulletin->id,
@@ -293,8 +299,15 @@ class RmReportAssemblyModificationTest extends TestCase
 
         $this->actingAs($admin)->deleteJson(route('rm_reports.destroy', $report), [
             'workorder_id' => $workorder->id,
-        ])->assertUnprocessable();
-        $this->assertDatabaseHas('rm_reports', ['id' => $report->id]);
+        ])->assertOk();
+        $this->assertNotNull($report->fresh()->archived_at);
+        $this->assertSame($target->id, (int) $workorder->fresh()->modified_scope_part_group_option_id);
+        $this->assertSame($report->id, (int) $workorder->fresh()->modifiedScopeRmReport->id);
+        $this->putJson(route('rm_reports.update', $workorder->id), [
+            'workorder_id' => $workorder->id, 'selected_records' => json_encode([$report->id]),
+            'notes' => ['Still using archived conversion'],
+        ])->assertOk();
+        $this->assertSame($target->id, (int) $workorder->fresh()->modified_scope_part_group_option_id);
     }
 
     private function createAssyGroup(int $manualId, string $code): ManualPartGroup

@@ -15,7 +15,7 @@ use App\Models\Vendor;
 use App\Models\Workorder;
 use App\Services\MachiningWorkorderQueueRelease;
 use App\Services\ManualDateRepairOrderSync;
-use App\Services\PaintIndexRowsBuilder;
+use App\Services\PaintQueue;
 use App\Services\ProcessSequenceGuard;
 use App\Services\ProcessSequenceNotifier;
 use Carbon\Carbon;
@@ -351,8 +351,9 @@ class TdrProcessController extends Controller
 
         // Если processesData пустой, возвращаем ошибку
         validator(['rows' => $processesData], [
+            'rows.*.description' => 'nullable|string|max:500',
             'rows.*.specification_descriptions' => 'nullable|array',
-            'rows.*.specification_descriptions.*' => 'nullable|string|max:255',
+            'rows.*.specification_descriptions.*' => 'nullable|string|max:500',
         ])->validate();
         if (empty($processesData)) {
             Log::warning('No processes selected', ['tdrs_id' => $tdrId]);
@@ -624,7 +625,7 @@ class TdrProcessController extends Controller
             abort(404);
         }
 
-        $manual = $current_wo->unit->manuals;
+        $manual = Manual::findOrFail($this->getManualIdForTdr($current_tdr->id));
 
         $selectedVendor = $request->filled('vendor_id') ? Vendor::find((int) $request->query('vendor_id')) : null;
         $vendorName = $selectedVendor?->name ?? '';
@@ -1059,7 +1060,7 @@ class TdrProcessController extends Controller
         }
         $current_tdr = $current_tdrs_process->tdr;
         $current_wo = $current_tdr->workorder;
-        $manual_id = $current_wo->unit->manual_id;
+        $manual_id = $this->getManualIdForTdr($current_tdr->id);
 
         // Получаем компоненты и процессы из руководства
         $components = Component::where('manual_id', $manual_id)->get();
@@ -1179,7 +1180,7 @@ class TdrProcessController extends Controller
 
         $current_tdr = Tdr::with(['component', 'workorder.unit.manuals'])->findOrFail($tdrId);
         $current_wo = $current_tdr->workorder;
-        $manual_id = $current_wo?->unit?->manual_id;
+        $manual_id = $this->getManualIdForTdr($current_tdr->id);
         if (! $current_wo || ! $manual_id) {
             abort(404, 'Manual not found for this workorder.');
         }
@@ -1358,6 +1359,7 @@ class TdrProcessController extends Controller
         $tdrProcesses = TdrProcess::where('tdrs_id', $current_tdr->id)
             ->with('processName')
             ->orderBy('sort_order')
+            ->orderBy('id')
             ->get();
         $proces = Process::all();
 
@@ -1384,7 +1386,7 @@ class TdrProcessController extends Controller
         $current_wo = $current_tdr->workorder_id ? Workorder::find($current_tdr->workorder_id) : null;
         $manual_id = $current_wo?->unit?->manual_id;
         $processNames = ProcessName::forPicker()->orderBy('name')->get();
-        $tdrProcesses = TdrProcess::where('tdrs_id', $current_tdr->id)->with('processName')->orderBy('sort_order')->get();
+        $tdrProcesses = TdrProcess::where('tdrs_id', $current_tdr->id)->with('processName')->orderBy('sort_order')->orderBy('id')->get();
         $proces = Process::all();
         $vendors = Vendor::all();
         $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
@@ -1941,6 +1943,11 @@ class TdrProcessController extends Controller
             || (is_string($rawStandaloneIn) && strcasecmp($rawStandaloneIn, 'true') === 0);
 
         if ($current_tdr_processes->standalone_ec_only && ! $requestWantsStandaloneEc) {
+            if ($current_tdr_processes->in_traveler) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'processes' => __('An EC step inside Traveler cannot be removed by editing. Keep EC only selected.'),
+                ]);
+            }
             $tdrIdForRedirect = $current_tdr_processes->tdrs_id;
             $current_tdr_processes->delete();
             if ($request->wantsJson() || $request->ajax()) {
@@ -1953,16 +1960,16 @@ class TdrProcessController extends Controller
 
         // Валидация данных
         $validated = $request->validate([
-            'tdrs_id' => 'required|integer|exists:tdrs,id',
+            'tdrs_id' => ['required', 'integer', 'exists:tdrs,id', \Illuminate\Validation\Rule::in([$current_tdr_processes->tdrs_id])],
             'processes' => 'required|array',
             'processes.*.process_names_id' => 'required|integer|exists:process_names,id',
             'processes.*.process' => 'required|array',
             'processes.*.process.*' => 'integer|exists:processes,id',
             'processes.*.ec' => 'nullable|boolean',
             'processes.*.plus_process' => 'nullable|string', // Дополнительные NDT process_names_id через запятую
-            'description' => 'nullable|string|max:255', // Валидация для description
+            'description' => 'nullable|string|max:500', // Валидация для description
             'specification_descriptions' => 'nullable|array',
-            'specification_descriptions.*' => 'nullable|string|max:255',
+            'specification_descriptions.*' => 'nullable|string|max:500',
             'notes' => 'nullable|string|max:255', // Валидация для notes
         ]);
 
@@ -2061,7 +2068,9 @@ class TdrProcessController extends Controller
         // Обработка EC записи при обновлении EC-eligible процесса (Machining, RIL)
         $isOldEcEligible = in_array((int)$oldProcessNamesId, $ecEligibleIds);
 
-        if ($isOldEcEligible || $isNewEcEligible) {
+        // A saved Traveler has explicit steps. Editing one must not add, delete or
+        // rewrite a companion EC step elsewhere on this TDR.
+        if (!$current_tdr_processes->in_traveler && ($isOldEcEligible || $isNewEcEligible)) {
             $this->handleEcProcessOnEcEligibleUpdate(
                 $validated['tdrs_id'],
                 $oldProcessNamesId,
@@ -2515,8 +2524,12 @@ class TdrProcessController extends Controller
      */
     public function updateOrder(Request $request)
     {
+        $validated = $request->validate([
+            'process_ids' => ['required', 'array', 'min:1'],
+            'process_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
         try {
-            $processIds = $request->input('process_ids');
+            $processIds = array_map('intval', $validated['process_ids']);
 
             if (!is_array($processIds) || empty($processIds)) {
                 return response()->json(['success' => false, 'message' => 'Invalid process IDs'], 400);
@@ -2526,6 +2539,9 @@ class TdrProcessController extends Controller
             $tdrProcesses = TdrProcess::whereIn('id', $processIds)->get();
             if ($tdrProcesses->isEmpty()) {
                 return response()->json(['success' => false, 'message' => 'No processes found'], 404);
+            }
+            if ($tdrProcesses->count() !== count($processIds)) {
+                return response()->json(['success' => false, 'message' => 'The process list changed. Reload it before reordering.'], 409);
             }
 
             // Получаем уникальные TDR ID из процессов
@@ -2537,15 +2553,29 @@ class TdrProcessController extends Controller
             $tdrId = $tdrIds->first();
 
             // Обновляем порядок процессов в транзакции
-            DB::transaction(function() use ($processIds, $tdrId) {
+            return DB::transaction(function() use ($processIds, $tdrId) {
+                $current = TdrProcess::where('tdrs_id', $tdrId)->orderBy('id')->lockForUpdate()->get();
+                if (count(array_intersect($processIds, $current->pluck('id')->all())) !== count($processIds)) {
+                    return response()->json(['success' => false, 'message' => 'The process list changed. Reload it before reordering.'], 409);
+                }
+                $groups = $current->sortBy([['sort_order', 'asc'], ['id', 'asc']])
+                    ->filter(fn ($row) => (bool) $row->in_traveler)
+                    ->groupBy(fn ($row) => (int) ($row->traveler_group ?: 1));
+                foreach ($groups as $members) {
+                    $memberIds = $members->pluck('id')->all();
+                    $start = array_search($memberIds[0], $processIds, true);
+                    // Reorder the assembled Traveler only as a whole, with its step order intact.
+                    if ($start === false || array_slice($processIds, $start, count($memberIds)) !== $memberIds) {
+                        return response()->json(['success' => false, 'message' => 'Move the whole Traveler without changing its internal process order. Reload the process list and try again.'], 409);
+                    }
+                }
                 foreach ($processIds as $index => $processId) {
                     TdrProcess::where('id', $processId)
                              ->where('tdrs_id', $tdrId) // Дополнительная проверка безопасности
                              ->update(['sort_order' => $index + 1]);
                 }
+                return response()->json(['success' => true, 'message' => 'Order updated successfully']);
             });
-
-            return response()->json(['success' => true, 'message' => 'Order updated successfully']);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'Error updating order: ' . $e->getMessage()], 500);
         }
@@ -2582,6 +2612,15 @@ class TdrProcessController extends Controller
         }
 
         $data = $v->validated();
+
+        $fromPaintIndex = $request->boolean('from_paint_index');
+        if ($fromPaintIndex) {
+            $tdrProcess->loadMissing(['tdr', 'processName']);
+            abort_unless($tdrProcess->tdr !== null
+                && (int) $tdrProcess->tdr->workorder_id === $request->integer('paint_workorder_id')
+                && strtolower(trim((string) $tdrProcess->processName?->identityName())) === 'paint',
+                422, 'This Paint row no longer matches the selected workorder. Reload Paint and try again.');
+        }
 
         if ($tdrProcess->in_traveler) {
             return $this->updateTravelerProcessDateFields($request, $tdrProcess, $data, $isAjax);
@@ -2646,7 +2685,6 @@ class TdrProcessController extends Controller
             }
         }
 
-        $fromPaintIndex = (int) $request->input('from_paint_index', 0) === 1;
         $fromMachiningIndex = (int) $request->input('from_machining_index', 0) === 1;
         $oldStart = $tdrProcess->date_start ? $tdrProcess->date_start->format('Y-m-d') : null;
         $oldFinish = $tdrProcess->date_finish ? $tdrProcess->date_finish->format('Y-m-d') : null;
@@ -2820,45 +2858,8 @@ class TdrProcessController extends Controller
             }
         }
 
-        // Снятие с очереди Paint: после сохранения любой даты — если по WO закрыты все строки
-        // (List + детали, обе даты), как на экране. Раньше требовался непустой date_finish в ЭТОМ
-        // запросе — при сохранении только Start поле finish не приходило, очередь не сбрасывалась.
-        $paintQueueDequeued = false;
-        if ($fromPaintIndex) {
-            $tdrProcess->loadMissing('tdr');
-            $workorderId = (int) ($tdrProcess->tdr?->workorder_id ?? 0);
-
-            if ($workorderId > 0) {
-                $freshWo = Workorder::query()->find($workorderId);
-                $allPaintClosed = $freshWo !== null
-                    && app(PaintIndexRowsBuilder::class)->isWorkorderPaintFullyClosed($freshWo);
-
-                if ($allPaintClosed) {
-                    $queuedWo = Workorder::query()
-                        ->select(['id', 'paint_queue_order'])
-                        ->whereKey($workorderId)
-                        ->first();
-
-                    if ($queuedWo !== null && $queuedWo->paint_queue_order !== null) {
-                        $oldPosition = (int) $queuedWo->paint_queue_order;
-
-                        Workorder::query()
-                            ->whereKey($workorderId)
-                            ->update(['paint_queue_order' => null]);
-
-                        Workorder::query()
-                            ->whereNotNull('approve_at')
-                            ->whereNull('done_at')
-                            ->where('is_draft', 0)
-                            ->whereNotNull('paint_queue_order')
-                            ->where('paint_queue_order', '>', $oldPosition)
-                            ->decrement('paint_queue_order');
-
-                        $paintQueueDequeued = true;
-                    }
-                }
-            }
-        }
+        $paintQueueDequeued = $fromPaintIndex
+            && app(PaintQueue::class)->removeIfCompleted((int) $tdrProcess->tdr->workorder_id);
 
         if ($fromMachiningIndex) {
             $tdrProcess->loadMissing('tdr');

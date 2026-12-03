@@ -329,9 +329,55 @@ class ProcessVendorTest extends TestCase
         $before = $cache->read()['cache']['updated_at'];
         $this->partialMock(ProcessVendorQueue::class, function ($mock) { $mock->shouldReceive('rows')->andThrow(new \RuntimeException('Test refresh failure')); });
         \Illuminate\Support\Facades\DB::table('workorders')->where('id', $wo->id)->update(['approve_at' => now()->subMinute()]);
-        $this->postJson(route('process-vendor.refresh'))->assertStatus(503);
+        $response = $this->postJson(route('process-vendor.refresh'))->assertStatus(503)
+            ->assertJsonPath('failure.code', 'refresh_failed')->assertJsonPath('failure.workorder.id', $wo->id);
+        $this->assertStringNotContainsString('Test refresh failure', $response->getContent());
         $this->assertSame($before, $cache->read()['cache']['updated_at']);
         $this->assertFalse($cache->read()['cache']['refreshing']);
+    }
+
+    public function test_refresh_explains_real_group_overlap_preserves_snapshot_and_clears_failure_after_repair(): void
+    {
+        config(['cache.default' => 'array']);
+        $this->actingAs($this->createUserWithRole('Admin'));
+        $wo = $this->createWorkorder(['approve_at' => now()]);
+        $part = $this->part($wo)->tdr->component;
+        $cache = app(\App\Services\ProcessVendorCache::class);
+        $cache->refresh();
+        $before = $cache->read();
+        $groups = [];
+        foreach (['Single alternative', 'Combined alternatives'] as $name) {
+            $group = \App\Models\ManualPartGroup::create(['manual_id' => $part->manual_id, 'name' => $name,
+                'code' => uniqid('PV'), 'type' => 'alternative_pn', 'behavior' => 'choose_one', 'applies_to' => ['prl']]);
+            $group->options()->create(['component_id' => $part->id, 'part_number' => $part->part_number, 'ipl_num' => $part->ipl_num]);
+            $groups[] = $group;
+        }
+        $other = Component::create(['manual_id' => $part->manual_id, 'part_number' => 'OTHER-PN', 'name' => 'Alternative', 'ipl_num' => '1-10A', 'units_assy' => 1]);
+        $groups[1]->options()->create(['component_id' => $other->id, 'part_number' => $other->part_number, 'ipl_num' => $other->ipl_num]);
+        // Exercise the actual grouping validator at the projection boundary, without requiring unrelated KIT setup.
+        $projection = app(ProcessVendorQueue::class);
+        $this->partialMock(ProcessVendorQueue::class, function ($mock) use ($part, $projection) {
+            $mock->shouldReceive('rows')->andReturnUsing(function ($ids) use ($part, $projection) {
+                app(\App\Services\PartVariantGrouping::class)->explicitKeys([$part->manual_id], 'prl');
+                return $projection->rows($ids);
+            });
+        });
+        $response = $this->postJson(route('process-vendor.refresh'))->assertStatus(503)
+            ->assertJsonPath('failure.code', 'part_group_overlap')->assertJsonPath('failure.workorder.number', $wo->number)
+            ->assertJsonPath('failure.component.id', $part->id)->assertJsonPath('failure.component.part_number', $part->part_number)
+            ->assertJsonPath('failure.manual.number', $wo->unit->manual->number)->assertJsonCount(2, 'failure.groups')
+            ->assertJsonCount(2, 'failure.groups.1.parts')->assertJsonPath('failure.scope', 'prl');
+        $this->assertSame(route('manuals.show', $part->manual_id).'#nav-parts', $response->json('failure.manual.url'));
+        $this->assertSame($before['cache']['updated_at'], $cache->read()['cache']['updated_at']);
+        $this->assertSame($before['rows']->all(), $cache->read()['rows']->all());
+        $this->assertFalse($cache->read()['cache']['refreshing']);
+        // GET exposes a scheduled failure too, without triggering a rebuild.
+        $this->getJson(route('process-vendor.queue'))->assertOk()->assertJsonPath('cache.failure.code', 'part_group_overlap');
+        $this->get(route('process-vendor.index'))->assertOk()->assertSee('pv-failure-title', false);
+        $groups[0]->delete();
+        $this->postJson(route('process-vendor.refresh'))->assertOk()->assertJsonPath('cache.failure', null)
+            ->assertJsonPath('refresh.rebuilt', 1);
+        $this->assertSame($before['rows']->all(), $cache->read()['rows']->all());
     }
 
     public function test_cache_detects_bulk_edits_deletions_and_catalog_changes(): void
