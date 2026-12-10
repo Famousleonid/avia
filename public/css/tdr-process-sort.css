@@ -1,0 +1,50 @@
+.sortable-table > tbody > tr[data-id],
+.traveler-sort-block { cursor: grab; user-select: none; }
+.sortable-table td[data-process-no-drag] { cursor: auto; }
+.sortable-table > tbody input,
+.sortable-table > tbody textarea { user-select: text; }
+.sortable-table > tbody > tr.process-sort-ghost {
+    opacity: .85;
+    outline: 2px dashed var(--bs-info, #0dcaf0);
+    outline-offset: -2px;
+}
+body > tr.process-sort-drag {
+    display: table !important;
+    table-layout: fixed;
+    border-collapse: collapse;
+    opacity: 1 !important;
+    cursor: grabbing;
+    color: var(--bs-body-color);
+    background: var(--avia-surface-raised, var(--bs-body-bg, #fff));
+    border: 2px solid var(--bs-info, #0dcaf0);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+    z-index: 1100 !important;
+}
+body > tr.process-sort-drag > td {
+    padding: .4rem;
+    vertical-align: middle;
+    border: 1px solid var(--avia-border, #aab7c4);
+    background: var(--avia-surface-raised, var(--bs-body-bg, #fff));
+}
+.traveler-sort-block > td {
+    padding: 0 !important;
+    border: 2px solid var(--bs-info, #0dcaf0) !important;
+}
+.tdr-processes-table.traveler-block-table {
+    width: 100% !important;
+    min-width: 0;
+    margin: 0 !important;
+    table-layout: fixed;
+}
+.traveler-block-table > thead > tr > .traveler-block-heading {
+    padding: .2rem .5rem;
+    color: var(--bs-info, #0dcaf0);
+    background: var(--avia-surface-raised, var(--bs-body-bg, #fff));
+    text-align: left;
+    font-weight: 600;
+    cursor: grab;
+    position: static !important;
+}
+.traveler-block-table > thead { position: static !important; }
+.traveler-block-table .traveler-select-cell > div { flex-wrap: wrap; }
+body > tr.process-sort-drag .traveler-block-table { font-size: inherit; }

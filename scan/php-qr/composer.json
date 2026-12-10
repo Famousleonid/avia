@@ -1,0 +1,11 @@
+{
+    "require": {
+        "php": "^8.1",
+        "ext-gd": "*",
+        "chillerlan/php-qrcode": "^5.0"
+    },
+    "config": {
+        "allow-plugins": false,
+        "preferred-install": "dist"
+    }
+}

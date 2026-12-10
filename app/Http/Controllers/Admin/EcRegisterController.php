@@ -1,0 +1,699 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\EcRegisterEntry;
+use App\Models\TdrProcess;
+use App\Models\UserUiSetting;
+use App\Models\Workorder;
+use App\Services\EcForm120;
+use App\Services\EcWorkorderFields;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
+
+class EcRegisterController extends Controller
+{
+    private const TEXT_FILTER_COLUMNS = [
+        'C' => 'description', 'D' => 'assembly_part_number', 'E' => 'affected_part_number',
+        'H' => 'approval_number', 'J' => 'workorder_number', 'K' => 'notes',
+    ];
+    private const SHEET_COLUMNS = [
+        'customer' => '(SELECT customers.name FROM workorders JOIN customers ON customers.id = workorders.customer_id'
+            .' WHERE workorders.id = ec_register_entries.workorder_id AND workorders.deleted_at IS NULL AND workorders.is_draft = 0)',
+        'C' => 'description',
+        'D' => 'assembly_part_number',
+        'E' => 'affected_part_number',
+        'F' => 'applicability',
+        'G' => 'applicability_variant',
+        'H' => 'approval_number',
+        'I' => "COALESCE(DATE_FORMAT(issue_date, '%d/%b/%Y'), issue_date_text)",
+        'J' => "CASE WHEN UPPER(workorder_number) REGEXP '^(WO?[[:space:]]*)?[0-9]{1,12}$' THEN CONCAT('W ', "
+            .EcRegisterEntry::WO_SORT.") ELSE workorder_number END",
+        'K' => 'notes',
+    ];
+
+    public function index(Request $request, EcForm120 $form)
+    {
+        $filters = $this->registerFilters($request);
+        $json = $request->expectsJson();
+        $preferences = $json ? [] : UserUiSetting::query()->where('user_id', $request->user()->id)
+            ->where('scope', UserUiSetting::EC_FILTERS_SCOPE)->whereIn('key', ['correspondence', 'position'])
+            ->pluck('value', 'key');
+        if (!$json && !array_intersect_key($filters, EcRegisterEntry::CORRESPONDENCE_FILTERS)) {
+            $saved = $preferences['correspondence'] ?? [];
+            if (($saved['received'] ?? false) === true) {
+                $filters['received'] = 1;
+            } elseif (($saved['waiting'] ?? false) === true) {
+                $filters['waiting'] = 1;
+            }
+        }
+        $all = EcRegisterEntry::query()->visible();
+        $query = $this->filteredRegister(clone $all, $filters);
+        $matching = !$json && $filters ? $query->pluck('id')->flip() : null;
+        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()->inEntryOrder()->get();
+        $total = $matching?->count() ?? $entries->count();
+        $sampleClasses = $this->sampleClasses($form, $entries);
+        if ($json) {
+            $render = fn (string $type) => view('admin.ec.register.sheet-rows', [
+                'entries' => $entries->where('type', $type),
+                'sampleClasses' => $sampleClasses,
+            ])->render();
+
+            return response()->json(['total' => $total, 'next' => null, 'rows' => [
+                'CONC' => $render('CONC'), 'RDA' => $render('RDA'),
+            ]]);
+        }
+
+        $customers = Customer::withTrashed()
+            ->where(fn (Builder $query) => $query->whereNull('deleted_at')
+                ->orWhereHas('workorders', fn (Builder $orders) => $orders
+                    ->whereIn('workorders.id', EcRegisterEntry::query()->visible()->select('workorder_id'))))
+            ->orderBy('name')->orderBy('id')->pluck('name', 'id');
+
+        return view('admin.ec.register.index', [
+            'filters' => $filters,
+            'position' => $preferences['position'] ?? null,
+            'total' => $total,
+            'worksheetRows' => $entries->map(fn (EcRegisterEntry $entry) => $entry->worksheetRow(
+                $sampleClasses[$entry->id] ?? [], !$matching || $matching->has($entry->id),
+            )),
+            'customers' => $customers,
+        ] + $this->themeSettings($request));
+    }
+
+    private function themeSettings(Request $request): array
+    {
+        $theme = UserUiSetting::query()
+            ->where('user_id', $request->user()->id)
+            ->where('scope', UserUiSetting::EC_APPEARANCE_SCOPE)
+            ->where('key', 'theme')
+            ->value('value');
+
+        return [
+            'pageThemeSettingsScope' => UserUiSetting::EC_APPEARANCE_SCOPE,
+            'pageTheme' => $theme === 'dark' ? 'dark' : 'light',
+        ];
+    }
+
+    public function export(Request $request, EcForm120 $form)
+    {
+        $entries = $this->filteredRegister(EcRegisterEntry::query()->visible(), $this->registerFilters($request))
+            ->inEntryOrder()->get();
+
+        return response($form->renderRegister($entries, config('archive.ec_form_120_template')), 200, [
+            'Content-Type' => 'application/vnd.ms-excel',
+            'Content-Disposition' => 'attachment; filename="EC Register.xls"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function columnValues(Request $request)
+    {
+        $input = $request->validate([
+            'column' => ['required', Rule::in(array_keys(self::SHEET_COLUMNS))],
+            'find' => 'nullable|string|max:150',
+        ]);
+        $filters = $this->registerFilters($request);
+        unset($filters['columns'][$input['column']]);
+        $expression = $this->sheetValueExpression($input['column']);
+        $query = $this->filteredRegister(EcRegisterEntry::query()->visible(), $filters);
+        if (($search = trim($input['find'] ?? '')) !== '') {
+            if ($input['column'] === 'J' && preg_match('/^WO?\s*(\d+)$/iD', $search, $number)) {
+                $search = $number[1];
+            }
+            $query->whereRaw("$expression LIKE ?", ['%'.addcslashes($search, '\\%_').'%']);
+        }
+        $values = $query->selectRaw("DISTINCT BINARY $expression AS filter_value")
+            ->orderBy('filter_value')->limit(61)->pluck('filter_value');
+
+        return response()->json([
+            'values' => $values->take(60)->map(fn (string $value) => [
+                'id' => substr(hash('sha256', $value), 0, 32),
+                'label' => $value,
+            ])->values(),
+            'more' => $values->count() > 60,
+        ]);
+    }
+
+    private function registerFilters(Request $request): array
+    {
+        $this->normalizeDates($request, ['from', 'to', 'sent_from', 'sent_to']);
+        $columns = $request->input('columns');
+        if (is_array($columns)) {
+            unset($columns['A'], $columns['B']);
+            $request->merge(['columns' => $columns]);
+        }
+
+        $filters = $request->validate([
+            'q' => 'nullable|string|max:150',
+            'status' => ['nullable', Rule::in(array_keys(EcRegisterEntry::STATUSES))],
+            'type' => 'nullable|in:CONC,RDA',
+            'applicability' => 'nullable|string|max:150',
+            'customer' => 'nullable|integer|min:1',
+            'waiting' => 'nullable|boolean',
+            'received' => 'nullable|boolean',
+            'from' => 'nullable|date_format:Y-m-d',
+            'to' => ['nullable', 'date_format:Y-m-d', Rule::when($request->filled('from'), 'after_or_equal:from')],
+            'sent_from' => 'nullable|date_format:Y-m-d',
+            'sent_to' => ['nullable', 'date_format:Y-m-d', Rule::when($request->filled('sent_from'), 'after_or_equal:sent_from')],
+            'columns' => 'nullable|array:'.implode(',', array_keys(self::SHEET_COLUMNS)),
+            'columns.*' => ['required', 'string', 'regex:/\A(?:i|[ix][a-f0-9]{32}(?:,[a-f0-9]{32}){0,59})\z/'],
+            'text' => 'nullable|array:'.implode(',', array_keys(self::TEXT_FILTER_COLUMNS)),
+            'text.*' => 'nullable|string|max:150',
+        ]);
+        if (!empty($filters['received'])) {
+            unset($filters['waiting']);
+        }
+
+        return $filters;
+    }
+
+    private function filteredRegister(Builder $query, array $filters): Builder
+    {
+        if (($search = trim($filters['q'] ?? '')) !== '') {
+            $pattern = $this->searchPattern($search);
+            $query->where(function ($match) use ($search, $pattern): void {
+                foreach (['workorder_number', 'approval_number', 'description', 'assembly_part_number', 'affected_part_number'] as $column) {
+                    $match->orWhere($column, 'like', $pattern);
+                }
+                $number = preg_replace('/^WO?\s*(?=\d)/i', '', $search);
+                if ($number !== $search) {
+                    $match->orWhere('workorder_number', 'like', $this->searchPattern($number));
+                }
+            });
+        }
+        foreach ($filters['text'] ?? [] as $column => $value) {
+            $term = trim($value ?? '');
+            if ($term !== '') {
+                if ($column === 'J') {
+                    $term = preg_replace('/^WO?\s*(?=\d)/i', '', $term);
+                }
+                $query->where(self::TEXT_FILTER_COLUMNS[$column], 'like', $this->searchPattern($term));
+            }
+        }
+        foreach (['status', 'type', 'applicability'] as $column) {
+            if (!empty($filters[$column])) {
+                $query->where($column, $filters[$column]);
+            }
+        }
+        if (isset($filters['customer'])) {
+            $query->whereHas('workorder', fn (Builder $orders) => $orders->where('customer_id', $filters['customer']));
+        }
+        if (!empty($filters['received'])) {
+            $query->whereCorrespondence('received');
+        } elseif (!empty($filters['waiting'])) {
+            $query->whereCorrespondence('waiting');
+        }
+        foreach (['from' => '>=', 'to' => '<='] as $filter => $operator) {
+            if (!empty($filters[$filter])) {
+                $query->where('issue_date', $operator, $filters[$filter]);
+            }
+        }
+        foreach (['sent_from' => '>=', 'sent_to' => '<='] as $filter => $operator) {
+            if (!empty($filters[$filter])) {
+                $query->where('sent_on', $operator, $filters[$filter]);
+            }
+        }
+
+        foreach ($filters['columns'] ?? [] as $letter => $selection) {
+            if ($selection === 'i') {
+                $query->whereRaw('1 = 0');
+                continue;
+            }
+            $value = $this->sheetValueExpression($letter);
+            $hash = DB::raw("LEFT(SHA2($value, 256), 32)");
+            $values = explode(',', substr($selection, 1));
+            $exclude = $selection[0] === 'x';
+            if ($letter === 'J') {
+                $legacy = DB::raw("LEFT(SHA2(COALESCE(workorder_number, ''), 256), 32)");
+                $query->where(fn ($group) => $group->whereIn($hash, $values, 'and', $exclude)
+                    ->whereIn($legacy, $values, $exclude ? 'and' : 'or', $exclude));
+            } else {
+                $query->whereIn($hash, $values, 'and', $exclude);
+            }
+        }
+
+        return $query;
+    }
+
+    private function sheetValueExpression(string $letter): string
+    {
+        return 'COALESCE(CAST('.self::SHEET_COLUMNS[$letter]." AS CHAR), '')";
+    }
+
+    private function searchPattern(string $term): string
+    {
+        return '%'.addcslashes($term, '\\%_').'%';
+    }
+
+    public function workorders(Request $request)
+    {
+        $prefix = $request->validate(['q' => 'nullable|digits_between:1,12'])['q'] ?? null;
+
+        return Workorder::query()->when($prefix !== null, fn ($orders) => $orders->where('number', 'like', $prefix.'%'))
+            ->orderByDesc('number')->limit(12)->pluck('number');
+    }
+
+    public function workorderPreview(Request $request)
+    {
+        $number = $request->validate(['number' => 'required|string|max:100'])['number'];
+        $order = $this->resolveWorkorder($number);
+
+        return response()->json(['workorder_number' => (string) $order->number] + $this->workorderDetails($order));
+    }
+
+    private function workorderDetails(Workorder $order): array
+    {
+        $parts = $order->tdrs()
+            ->whereHas('tdrProcesses.processName', fn ($query) => $query->whereIdentityName('EC'))
+            ->with(['component', 'orderComponent'])->limit(2)->get();
+
+        return EcWorkorderFields::forWorkorder($order, $parts->count() === 1 ? $parts->first() : null);
+    }
+
+    public function create(Request $request)
+    {
+        $entry = new EcRegisterEntry(['type' => 'CONC', 'status' => 'draft']);
+        $source = $request->filled('source') ? $this->sourceProcess($request->integer('source')) : null;
+        if ($source) {
+            $existing = EcRegisterEntry::query()->visible()->where('tdr_process_id', $source->id)->first();
+            if ($existing) {
+                return redirect()->route('ec.register.edit', $existing);
+            }
+
+            $tdr = $source->tdr;
+            $component = $tdr->component ?? $tdr->orderComponent;
+            $manual = $tdr->workorder->unit?->manual;
+            $entry->fill([
+                'description' => $component?->name ?: ($source->description ?: $tdr->description),
+                'assembly_part_number' => $component?->assy_part_number ?: $tdr->workorder->unit?->part_number,
+                'affected_part_number' => $component?->part_number,
+                'applicability' => $manual?->plane?->type,
+                'workorder_number' => (string) $tdr->workorder->number,
+                'approval_number' => $source->concession_number,
+                'issue_date' => $source->concession_date,
+                'notes' => $source->notes,
+            ]);
+        }
+
+        return view('admin.ec.register.edit', compact('entry', 'source') + $this->themeSettings($request));
+    }
+
+    public function store(Request $request, EcForm120 $form)
+    {
+        $inline = $request->boolean('inline');
+        $data = $this->validatedEntry($request);
+        $options = $request->validate([
+            'source' => 'nullable|integer|min:1',
+            'draft_token' => ['required_if:inline,1', 'nullable', 'regex:/\A[a-f0-9]{32}\z/'],
+        ]);
+        $sourceId = $inline ? null : ($options['source'] ?? null);
+        $draftToken = $options['draft_token'] ?? null;
+        $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
+        $entry = EcRegisterEntry::withFormLineLock(function () use ($request, $data, $sourceId, $draftToken, $inline) {
+            if ($draftToken) {
+                $request->user()->newQuery()->whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+                $created = EcRegisterEntry::withTrashed()->visible()->whereHas('events', fn ($events) => $events
+                    ->where('user_id', $request->user()->id)->where('action', 'Created')
+                    ->where('details->draft_token', $draftToken))->first();
+                if ($created) {
+                    if ($created->trashed() || $created->fill($data)->isDirty()) {
+                        throw ValidationException::withMessages(['description' => 'This row was already saved. Reopen its record before applying further changes.']);
+                    }
+                    return $created;
+                }
+            }
+
+            $source = $sourceId ? $this->sourceProcess($sourceId, true) : null;
+            $entry = $source ? EcRegisterEntry::query()->visible()->where('tdr_process_id', $source->id)->first() : null;
+            if ($entry) {
+                return $entry;
+            }
+
+            $workorder = $this->resolveWorkorder($data['workorder_number'] ?? null);
+            if ($source && $source->tdr->workorder_id !== $workorder?->id) {
+                throw ValidationException::withMessages(['workorder_number' => 'Use the Work Order from the selected EC process.']);
+            }
+            if ($inline) {
+                $data += $workorder ? array_filter($this->workorderDetails($workorder), fn ($value) => $value !== null) : [];
+                $data += ['type' => 'CONC', 'status' => 'draft', 'description' => ''];
+            }
+            $data['form_line'] = EcRegisterEntry::nextFormLine($data['type']);
+            $entry = EcRegisterEntry::query()->create($data + [
+                'workorder_id' => $workorder?->id,
+                'tdr_process_id' => $source?->id,
+            ]);
+            $entry->recordEvent('Created', $entry->getAttributes() + ['draft_token' => $draftToken], $request->user());
+
+            return $entry;
+        });
+
+        return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
+            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
+    }
+
+    public function edit(Request $request, int $entry)
+    {
+        $entry = EcRegisterEntry::query()->visible()->with('workorder')->findOrFail($entry);
+
+        return view('admin.ec.register.edit', [
+            'entry' => $entry,
+            'documents' => $entry->workorder ? $entry->documents()->get() : collect(),
+            'history' => $entry->events()->latest('id')->paginate(25, ['*'], 'history'),
+        ] + $this->themeSettings($request));
+    }
+
+    public function update(Request $request, int $entry, EcForm120 $form)
+    {
+        $inline = $request->boolean('inline');
+        $data = $this->validatedEntry($request);
+        $version = $request->validate(['version' => 'required|integer|min:1'])['version'];
+        $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
+        $entry = DB::transaction(function () use ($request, $entry, $data, $version, $inline) {
+            $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
+            if ($entry->version !== (int) $version) {
+                throw ValidationException::withMessages(['version' => 'This record changed. Reopen it before saving again.']);
+            }
+            if ($inline && $entry->status === 'approved') {
+                validator($data + $entry->only(['approval_number', 'issue_date']), [
+                    'approval_number' => 'required', 'issue_date' => 'required',
+                ])->validate();
+            }
+
+            $woNumber = $data['workorder_number'] ?? null;
+            if (array_key_exists('workorder_number', $data) && ($woNumber !== $entry->workorder_number || (!$entry->workorder_id && $woNumber))) {
+                $workorder = $this->resolveWorkorder($woNumber, $woNumber !== $entry->workorder_number);
+                if ($workorder?->id !== $entry->workorder_id && ($entry->tdr_process_id || $entry->documents()->exists()
+                    || EcRegisterEntry::query()->whereKey($entry->id)->managedByMachining()->exists())) {
+                    throw ValidationException::withMessages(['workorder_number' => 'This record is linked to an EC process or PDF on its Work Order.']);
+                }
+                $entry->workorder_id = $workorder?->id;
+                if ($inline && $workorder) {
+                    foreach ($this->workorderDetails($workorder) as $field => $value) {
+                        if ($value !== null && ($entry->$field === null || $entry->$field === '')) {
+                            $data[$field] = $value;
+                        }
+                    }
+                }
+            }
+
+            if (array_key_exists('issue_date', $data) && $data['issue_date'] !== $entry->issue_date?->toDateString()) {
+                $entry->issue_date_text = null;
+            }
+            $entry->fill($data);
+            $changed = $entry->getDirty();
+            if ($changed) {
+                $before = array_intersect_key($entry->getRawOriginal(), $changed);
+                $entry->version++;
+                $entry->save();
+                $entry->recordEvent('Updated', ['before' => $before, 'after' => $changed], $request->user());
+            }
+
+            return $entry;
+        });
+
+        return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
+            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
+    }
+
+    public function destroy(Request $request, int $entry)
+    {
+        $version = (int) $request->validate(['version' => 'required|integer|min:1'])['version'];
+        DB::transaction(function () use ($request, $entry, $version): void {
+            $record = EcRegisterEntry::withTrashed()->visible()->lockForUpdate()->findOrFail($entry);
+            if ($record->trashed()) {
+                return;
+            }
+            if ($record->version !== $version) {
+                throw ValidationException::withMessages(['version' => 'This record changed. Reload the worksheet before deleting it.']);
+            }
+
+            $record->recordEvent('Deleted', $record->only(['version', 'form_line', 'workorder_id', 'tdr_process_id', 'approval_number']), $request->user());
+            // Release the unique link so a new register row can be created from the same TDR process.
+            $record->tdr_process_id = null;
+            $record->version++;
+            $record->save();
+            $record->delete();
+        });
+
+        return response()->noContent();
+    }
+
+    public function upload(Request $request, int $entry)
+    {
+        $data = $request->validate([
+            'direction' => ['required', Rule::in(array_keys(EcRegisterEntry::DOCUMENT_DIRECTIONS))],
+            'workorder_id' => 'sometimes|required|integer|min:1',
+            'approval_number' => 'sometimes|required|string|max:100',
+            'version' => 'required_with:approval_number|integer|min:1',
+            'pdf' => 'required|file|mimes:pdf|mimetypes:application/pdf|max:51200',
+        ]);
+        $media = null;
+        $approval = null;
+        try {
+            $media = DB::transaction(function () use ($request, $entry, $data, &$media, &$approval) {
+                $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
+                $workorder = $entry->workorder;
+                if (!$workorder) {
+                    throw ValidationException::withMessages(['pdf' => 'Link a Work Order before attaching a PDF.']);
+                }
+                if (isset($data['workorder_id']) && (int) $data['workorder_id'] !== $workorder->id) {
+                    throw ValidationException::withMessages(['pdf' => 'The linked Work Order changed. Refresh the worksheet and drop the PDF again.']);
+                }
+                $number = $this->receivedApprovalNumber($entry->approval_number);
+                $submitted = $data['direction'] === 'received' ? ($data['approval_number'] ?? null) : null;
+                if ($submitted !== null) {
+                    if ($entry->version !== (int) $data['version'] || ($number !== '' && $number !== $submitted)) {
+                        throw ValidationException::withMessages(['approval_number' => 'The EC row changed. Refresh the worksheet before attaching this PDF.']);
+                    }
+                    $number = $this->receivedApprovalNumber($submitted);
+                }
+                if ($data['direction'] === 'received' && $number === '') {
+                    throw ValidationException::withMessages([
+                        $submitted === null ? 'pdf' : 'approval_number' => 'Enter the concession number in Approval No. to attach a received PDF.',
+                    ]);
+                }
+
+                $hash = hash_file('sha256', $data['pdf']->getRealPath());
+                $duplicate = $entry->documents()
+                    ->where('custom_properties->direction', $data['direction'])
+                    ->where('custom_properties->sha256', $hash)->first();
+                if ($submitted !== null && $this->receivedApprovalNumber($entry->approval_number) === '') {
+                    if ($duplicate) {
+                        throw ValidationException::withMessages(['pdf' => 'This PDF is already attached. Enter its number in Approval No. in the worksheet.']);
+                    }
+                    $before = $entry->approval_number;
+                    $entry->approval_number = $number;
+                    $entry->version++;
+                    $entry->save();
+                    $entry->recordEvent('Updated', [
+                        'before' => ['approval_number' => $before],
+                        'after' => ['approval_number' => $number],
+                    ], $request->user());
+                    $approval = [
+                        'number' => $number,
+                        'version' => $entry->version,
+                        'filterId' => $entry->worksheetFilterIds(null)['H'],
+                    ];
+                }
+                if ($duplicate) {
+                    return $duplicate;
+                }
+
+                $name = $data['direction'] === 'send' ? 'Send' : 'EC '.preg_replace('/^EC\s+/i', '', $number);
+                $fileName = preg_replace('/[^A-Za-z0-9._ -]/', '-', Str::ascii($name));
+                $media = $workorder->addMedia($data['pdf'])
+                    ->usingName($name)
+                    ->usingFileName($fileName.'.pdf')
+                    ->withCustomProperties([
+                        'source' => EcRegisterEntry::DOCUMENT_SOURCE,
+                        'doc_kind' => EcRegisterEntry::DOCUMENT_CATEGORY,
+                        'ec_register_entry_id' => $entry->id,
+                        'direction' => $data['direction'],
+                        'document_name' => $name,
+                        'original_name' => $data['pdf']->getClientOriginalName(),
+                        'sha256' => $hash,
+                    ])->toMediaCollection('pdfs', 'private');
+                $entry->recordEvent('PDF attached', ['name' => $name, 'media_id' => $media->id], $request->user());
+
+                return $media;
+            });
+        } catch (Throwable $error) {
+            if ($media instanceof Media) {
+                $disk = Storage::disk($media->disk);
+                $disk->delete($media->getPathRelativeToRoot());
+            }
+            throw $error;
+        }
+
+        return $this->worksheetDocumentResponse($media, $entry, $approval);
+    }
+
+    private function receivedApprovalNumber(?string $value): string
+    {
+        $number = trim((string) $value);
+
+        return in_array(strtolower($number), ['submitted', 'sent', 'denied', 'rejected'], true) ? '' : $number;
+    }
+
+    public function categorizeDocument(Request $request, int $entry, int $document)
+    {
+        $direction = $request->validate([
+            'direction' => ['required', Rule::in(array_keys(EcRegisterEntry::DOCUMENT_DIRECTIONS))],
+        ])['direction'];
+
+        $media = DB::transaction(function () use ($request, $entry, $document, $direction) {
+            $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
+            $media = $record->documents()->where('mime_type', 'application/pdf')->lockForUpdate()->findOrFail($document);
+            $previous = $media->getCustomProperty('direction');
+            if ($previous === $direction) {
+                return $media;
+            }
+
+            abort_unless($previous === 'legacy', 409, 'This PDF already has a category. Refresh the worksheet.');
+            $media->setCustomProperty('direction', $direction)->save();
+            $record->recordEvent('PDF categorized', [
+                'media_id' => $media->id,
+                'before' => ['direction' => $previous],
+                'after' => ['direction' => $direction],
+            ], $request->user());
+
+            return $media;
+        });
+
+        return $this->worksheetDocumentResponse($media, $entry);
+    }
+
+    public function destroyDocument(Request $request, int $entry, int $document)
+    {
+        $correspondence = DB::transaction(function () use ($request, $entry, $document) {
+            $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
+            $media = $record->documents()->whereIn('custom_properties->direction', array_keys(EcRegisterEntry::DOCUMENT_LABELS))
+                ->lockForUpdate()->findOrFail($document);
+            $record->recordEvent('PDF deleted', [
+                'media_id' => $media->id,
+                'name' => $media->name,
+                'original_name' => $media->getCustomProperty('original_name'),
+                'direction' => $media->getCustomProperty('direction'),
+            ], $request->user());
+            $media->delete();
+
+            return EcRegisterEntry::query()->withCorrespondence()->findOrFail($entry)->correspondence;
+        });
+
+        return response()->json(['correspondence' => $correspondence]);
+    }
+
+    private function worksheetDocumentResponse(Media $media, int $entry, ?array $approval = null)
+    {
+        return response()->json(EcRegisterEntry::worksheetDocumentLink($media) + [
+            'correspondence' => EcRegisterEntry::query()->visible()->withCorrespondence()->find($entry)?->correspondence,
+        ] + ($approval ? ['approval' => $approval] : []));
+    }
+
+    private function sourceProcess(int $id, bool $lock = false): TdrProcess
+    {
+        return TdrProcess::query()->with('tdr.workorder', 'tdr.component', 'tdr.orderComponent')
+            ->whereHas('processName', fn ($query) => $query->whereIdentityName('EC'))
+            ->whereHas('tdr.workorder')->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($id);
+    }
+
+    private function resolveWorkorder(?string $number, bool $strict = true): ?Workorder
+    {
+        if (!$number) {
+            return null;
+        }
+        $workorder = preg_match('/^(?:WO?\s*)?(\d{1,12})$/iD', $number, $parts)
+            ? Workorder::query()->where('number', $parts[1])->first() : null;
+        if (!$workorder && $strict) {
+            throw ValidationException::withMessages(['workorder_number' => 'Enter an existing Work Order number.']);
+        }
+
+        return $workorder;
+    }
+
+    private function validatedEntry(Request $request): array
+    {
+        $this->normalizeDates($request, ['issue_date', 'sent_on']);
+
+        $inline = $request->boolean('inline');
+        $rules = [
+            'inline' => 'nullable|boolean',
+            'approval_number' => ($inline ? '' : 'required_if:status,approved|').'nullable|string|max:100',
+            'sent_on' => 'nullable|date_format:Y-m-d',
+            'issue_date' => ($inline ? '' : 'required_if:status,approved|').'nullable|date_format:Y-m-d',
+            'workorder_number' => 'nullable|string|max:100',
+            'notes' => 'nullable|string|max:4000',
+            'cell_colors' => 'nullable|array:'.implode(',', array_values(EcRegisterEntry::REGISTER_COLUMNS)),
+            'cell_colors.*' => 'array:background,text,bold',
+            'cell_colors.*.background' => ['sometimes', 'required', 'string', 'regex:/\A#[0-9a-fA-F]{6}\z/'],
+            'cell_colors.*.text' => ['sometimes', 'required', 'string', 'regex:/\A#[0-9a-fA-F]{6}\z/'],
+            'cell_colors.*.bold' => 'sometimes|required|boolean',
+        ];
+        $formRules = [
+            'description' => 'required|string|max:500',
+            'type' => 'required|in:CONC,RDA',
+            'assembly_part_number' => 'nullable|string|max:150',
+            'affected_part_number' => 'nullable|string|max:150',
+            'applicability' => 'nullable|string|max:150',
+            'applicability_variant' => 'nullable|string|max:150',
+            'status' => ['required', Rule::in(array_keys(EcRegisterEntry::STATUSES))],
+        ];
+        $data = $request->validate($rules + ($inline ? [] : $formRules));
+        unset($data['inline']);
+        if ($inline) {
+            if (preg_match('/^(?:WO?\s*)?(\d{1,12})$/iD', $data['workorder_number'] ?? '', $number)) {
+                $data['workorder_number'] = 'W '.(int) $number[1];
+            }
+        }
+
+        return $data;
+    }
+
+    private function sampleClasses(EcForm120 $form, iterable $entries): array
+    {
+        return collect($entries)->contains(fn (EcRegisterEntry $entry) => str_starts_with($entry->sample_key ?? '', 'form-120:'))
+            ? $form->sampleClasses($entries, config('archive.ec_form_120_template')) : [];
+    }
+
+    private function inlineResponse(EcRegisterEntry $entry, EcForm120 $form, array $filters)
+    {
+        $entry = EcRegisterEntry::query()->visible()->withCorrespondence()->withWorksheetDocuments()->findOrFail($entry->id);
+        $query = $this->filteredRegister(EcRegisterEntry::query()->visible(), $filters);
+        $styles = $this->sampleClasses($form, [$entry]);
+
+        return response()->json([
+            'row' => view('admin.ec.register.sheet-row', ['entry' => $entry, 'format' => $styles[$entry->id] ?? []])->render(),
+            'visible' => (clone $query)->whereKey($entry->id)->exists(),
+            'total' => $query->count(),
+        ]);
+    }
+
+    private function normalizeDates(Request $request, array $fields): void
+    {
+        foreach ($fields as $field) {
+            if ($request->filled($field) && is_string($request->input($field))) {
+                try {
+                    $raw = $request->input($field);
+                    $parsed = parse_project_date($raw);
+                    $display = format_project_date($parsed);
+                    if ($parsed !== $raw && strcasecmp(str_replace('.', '/', $raw), $display ?? '') !== 0) {
+                        throw new \InvalidArgumentException();
+                    }
+                    $request->merge([$field => $parsed]);
+                } catch (\InvalidArgumentException $error) {
+                    throw ValidationException::withMessages([$field => 'Enter a date as dd/Mmm/yyyy.']);
+                }
+            }
+        }
+    }
+}

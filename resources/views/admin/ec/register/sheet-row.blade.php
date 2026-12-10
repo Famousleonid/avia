@@ -1,0 +1,50 @@
+@php
+    $colors = $entry?->cell_colors ?? [];
+    $customer = $entry?->workorder?->customer?->name;
+@endphp
+<tr class="ec-sheet-record" @if($entry)
+        data-ec-entry="{{ $entry->id }}" data-ec-version="{{ $entry->version }}" data-ec-status="{{ $entry->status }}"
+        data-ec-added-at="{{ $entry->getRawOriginal('created_at') }}"
+        data-ec-correspondence="{{ $entry->correspondence }}"
+        data-ec-source-row="{{ $entry->formSourceRow() }}"
+        data-ec-update="{{ route('ec.register.update', $entry) }}"
+        data-ec-customer-id="{{ $entry->workorder?->customer_id }}"
+        data-ec-issue-date="{{ $entry->issue_date?->toDateString() }}" data-ec-sent-on="{{ $entry->sent_on?->toDateString() }}"
+        data-ec-issue-date-text="{{ $entry->issue_date_text }}"
+        data-ec-filter-ids='@json($entry->worksheetFilterIds($customer))'
+        data-ec-documents='@json($entry->worksheetDocuments())'
+    @else data-ec-draft @endif
+    data-ec-colors="{{ json_encode($colors) }}">
+    @foreach(\App\Models\EcRegisterEntry::REGISTER_COLUMNS as $column => $field)
+        @php
+            $value = match ($field) {
+                'issue_date', 'sent_on' => format_project_date($entry?->$field),
+                'customer' => $customer,
+                default => $entry?->$field,
+            };
+            $display = $field === 'issue_date' ? $value ?? $entry?->issue_date_text : $value;
+            $cellColors = $colors[$field] ?? [];
+        @endphp
+        <td @class(['ec-sheet-description' => $field === 'description', $format[$column] ?? ''])
+            tabindex="-1" data-ec-field="{{ $field }}" data-ec-value="{{ $value }}"
+            @unless($entry) data-ec-sheet-column="{{ $column }}" @endunless
+            @if(in_array($field, \App\Models\EcRegisterEntry::INLINE_FIELDS, true)) data-ec-editable @endif
+            @if($field === 'workorder_number' && $entry?->workorder)
+                data-ec-upload-url="{{ route('ec.register.upload', $entry) }}"
+                data-ec-upload-wo="{{ $entry->workorder->id }}"
+                data-ec-upload-number="{{ $entry->workorder->number }}"
+                data-ec-saved-value="{{ $value }}"
+            @endif
+            aria-label="{{ \App\Models\EcRegisterEntry::REGISTER_LABELS[$field] }}{{ $display !== null ? ' '.$display : '' }}"
+            @style([
+                'background-color: '.($cellColors['background'] ?? '') => isset($cellColors['background']),
+                'color: '.($cellColors['text'] ?? '') => isset($cellColors['text']),
+                'font-weight: '.(!empty($cellColors['bold']) ? '700' : '400') => isset($cellColors['bold']),
+            ])>
+            <span data-ec-cell-value>@if($field === 'workorder_number' && $entry?->workorder && filled($display))<a data-ec-workorder-link href="{{ route('mains.show', $entry->workorder) }}">{{ $display }}</a>@else{{ $display }}@endif</span>
+        </td>
+        @if($field === 'workorder_number')
+            <td class="ec-sheet-attachments" data-ec-attachments></td>
+        @endif
+    @endforeach
+</tr>
