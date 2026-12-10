@@ -23,7 +23,7 @@ class ManualPartGroupController extends Controller
     {
         $this->authorizeManualUpdate($request, $manual, true);
         $group = DB::transaction(function () use ($request, $manual): ManualPartGroup {
-            Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
+            $manual = Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
             $data = $this->validatedData($request, $manual);
             app(\App\Services\PartVariantGroupWriteGuard::class)->validate((int) $manual->id, $data);
             $group = ManualPartGroup::query()->create([
@@ -41,7 +41,7 @@ class ManualPartGroupController extends Controller
             $this->replaceOptions($group, $data, false);
 
             return $group;
-        });
+        }, 3);
 
         app(WorkorderStdProcessItemsService::class)->invalidateForManual((int) $manual->id);
 
@@ -62,12 +62,13 @@ class ManualPartGroupController extends Controller
         $this->authorizeManualUpdate($request, $manual, true);
         $this->ensureGroupBelongsToManual($partGroup, $manual);
         DB::transaction(function () use ($request, $manual, $partGroup): void {
-            Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
+            $manual = Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
             $partGroup = ManualPartGroup::whereKey($partGroup->id)->lockForUpdate()->firstOrFail();
             $data = $this->validatedData($request, $manual, $partGroup);
             app(\App\Services\PartVariantGroupWriteGuard::class)->validate((int) $manual->id, $data, (int) $partGroup->id);
             $oldBehavior = $partGroup->behavior;
             $oldType = $partGroup->type;
+            $oldScopes = $partGroup->applies_to ?: [];
             $newBehavior = ManualPartGroup::behaviorForType($data['type']);
 
             if (in_array($oldType, [ManualPartGroup::TYPE_ASSY, ManualPartGroup::TYPE_OVERSIZE], true)
@@ -92,8 +93,8 @@ class ManualPartGroupController extends Controller
                 $partGroup->options()->delete();
             }
 
-            $this->replaceOptions($partGroup, $data, true);
-        });
+            $this->replaceOptions($partGroup, $data, true, $oldScopes);
+        }, 3);
 
         app(WorkorderStdProcessItemsService::class)->invalidateForManual((int) $manual->id);
 
@@ -117,8 +118,12 @@ class ManualPartGroupController extends Controller
             ], true)
         );
         $this->ensureGroupBelongsToManual($partGroup, $manual);
-        $this->removeIncomingOptionCoverages($partGroup->options()->pluck('id')->all());
-        $partGroup->delete();
+        DB::transaction(function () use ($manual, $partGroup): void {
+            Manual::whereKey($manual->id)->lockForUpdate()->firstOrFail();
+            $partGroup = ManualPartGroup::whereKey($partGroup->id)->lockForUpdate()->firstOrFail();
+            $this->removeIncomingOptionCoverages($partGroup->options()->pluck('id')->all());
+            $partGroup->delete();
+        }, 3);
         app(WorkorderStdProcessItemsService::class)->invalidateForManual((int) $manual->id);
 
         return response()->json(['success' => true, 'message' => 'Part group deleted.']);
@@ -151,8 +156,26 @@ class ManualPartGroupController extends Controller
 
         $componentIds = collect($data['component_ids'] ?? [])->map(fn ($id): int => (int) $id)->unique()->values();
         $includedOptionIds = collect($data['included_group_option_ids'] ?? [])->map(fn ($id): int => (int) $id)->unique()->values();
-        if (Component::query()->where('manual_id', $manual->id)->whereIn('id', $componentIds)->count() !== $componentIds->count()) {
-            throw ValidationException::withMessages(['component_ids' => 'Every selected part must belong to this manual.']);
+        $isAssy = $data['type'] === ManualPartGroup::TYPE_ASSY;
+        $manualIds = $isAssy
+            ? Manual::query()->whereKey($manual->manualPackageIds())->pluck('id')->all()
+            : [$manual->id];
+        // A removed Additional Manual should not prevent saving other changes to an existing ASSY.
+        $existingCoverages = $isAssy && $partGroup?->type === ManualPartGroup::TYPE_ASSY
+            ? ($partGroup->options()->first()?->coverages()->get() ?? collect())
+            : collect();
+        $components = Component::query()
+            ->whereIn('id', $componentIds)
+            ->where(function ($query) use ($manualIds, $existingCoverages): void {
+                $query->whereIn('manual_id', $manualIds)
+                    ->orWhereIn('id', $existingCoverages->pluck('component_id')->filter());
+            })
+            ->get(['id', 'manual_id', 'part_number', 'ipl_num'])
+            ->keyBy('id');
+        if ($components->count() !== $componentIds->count()) {
+            throw ValidationException::withMessages(['component_ids' => $isAssy
+                ? 'Select parts from this manual or its Additional Manuals.'
+                : 'Every selected part must belong to this manual.']);
         }
 
         $behavior = ManualPartGroup::behaviorForType($data['type']);
@@ -164,15 +187,12 @@ class ManualPartGroupController extends Controller
             && ! $componentIds->contains((int) $data['default_component_id'])) {
             throw ValidationException::withMessages(['default_component_id' => 'The default option must be one of the selected parts.']);
         }
-        if ($data['type'] === ManualPartGroup::TYPE_ASSY
-            && (! $componentIds->contains((int) ($data['default_component_id'] ?? 0)))) {
-            throw ValidationException::withMessages(['default_component_id' => 'Select the ASSY part.']);
-        }
-        if ($data['type'] === ManualPartGroup::TYPE_ASSY) {
-            $assyPart = Component::query()
-                ->where('manual_id', $manual->id)
-                ->find((int) $data['default_component_id']);
-            $assyPartNumber = trim((string) ($assyPart?->part_number ?? ''));
+        if ($isAssy) {
+            $assyPart = $components->get((int) ($data['default_component_id'] ?? 0));
+            if (! $assyPart || (int) $assyPart->manual_id !== (int) $manual->id) {
+                throw ValidationException::withMessages(['default_component_id' => 'Select the ASSY part from this manual.']);
+            }
+            $assyPartNumber = trim((string) $assyPart->part_number);
 
             if ($assyPartNumber === '') {
                 throw ValidationException::withMessages(['default_component_id' => 'The selected ASSY part must have a P/N.']);
@@ -192,11 +212,11 @@ class ManualPartGroupController extends Controller
         if ($data['type'] === ManualPartGroup::TYPE_ASSY && $componentIds->isEmpty()) {
             throw ValidationException::withMessages(['component_ids' => 'ASSY must contain the original part and any included parts.']);
         }
-        if ($data['type'] === ManualPartGroup::TYPE_ASSY && $componentIds->isNotEmpty()) {
+        if ($isAssy && $componentIds->isNotEmpty()) {
             $individualBushingIds = ManualPartGroupOption::query()
                 ->whereIn('component_id', $componentIds)
                 ->whereHas('group', fn ($group) => $group
-                    ->where('manual_id', $manual->id)
+                    ->whereIn('manual_id', $manualIds)
                     ->where('type', ManualPartGroup::TYPE_OVERSIZE))
                 ->pluck('component_id')
                 ->filter()
@@ -221,16 +241,21 @@ class ManualPartGroupController extends Controller
                 ? [ManualPartGroup::TYPE_ASSY, ManualPartGroup::TYPE_OVERSIZE, ManualPartGroup::TYPE_ALTERNATIVE]
                 : [ManualPartGroup::TYPE_ASSY];
             $includedOptions = ManualPartGroupOption::query()
-                ->whereIn('id', $includedOptionIds)
-                ->whereHas('group', fn ($group) => $group
-                    ->where('manual_id', $manual->id)
-                    ->whereIn('type', $allowedNestedTypes))
-                ->with('group:id,manual_id,type,name')
-                ->get();
+                ->join('manual_part_groups as included_groups', 'included_groups.id', '=', 'manual_part_group_options.manual_part_group_id')
+                ->whereIn('manual_part_group_options.id', $includedOptionIds)
+                ->whereNull('included_groups.deleted_at')
+                ->whereIn('included_groups.type', $allowedNestedTypes)
+                ->where(function ($query) use ($manualIds, $existingCoverages): void {
+                    $query->whereIn('included_groups.manual_id', $manualIds)
+                        ->orWhereIn('manual_part_group_options.id', $existingCoverages->pluck('covered_manual_part_group_option_id')->filter());
+                })
+                ->orderBy('manual_part_group_options.id')
+                ->lockForUpdate()
+                ->get(['manual_part_group_options.id', 'manual_part_group_options.manual_part_group_id']);
             if ($includedOptions->count() !== $includedOptionIds->count()) {
                 throw ValidationException::withMessages([
                     'included_group_option_ids' => $data['type'] === ManualPartGroup::TYPE_ASSY
-                        ? 'An ASSY may include only ASSY, Alternative P/N, and Bushing Original/Oversize groups from this manual.'
+                        ? 'Select ASSY, Alternative P/N, or Bushing Original/Oversize groups from this manual or its Additional Manuals.'
                         : 'A KIT may include only ASSY groups from this manual.',
                 ]);
             }
@@ -238,7 +263,7 @@ class ManualPartGroupController extends Controller
                 throw ValidationException::withMessages(['included_group_option_ids' => 'Select each included group only once.']);
             }
 
-            $this->assertNoNestedGroupCycle($manual, $partGroup, $includedOptions->pluck('manual_part_group_id')->map(fn ($id): int => (int) $id)->all());
+            $this->assertNoNestedGroupCycle($partGroup, $includedOptions->pluck('manual_part_group_id')->map(fn ($id): int => (int) $id)->all());
         }
 
         if (! empty($data['manual_service_bulletin_id']) && ! $manual->serviceBulletins()->whereKey($data['manual_service_bulletin_id'])->exists()) {
@@ -251,7 +276,7 @@ class ManualPartGroupController extends Controller
         return $data;
     }
 
-    private function replaceOptions(ManualPartGroup $group, array $data, bool $preserveExisting): void
+    private function replaceOptions(ManualPartGroup $group, array $data, bool $preserveExisting, array $oldScopes = []): void
     {
         $components = Component::query()->whereIn('id', $data['component_ids'])->get()->keyBy('id');
 
@@ -332,10 +357,14 @@ class ManualPartGroupController extends Controller
             if (filled($coverage->choice_slot)) {
                 continue;
             }
+            $scopes = $coverage->applies_to;
+            if (! $scopes || (! array_diff($scopes, $oldScopes) && ! array_diff($oldScopes, $scopes))) {
+                $scopes = $data['applies_to'];
+            }
             $coverage->fill([
                 'component_id' => null,
                 'qty' => max(1, (int) ($data['included_group_qty'][$includedOptionId] ?? 1)),
-                'applies_to' => array_values($data['applies_to']),
+                'applies_to' => array_values($scopes),
             ])->save();
             $keptCoverageIds[] = (int) $coverage->id;
         }
@@ -362,7 +391,7 @@ class ManualPartGroupController extends Controller
      *
      * @param  array<int, int>  $includedGroupIds
      */
-    private function assertNoNestedGroupCycle(Manual $manual, ?ManualPartGroup $parentGroup, array $includedGroupIds): void
+    private function assertNoNestedGroupCycle(?ManualPartGroup $parentGroup, array $includedGroupIds): void
     {
         if (! $parentGroup || ! $parentGroup->exists || $includedGroupIds === []) {
             return;
@@ -373,54 +402,28 @@ class ManualPartGroupController extends Controller
             throw ValidationException::withMessages(['included_group_option_ids' => 'A group cannot include itself.']);
         }
 
-        $optionToGroup = ManualPartGroupOption::query()
-            ->whereHas('group', fn ($group) => $group->where('manual_id', $manual->id))
-            ->pluck('manual_part_group_id', 'id')
-            ->map(fn ($groupId): int => (int) $groupId);
-        $graph = [];
-
-        ManualPartGroupCoverage::query()
-            ->whereIn('manual_part_group_option_id', $optionToGroup->keys()->all())
-            ->whereNotNull('covered_manual_part_group_option_id')
-            ->get(['manual_part_group_option_id', 'covered_manual_part_group_option_id'])
-            ->each(function (ManualPartGroupCoverage $coverage) use (&$graph, $optionToGroup): void {
-                $fromGroupId = (int) ($optionToGroup->get((int) $coverage->manual_part_group_option_id) ?? 0);
-                $toGroupId = (int) ($optionToGroup->get((int) $coverage->covered_manual_part_group_option_id) ?? 0);
-                if ($fromGroupId > 0 && $toGroupId > 0) {
-                    $graph[$fromGroupId][$toGroupId] = true;
-                }
-            });
-
-        // The submitted composition replaces the parent's current nested links.
-        $graph[$parentGroupId] = array_fill_keys($includedGroupIds, true);
-
-        foreach ($includedGroupIds as $includedGroupId) {
-            if ($this->groupPathReaches((int) $includedGroupId, $parentGroupId, $graph, [])) {
+        $visited = [];
+        $pending = $includedGroupIds;
+        while ($pending !== []) {
+            if (in_array($parentGroupId, $pending, true)) {
                 throw ValidationException::withMessages([
                     'included_group_option_ids' => 'This selection creates a circular ASSY composition.',
                 ]);
             }
+            $visited = array_merge($visited, $pending);
+            // Read current edges under lock so competing saves cannot create a cycle across manuals.
+            $activeGroups = ManualPartGroup::query()->whereKey($pending)->orderBy('id')->lockForUpdate()->pluck('id');
+            $next = ManualPartGroupCoverage::query()
+                ->join('manual_part_group_options as parent_options', 'parent_options.id', '=', 'manual_part_group_coverages.manual_part_group_option_id')
+                ->join('manual_part_group_options as child_options', 'child_options.id', '=', 'manual_part_group_coverages.covered_manual_part_group_option_id')
+                ->whereIn('parent_options.manual_part_group_id', $activeGroups)
+                ->whereNull('parent_options.deleted_at')
+                ->whereNull('child_options.deleted_at')
+                ->lockForUpdate()
+                ->pluck('child_options.manual_part_group_id')
+                ->map(fn ($id): int => (int) $id)->unique()->all();
+            $pending = array_values(array_diff($next, $visited));
         }
-    }
-
-    /** @param array<int, array<int, bool>> $graph @param array<int, bool> $visited */
-    private function groupPathReaches(int $fromGroupId, int $targetGroupId, array $graph, array $visited): bool
-    {
-        if ($fromGroupId === $targetGroupId) {
-            return true;
-        }
-        if (isset($visited[$fromGroupId])) {
-            return false;
-        }
-
-        $visited[$fromGroupId] = true;
-        foreach (array_keys($graph[$fromGroupId] ?? []) as $nextGroupId) {
-            if ($this->groupPathReaches((int) $nextGroupId, $targetGroupId, $graph, $visited)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function removeIncomingOptionCoverages(array $optionIds): void
@@ -469,6 +472,7 @@ class ManualPartGroupController extends Controller
     {
         return [
             'id' => (int) $group->id,
+            'manual_id' => (int) $group->manual_id,
             'code' => $group->code,
             'name' => $group->name,
             'type' => $group->type,
@@ -492,9 +496,11 @@ class ManualPartGroupController extends Controller
                     'choice_slot' => $coverage->choice_slot,
                     'applies_to' => $coverage->applies_to,
                     'part_number' => $coverage->component?->part_number,
+                    'manual_id' => $coverage->component?->manual_id,
                     'ipl_num' => $coverage->component?->ipl_num,
                     'name' => $coverage->component?->name,
                     'covered_option' => $coverage->coveredOption ? [
+                        'manual_id' => $coverage->coveredOption->group?->manual_id,
                         'part_number' => $coverage->coveredOption->part_number,
                         'ipl_num' => $coverage->coveredOption->ipl_num,
                         'group_name' => $coverage->coveredOption->group?->name,

@@ -1309,6 +1309,81 @@ class PartGroupsTest extends TestCase
         $this->assertTrue((new \App\Models\ManualPartGroupCoverage())->expandsIplFamily());
     }
 
+    public function test_assy_editor_saves_parts_and_nested_groups_from_additional_manuals(): void
+    {
+        $this->actingAs($this->createUserWithRole('Admin'));
+        $child = $this->createManual(['number' => 'QA-32-18-42']);
+        $parent = $this->createManual(['additional_manual_ids' => [$child->id]]);
+        $unlinked = $this->createManual(['number' => 'QA-UNLINKED']);
+        $head = $this->createPartGroupComponent($parent->id, '1-40A', 'ACTUATOR');
+        $other = $this->createPartGroupComponent($unlinked->id, '1-70A', 'UNLINKED-PART');
+        $piston = $this->createPartGroupComponent($child->id, '1-70A', 'LINKED-PISTON');
+        $rod = $this->createPartGroupComponent($child->id, '1-40A', 'LINKED-ROD-ASSY');
+        $rodDetail = $this->createPartGroupComponent($child->id, '1-50A', 'LINKED-ROD');
+        $makeAssy = fn ($manual, $part, array $parts) => $this
+            ->postJson(route('manuals.part-groups.store', $manual), [
+                'type' => 'assy', 'applies_to' => ['prl', 'ndt'],
+                'component_ids' => $parts, 'default_component_id' => $part->id,
+            ])->assertOk()->json('group.options.0.id');
+        $rodOption = $makeAssy($child, $rod, [$rod->id, $rodDetail->id]);
+        $otherOption = $makeAssy($unlinked, $other, [$other->id]);
+        $payload = [
+            'type' => 'assy', 'applies_to' => ['prl', 'ndt'],
+            'component_ids' => [$head->id, $piston->id], 'default_component_id' => $head->id,
+            'member_qty' => [$piston->id => 2], 'included_group_option_ids' => [$rodOption],
+            'included_group_qty' => [$rodOption => 3],
+        ];
+        $store = route('manuals.part-groups.store', $parent);
+        foreach ([
+            'component_ids' => [$head->id, $other->id],
+            'default_component_id' => $piston->id,
+            'included_group_option_ids' => [$otherOption],
+        ] as $field => $value) {
+            $this->postJson($store, array_replace($payload, [$field => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+        $created = $this->postJson($store, $payload)->assertOk()->json('group');
+        $option = ManualPartGroupOption::findOrFail($created['options'][0]['id']);
+        $this->assertSame($head->id, $option->component_id);
+        $direct = $option->coverages()->where('component_id', $piston->id)->firstOrFail();
+        $nested = $option->coverages()->where('covered_manual_part_group_option_id', $rodOption)->firstOrFail();
+        $this->assertSame(2, $direct->qty);
+        $this->assertSame(3, $nested->qty);
+        $nested->update(['applies_to' => ['prl']]);
+
+        $this->get(route('manuals.show', ['manual' => $parent, 'tab' => 'parts']))->assertOk()
+            ->assertSee('id="manual-part-group-source"', false)
+            ->assertSee('QA-32-18-42')
+            ->assertSee('LINKED-PISTON')
+            ->assertSee('LINKED-ROD-ASSY')
+            ->assertDontSee('UNLINKED-PART');
+
+        $update = route('manuals.part-groups.update', [$parent, $created['id']]);
+        $payload['member_qty'][$piston->id] = 4;
+        $this->putJson($update, $payload)->assertOk();
+        $this->assertSame(4, $direct->fresh()->qty);
+        $this->assertSame(['prl'], $nested->fresh()->applies_to);
+        $this->assertSame($child->id, $piston->fresh()->manual_id);
+        $this->assertSame($rod->id, ManualPartGroupOption::findOrFail($rodOption)->component_id);
+
+        $child->update(['additional_manual_ids' => [$parent->id]]);
+        $childGroupId = ManualPartGroupOption::findOrFail($rodOption)->manual_part_group_id;
+        $this->putJson(route('manuals.part-groups.update', [$child, $childGroupId]), [
+            'type' => 'assy', 'applies_to' => ['prl'],
+            'component_ids' => [$rod->id, $rodDetail->id], 'default_component_id' => $rod->id,
+            'included_group_option_ids' => [$option->id],
+        ])->assertUnprocessable()->assertJsonValidationErrors('included_group_option_ids');
+
+        $parent->update(['additional_manual_ids' => []]);
+        $this->putJson($update, $payload)->assertOk();
+        $this->assertSame($nested->id, $option->coverages()
+            ->where('covered_manual_part_group_option_id', $rodOption)->value('id'));
+        $unlisted = $this->createPartGroupComponent($child->id, '1-100A', 'NOW-UNLINKED');
+        $this->putJson($update, array_replace($payload, [
+            'component_ids' => [$head->id, $piston->id, $unlisted->id],
+        ]))->assertUnprocessable()->assertJsonValidationErrors('component_ids');
+    }
+
     private function bundleFixture(array $scopes, int $memberQty): array
     {
         $admin = $this->createUserWithRole('Admin');
