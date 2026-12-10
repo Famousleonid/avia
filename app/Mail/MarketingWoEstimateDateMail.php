@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\MarketingWoEstimateNotification;
+use App\Models\MarketingWoEstimateOpenReminder;
 use App\Models\ProjectSetting;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
@@ -18,9 +19,10 @@ class MarketingWoEstimateDateMail extends Mailable
         'ro_no', 'part_number', 'description', 'serial_number', 'task', 'terms',
         'invoice_amount', 'invoice_date', 'ship_date', 'awb_no', 'repeat_every_days', 'workorder_url', 'customer_url',
     ];
+    public const OPEN_REMINDER_VARIABLES = [...self::VARIABLES, 'open_date', 'estimate_sent_date', 'days'];
 
     public function __construct(
-        public MarketingWoEstimateNotification $notification,
+        public MarketingWoEstimateNotification|MarketingWoEstimateOpenReminder $notification,
         private ?array $templates = null,
         private bool $preview = false,
         private ?int $repeatDays = null,
@@ -29,13 +31,18 @@ class MarketingWoEstimateDateMail extends Mailable
     public function build(): self
     {
         $workorder = $this->notification->workorder;
-        $customer = $this->notification->customer ?? $workorder?->customer;
-        $templates = $this->templates ?? ProjectSetting::marketingWoEstimateEmailTemplates();
-        $status = $workorder?->isDone() ? 'Complete' : ($workorder?->approve_at ? 'In Process' : 'Waiting Approval');
+        $openReminder = $this->notification instanceof MarketingWoEstimateOpenReminder;
+        $customer = $openReminder ? $workorder?->customer : ($this->notification->customer ?? $workorder?->customer);
+        $templates = $this->templates ?? ($openReminder
+            ? ProjectSetting::marketingWoEstimateOpenReminderSettings() : ProjectSetting::marketingWoEstimateEmailTemplates());
+        $days = $this->repeatDays ?? ($openReminder
+            ? ($templates['days'] ?? 10) : ProjectSetting::marketingWoEstimateEmailDelivery()['repeat_every_days']);
+        $status = $workorder?->isDone() ? 'Complete' : ($workorder?->approve_at ? 'In Process'
+            : ($openReminder ? 'Estimate pending' : 'Waiting Approval'));
         $values = [
             '{workorder_no}' => $workorder?->number ? 'W'.$workorder->number : 'Workorder',
             '{customer_name}' => trim((string) ($customer?->name ?? 'Customer')),
-            '{wo_estimate_date}' => format_project_date($this->notification->estimate_date) ?? '-',
+            '{wo_estimate_date}' => format_project_date($openReminder ? $workorder?->wo_estimate_date : $this->notification->estimate_date) ?? '-',
             '{wo_estimate_amount}' => $this->formatAmount($workorder?->wo_estimate_amount),
             '{status}' => $status,
             '{ro_no}' => $workorder?->customer_po ?? '-',
@@ -48,7 +55,10 @@ class MarketingWoEstimateDateMail extends Mailable
             '{invoice_date}' => format_project_date($workorder?->sales_invoice_date) ?? '-',
             '{ship_date}' => format_project_date($workorder?->shipping_shipment_at) ?? '-',
             '{awb_no}' => $workorder?->shipping_awb_no ?? '-',
-            '{repeat_every_days}' => (string) ($this->repeatDays ?? ProjectSetting::marketingWoEstimateEmailDelivery()['repeat_every_days']),
+            '{repeat_every_days}' => (string) $days,
+            '{days}' => (string) $days,
+            '{open_date}' => format_project_date($workorder?->open_at ?? $workorder?->created_at) ?? '-',
+            '{estimate_sent_date}' => format_project_date($workorder?->wo_estimate_sent_at) ?? '-',
         ];
         $links = [
             '{workorder_url}' => $workorder ? ($this->preview ? '#workorder' : route('mains.show', $workorder->id)) : '',

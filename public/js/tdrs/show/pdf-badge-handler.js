@@ -4,6 +4,12 @@
  */
 
 const PdfBadgeHandler = {
+    setCount(count) {
+        const badge = document.getElementById('pdfCountBadge');
+        if (!badge) return;
+        badge.textContent = count > 0 ? count : '';
+        badge.classList.toggle('d-none', count === 0);
+    },
     /**
      * Обновляет бейдж с количеством PDF файлов
      * @param {number|string} workorderId - ID рабочего заказа
@@ -23,13 +29,7 @@ const PdfBadgeHandler = {
             const data = await response.json();
             const pdfCount = Array.isArray(data.pdfs) ? data.pdfs.length : 0;
 
-            if (pdfCount > 0) {
-                pdfBadge.textContent = pdfCount;
-                pdfBadge.classList.remove('d-none');
-            } else {
-                pdfBadge.textContent = '';
-                pdfBadge.classList.add('d-none');
-            }
+            this.setCount(pdfCount);
         } catch (error) {
             console.error('Failed to load PDF count:', error);
         }

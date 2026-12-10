@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Component;
+use App\Models\EcRegisterEntry;
 use App\Models\GeneralTask;
 use App\Models\Process;
 use App\Models\ProcessName;
@@ -1212,6 +1213,9 @@ class VendorTrackingTest extends TestCase
             'sort_order' => 3,
             'date_start' => '2026-05-25',
         ]);
+        $entry = EcRegisterEntry::create(['workorder_id' => $workorder->id, 'tdr_process_id' => $ecTdrProcess->id,
+            'description' => 'Legacy EC part', 'approval_number' => 'REGISTER-APPROVAL',
+            'sent_on' => '2026-05-21', 'issue_date' => '2026-05-29']);
         $readonlyTdrProcess = TdrProcess::query()->create([
             'tdrs_id' => $tdr->id,
             'process_names_id' => $regularName->id,
@@ -1254,7 +1258,14 @@ class VendorTrackingTest extends TestCase
 
         $managerResponse
             ->assertOk()
-            ->assertSee(route('tdrprocesses.updateDate', $ecTdrProcess), false);
+            ->assertDontSee(route('tdrprocesses.updateDate', $ecTdrProcess), false)
+            ->assertSee('REGISTER-APPROVAL')
+            ->assertSee('21/May/2026')
+            ->assertSee('29/May/2026');
+
+        $entry->update(['issue_date' => '2026-05-30']);
+        $this->get(route('mains.show', $workorder))->assertOk()
+            ->assertSee('30/May/2026')->assertDontSee('29/May/2026');
     }
 
     public function test_vendor_tracking_groups_tdr_traveler_processes(): void

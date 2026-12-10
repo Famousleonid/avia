@@ -7,6 +7,7 @@
  * label: human readable name for System > Access.
  * group: grouping label for System > Access.
  * managed: when true, System > Access can grant/revoke explicit user access.
+ * roles_setting: a ProjectSetting key for features whose grants are entirely managed in System > Access.
  * roles: any matching role grants access.
  * user_ids: optional explicit user whitelist.
  * allow_is_admin: when true, User::isAdmin() grants access.
@@ -57,6 +58,13 @@ return [
         'managed' => true,
         'roles' => [],
         'allow_is_admin' => false,
+    ],
+
+    'disposition_report' => [
+        'label' => 'Disposition Report',
+        'group' => 'Pages',
+        'managed' => true,
+        'roles_setting' => 'access.disposition_report',
     ],
 
     'quality_assurance' => [

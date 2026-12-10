@@ -80,6 +80,7 @@
         <div class="card-body pt-1 m-0">
             @if($slug === 'document_categories')
                 <p class="small text-muted">Deleting a category removes it from new uploads. Existing documents keep their category. General is the default and cannot be deleted.</p>
+                <p class="small text-muted mb-2">Video is a built-in category for video uploads.</p>
                 @if($errors->any())
                     <div class="alert alert-danger">{{ $errors->first() }}</div>
                 @endif

@@ -4,13 +4,14 @@
 @php
     $ecProcessNameId = \App\Models\ProcessName::whereIdentityName('EC')->value('id');
     $comp = $current_tdr->component;
+    $partReferenceManual = $comp?->manual ?? $current_tdr->workorder?->unit?->manuals;
     $tdrScopeProcesses = $tdrProcesses->where('tdrs_id', $current_tdr->id);
     $hasTravelerBlock = $tdrScopeProcesses->contains(fn ($p) => (bool) $p->in_traveler);
     $assignedRoStructureRestricted = auth()->check()
         && auth()->user()->roleIs(['Technician', 'Team Leader']);
     $roLockedTravelerGroups = $assignedRoStructureRestricted
         ? $tdrScopeProcesses
-            ->filter(fn ($p) => (bool) $p->in_traveler && filled(trim((string) $p->repair_order)))
+            ->filter(fn ($p) => (bool) $p->in_traveler && $p->hasAssignedExternalRo())
             ->map(fn ($p) => (int) ($p->traveler_group ?: 1))
             ->unique()
             ->values()
@@ -149,6 +150,10 @@
         font-size: 12px;
         line-height: 1.3;
         text-align: left !important;
+    }
+    .tdr-processes-table .machining-specification-pair > div {
+        min-width: 0;
+        padding: .125rem .5rem;
     }
     .tdr-processes-table .process-action-col,
     .tdr-processes-table .process-action-cell,
@@ -289,6 +294,8 @@
 
 <div class="processes-modal-body" data-tdr-id="{{ $current_tdr->id }}"
      data-manual-id="{{ $manual_id ?? '' }}"
+     data-manual-number="{{ $partReferenceManual?->number ?? '' }}"
+     data-manual-lib="{{ $partReferenceManual?->lib ?? '' }}"
      data-wo-number="{{ $current_tdr->workorder->number ?? '' }}"
      data-component-name="{{ $comp->name ?? 'N/A' }}"
      data-component-ipl="{{ $comp->ipl_num ?? 'N/A' }}"
@@ -386,7 +393,7 @@
                         }
                         $inTr = (bool) $tdrProcessRow->in_traveler;
                         $processStructureLocked = $assignedRoStructureRestricted
-                            && filled(trim((string) $tdrProcessRow->repair_order));
+                            && $tdrProcessRow->hasAssignedExternalRo();
                         /* без table-secondary — иначе Bootstrap даёт свой бледный hover */
                         $trClass = $inTr ? ' traveler-block-row' : '';
                     @endphp
@@ -467,8 +474,8 @@
                                 @if($isMachining)
                                     @forelse($processData as $specificationId)
                                         <div class="machining-specification-pair" style="display:grid;grid-template-columns:var(--machining-spec-width, 35%) minmax(0,1fr);align-items:stretch">
-                                            <div class="process-cell-text p-2">{{ $proces->firstWhere('id', $specificationId)?->process }}</div>
-                                            <div class="process-description-cell p-2 border-start">{{ $tdrProcessRow->descriptionForSpecification((int) $specificationId) }}</div>
+                                            <div class="process-cell-text">{{ $proces->firstWhere('id', $specificationId)?->process }}</div>
+                                            <div class="process-description-cell border-start">{{ $tdrProcessRow->descriptionForSpecification((int) $specificationId) }}</div>
                                         </div>
                                     @empty
                                         <span class="process-cell-text">No processes</span>

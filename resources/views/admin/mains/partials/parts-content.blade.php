@@ -1,4 +1,7 @@
-@php $canEditPartReceipts = auth()->user()?->hasAnyRole('Admin|Manager'); @endphp
+@php
+    $canEditPartReceipts = auth()->user()?->hasAnyRole('Admin|Manager');
+    $formatQty = fn ($qty) => rtrim(rtrim(number_format($qty, 4, '.', ''), '0'), '.');
+@endphp
             <div class="modal-header">
                 <h4 class="modal-title" id="orderModalLabel{{ $current_workorder->number }}">Part Replacement List <span class="text-info">w{{ $current_workorder->number }}</span></h4>
                 <small class="main-prl-counts">Total rows: <span class="main-prl-total-count">{{ $orderedQty }}</span> / <span class="main-prl-status-label">Received</span>: <span class="main-prl-green-count">{{ $receivedQty }}</span></small>
@@ -16,6 +19,12 @@
             </div>
             <div class="modal-body p-2">
             @if(count($prl_parts))
+                @if($requiredUnits > 0)
+                    <p class="small mb-2">
+                        Qty Res <strong>{{ $quantumReserves ? $formatQty(array_sum(array_column($quantumReserves, 'qty'))) : '—' }} / {{ $requiredUnits }}</strong>
+                        <span class="text-body-secondary">Quantum</span>
+                    </p>
+                @endif
                 <div class="table-responsive main-prl-table-wrap">
                     <table class="table table-sm table-hover table-bordered align-middle dir-table mb-0">
                         <thead>
@@ -26,16 +35,18 @@
                             <th class="" style="width: 250px;"
                                 data-direction="asc">{{__('Part Number')}}</th>
                             <th class="main-prl-qty" data-direction="asc">{{__('QTY')}}</th>
-                            <th class="main-prl-qty" title="Received quantity">Rec.<br>QTY</th>
-                            <th class="">{{__('PO NO.')}} </th>
-                            <th class="">{{__('Received')}}</th>
+                            <th scope="col" class="main-prl-qty" title="Quantity reserved on this WO in the Quantum snapshot">Qty Res</th>
+                            <th class="main-prl-qty" title="Received quantity" hidden>Rec.<br>QTY</th>
+                            <th hidden>{{__('PO NO.')}}</th>
+                            <th hidden>{{__('Received')}}</th>
                         </tr>
                         </thead>
                         <tbody>
 
-                        @foreach($prl_parts as $part)
+                        @foreach($prl_parts as $index => $part)
                             @php
                                 $currentComponent = $part->orderComponent ?? $part->component;
+                                $quantumReserve = $quantumReserves[$index] ?? null;
                             @endphp
                             <tr data-part-kind="{{ $currentComponent?->kit ? 'kit' : 'part' }}" data-crossed-out="{{ $part->crossed_out ? 1 : 0 }}" data-legacy-tdr="{{ $part->tdr_id }}" data-transfer-id="{{ $part->transfer_id }}" class="{{ $part->crossed_out ? 'text-muted main-prl-crossed' : '' }}">
 
@@ -47,14 +58,15 @@
                                     @endforeach
                                 @else {{$currentComponent->part_number ?? ''}} @endif </td>
                                 <td class="main-prl-qty"> {{$part->qty}} </td>
-                                <td class="main-prl-qty">
+                                <td class="main-prl-qty" @if($quantumReserve) title="Quantum P/N: {{ $quantumReserve['pn'] }}" @endif>{{ $quantumReserve ? $formatQty($quantumReserve['qty']) : '—' }}</td>
+                                <td class="main-prl-qty" hidden>
                                     @if(!$part->crossed_out)
                                     <input type="number" class="form-control form-control-sm received-qty" min="0" max="{{ (int) $part->qty }}" step="1" aria-label="Received quantity"
                                            @disabled(!$canEditPartReceipts) data-tdrs-id="{{ $part->id }}" data-workorder-number="{{ $current_workorder->number }}"
                                            data-saved-qty="{{ $part->received_qty }}" value="{{ $part->received_qty }}">
                                     @endif
                                 </td>
-                                <td class="" style="width: 150px;">
+                                <td style="width: 150px;" hidden>
                                     @if(!$part->crossed_out)
                                     <div class="po-no-container">
                                         <select class="form-select form-select-sm po-no-select"
@@ -88,7 +100,7 @@
                                     </div>
                                     @else <span class="text-muted">Excluded</span> @endif
                                 </td>
-                                <td class="" style="width: 150px;">
+                                <td style="width: 150px;" hidden>
                                     @if(!$part->crossed_out)
                                     <input type="text"
                                            placeholder="dd/Mmm/yyyy"

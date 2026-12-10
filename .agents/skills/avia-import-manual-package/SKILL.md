@@ -12,6 +12,7 @@ Turn a standard manual package into reviewed AVIA import data. The normal user i
 
 Read [references/source-and-database-mapping.md](references/source-and-database-mapping.md) before processing a package.
 For every XLS/XLSX package, also read [references/in-process-check-sheet.md](references/in-process-check-sheet.md): import the manual-specific `IN PROCESS CHECK SHEET` as a separate mandatory stage.
+Also read [references/assembly-disassembly-print-forms.md](references/assembly-disassembly-print-forms.md): deploy the workbook's Disassembly and Assembly tables as faithful print-only PDF forms. Report absent source sheets separately; never substitute the In-Process Check Sheet for either form.
 When the request includes ASSY, alternate P/N, bushing Original/Oversize, nested composition, or production SQL for Part Groups, also read [references/part-groups-and-assemblies.md](references/part-groups-and-assemblies.md).
 For **Deploy Manual** and review of supplied import SQL, always perform the [SQL group-conflict gate](references/part-groups-and-assemblies.md#mandatory-sql-group-conflict-gate) when the file changes Parts, groups, options or composition. This applies equally to SQL prepared elsewhere, even when no PDF/XLS extraction is requested.
 
@@ -134,6 +135,7 @@ Verify after commit:
 - STD NDT/CAD rows, process definitions/manual links, process number/text and quantity/applicability match the reviewed XLS; controller output and repeated import are verified;
 - KIT count includes only PRL rows whose CODE is `KIT`;
 - the In-Process Check Sheet template matches the reviewed workbook tasks/stages/references and uses current WO identity, without importing sample stamps or results;
+- Disassembly and Assembly PDF exports match every reviewed source page, are bound to the exact manual ID/number/library, and open from their TDR paper buttons; absent source sheets are explicitly reported, not marked imported;
 - existing true flags remain true;
 - existing component IDs referenced by TDR/log-card/process data were preserved;
 - local UI counts agree with DB quantities.

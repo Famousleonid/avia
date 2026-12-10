@@ -30,6 +30,9 @@ class DocumentCategory extends Model
             if ($category->key === 'general') {
                 throw ValidationException::withMessages(['category' => 'General is the default category and cannot be deleted.']);
             }
+            if ($category->key === EcRegisterEntry::DOCUMENT_CATEGORY) {
+                throw ValidationException::withMessages(['category' => 'EC is used by the engineering concessions register.']);
+            }
         });
     }
 }

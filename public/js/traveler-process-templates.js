@@ -480,7 +480,8 @@
                 form.elements.name.value = current?.name || '';
                 form.elements.active.checked = current?.active ?? true;
                 headerBaseline = JSON.stringify(header());
-                if (current) form.elements.name.value = templateListEntry(current).name;
+                // Format picker labels only; opening must preserve the saved name
+                // instead of creating an unsolicited metadata edit.
                 destroyPickers(rows); rows.replaceChildren(); (current?.steps || [{}]).forEach(addStep);
                 error(root, ''); refresh();
             } catch (err) { error(root, err.message); }

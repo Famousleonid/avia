@@ -63,6 +63,14 @@ class TdrProcess extends Model
     ];
 
 
+    /** AT marks internal work and must not trigger external-RO structure locks. */
+    public function hasAssignedExternalRo(): bool
+    {
+        $ro = trim((string) $this->repair_order);
+
+        return $ro !== '' && strcasecmp($ro, 'AT') !== 0;
+    }
+
     public function machiningWorkSteps()
     {
         return $this->hasMany(MachiningWorkStep::class, 'tdr_process_id')->orderBy('step_index');

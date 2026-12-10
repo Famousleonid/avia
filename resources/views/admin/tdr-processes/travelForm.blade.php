@@ -16,6 +16,8 @@
 
     <style>
         :root {
+            /* Same Letter-landscape content width in the preview and on paper. */
+            --traveler-sheet-width: 263.4mm;
             --screen-container-max-width: {{ (int) ($formConfig['container_max_width'] ?? 960) }}px;
             --screen-container-padding: 5px;
             --screen-container-margin-left: 10px;
@@ -35,21 +37,25 @@
             margin: 0;
             padding: 0;
             font-family: "Times New Roman", serif;
+            font-size: 16px;
+            line-height: 1.2;
         }
 
         .container-fluid {
-            max-width: var(--screen-container-max-width, 960px);
-            height: var(--print-container-max-height, 99%);
-            padding: var(--screen-container-padding, 5px);
+            width: var(--traveler-sheet-width);
+            max-width: none;
+            height: auto;
+            padding: 0;
             margin-left: var(--screen-container-margin-left, 10px);
             margin-right: var(--screen-container-margin-right, 10px);
         }
 
         footer {
             width: 100%;
-            margin-top: 20px;
+            margin-top: 0;
             font-size: var(--print-footer-font-size, 12px);
         }
+        footer > .row { margin: 0; padding: 2px 0 !important; }
 
         .parent {
             font-size: var(--component-name-font-size, 16px);
@@ -86,8 +92,8 @@
 
             /* Контейнер с фиксированной шириной */
             .container-fluid {
-                width: 100% !important;
-                max-width: var(--print-container-max-width, 100%) !important;
+                width: var(--traveler-sheet-width) !important;
+                max-width: none !important;
                 margin-left: var(--print-container-margin-left, 0) !important;
                 margin-right: var(--print-container-margin-right, 0) !important;
                 padding: var(--print-container-padding, 0) !important;
@@ -135,16 +141,6 @@
                 background: #fff !important;
             }
 
-            /* Фиксированные размеры шрифтов */
-            h1, h2, h3, h4, h5, h6 {
-                font-size: 16px !important;
-                margin: 5pt 0 !important;
-            }
-
-            p {
-                font-size: 16px !important;
-                margin: 3pt 0 !important;
-            }
         }
 
         .border-all {
@@ -321,20 +317,31 @@
 
 
         /* A real table paginates as whole rows and repeats its headings. */
-        .traveler-process-table { display: table; table-layout: fixed; width: 100%; }
+        .traveler-form-content { display: block; }
+        .traveler-process-table { display: table; table-layout: fixed; width: 100%; margin-bottom: 0; }
         .traveler-process-table td { height: 36px; vertical-align: middle; padding: 3px; overflow-wrap: anywhere; }
         .traveler-process-table td.div2 { font-size: 14px !important; }
-        @media screen {
-            .container-fluid > .row { margin-left: 0; margin-right: 0; }
-            .traveler-document-header .parent > .div1 { white-space: nowrap; }
-            /* The screen form is narrower than landscape paper. Reserve room for task names. */
-            .traveler-process-table col:nth-child(2) { width: 16% !important; }
-            .traveler-process-table col:nth-child(3) { width: 33% !important; }
-        }
+        .traveler-document-header .parent > .div1 { white-space: nowrap; }
+        /* Preserve intentional newlines, not imported runs of alignment spaces. */
+        .traveler-process-table .process-specification { white-space: pre-line; overflow-wrap: anywhere; }
         .traveler-process-table td.div3,
         .traveler-process-table .process-description { font-size: 14px !important; line-height: 1.15; text-align: left; }
         .traveler-process-table tr { break-inside: avoid; page-break-inside: avoid; }
+        /* Outline only the selected Traveler; keep the internal grid thin. */
+        .traveler-process-table tr.traveler-selected > td { border-top: 3px solid #000; }
+        .traveler-process-table tr.traveler-selected + tr.traveler-selected > td { border-top-width: 1px; }
+        .traveler-process-table tr.traveler-selected > td:first-child { border-left: 3px solid #000; }
+        .traveler-process-table tr.traveler-selected > td:last-child { border-right: 3px solid #000; }
+        .traveler-process-table tr.traveler-selected:not(:has(+ tr.traveler-selected)) > td { border-bottom: 3px solid #000; }
         .traveler-process-table thead { display: table-header-group; break-inside: avoid; }
+        .traveler-process-table tfoot { display: table-footer-group; break-inside: avoid; }
+        .traveler-process-table td.traveler-document-footer {
+            height: auto;
+            padding: 6px 0 0;
+            border: 0;
+            box-shadow: none;
+            background: #fff;
+        }
         .traveler-process-table td.traveler-document-header {
             padding: 0 0 8px;
             border: 0;
@@ -342,8 +349,10 @@
             box-shadow: none;
         }
         .traveler-document-header > .row { margin: 0; }
-        .traveler-heading { position: relative; width: 100%; padding: 8px 0; }
-        .traveler-heading-logo { position: absolute; top: 0; left: 0; width: 180px; height: auto; }
+        .traveler-heading { position: relative; width: 100%; padding: 8px 0; display: grid; grid-template-columns: 180px 1fr 180px; }
+        .traveler-heading-logo { grid-area: 1 / 1 / 3 / 2; align-self: start; width: 180px; height: auto; }
+        .traveler-heading .traveler-title { grid-area: 1 / 1 / 2 / 4; }
+        .traveler-heading .traveler-subtitle { grid-area: 2 / 1 / 3 / 4; }
         .traveler-heading .traveler-title { margin: 0 0 3px !important; padding: 0 !important; font-size: 24px !important; line-height: 1.15; text-align: center; }
         .traveler-heading .traveler-subtitle { margin: 0; font-size: 16px; line-height: 1.2; text-align: center; }
         .traveler-process-table .traveler-table-header { font-size: 12px !important; }
@@ -394,7 +403,7 @@
     </div>
 @endif
 <div class="container-fluid">
-    <div class="row">
+    <div class="traveler-form-content">
 <table class="table mt-2 traveler-process-table"><colgroup><col style="width:4%"><col style="width:14%"><col style="width:35%"><col style="width:10%"><col style="width:14%"><col style="width:10%"><col style="width:5.5%"><col style="width:7.5%"></colgroup><thead>
     <tr><td colspan="8" class="traveler-document-header"><div class="row">
         <div class="traveler-heading">
@@ -415,7 +424,7 @@
             <div class="div9" style="text-align: end"> <strong>Repair No.</strong></div>
             <div class="div10 border-b ps-2">{{ $repairNum ?? 'N/A' }}</div>
             <div class="div11" style="text-align: end"> <strong>S/N</strong></div>
-            <div class="div12 border-b ps-2" >{{ $current_tdr->serial_number }} · QTY: {{ max(1, (int) $current_tdr->qty) }}</div>
+            <div class="div12 border-b ps-2" >{{ $current_tdr->serial_number }}</div>
         </div>
 
     </div></td></tr>
@@ -433,10 +442,12 @@
                 $dateRows = 0;
                 $processLines = [];
                 foreach ($tdrProcesses as $tp) {
-                    if (!$tp->processName) {
+                    // Legacy inspection rows have no catalogue process and are hidden
+                    // in TDR. The Traveler already prints its boundary inspections.
+                    if (!$tp->processName && preg_match('/\binspection\s+stage\s*:\s*(outgoing|receiving)\b/i', (string) $tp->description)) {
                         continue;
                     }
-                    $processNameLine = $tp->processName->name;
+                    $processNameLine = $tp->processName?->name ?? 'N/A';
                     $processData = \App\Models\TdrProcess::normalizeStoredProcessIds($tp->processes);
                     if (!is_array($processData)) {
                         $processData = [];
@@ -460,11 +471,26 @@
                         ];
                     }
                 }
+                // Match SortableHandler::assembleTravelerBlocks in TDR: a Traveler
+                // is one block anchored at its first visible row, even when old
+                // sort_order values interleave its members with standalone work.
+                $travelerBlocks = collect($processLines)->filter(fn ($line) => $line['inTraveler'])
+                    ->groupBy(fn ($line) => (int) ($line['tp']->traveler_group ?: 1));
+                $printedGroups = [];
+                $processLines = collect($processLines)->flatMap(function ($line) use ($travelerBlocks, &$printedGroups) {
+                    if (!$line['inTraveler']) return [$line];
+                    $group = (int) ($line['tp']->traveler_group ?: 1);
+                    if (isset($printedGroups[$group])) return [];
+                    $printedGroups[$group] = true;
+                    return $travelerBlocks[$group]->all();
+                })->values()->all();
                 $prevTraveler = null;
+                $previousTravelerGroup = null;
+                $previousSelectedTraveler = false;
                 $previousIsOutgoingInspection = false;
                 $isOutgoingInspection = static function ($process): bool {
                     $names = array_map(static fn ($name) => strtolower(trim($name)), [
-                        $process->processName->name, $process->processName->identityName(),
+                        $process->processName?->name ?? '', $process->processName?->identityName() ?? '',
                     ]);
                     $isInspection = count(array_intersect($names, ['inspect', 'outcoming inspection', 'outgoing inspection'])) > 0;
                     if ($isInspection && preg_match('/\binspection\s+stage\s*:\s*(receiving|outgoing)\b/i', (string) $process->description, $stage)) {
@@ -480,6 +506,9 @@
                     $tp = $line['tp'];
                     $processName = $line['processName'];
                     $inTraveler = $line['inTraveler'];
+                    $selectedTravelerLine = $inTraveler && (($travelerGroup ?? 0) <= 0 || (int) ($tp->traveler_group ?: 1) === (int) $travelerGroup);
+                    $currentTravelerGroup = $inTraveler ? (int) ($tp->traveler_group ?: 1) : null;
+                    $startsTravelerBlock = $inTraveler && $currentTravelerGroup !== $previousTravelerGroup;
                     $subId = $line['subId'];
                     $subLabel = '';
                     if ($subId !== null) {
@@ -490,7 +519,7 @@
                             }
                         }
                     }
-                    $normalizedProcessName = strtoupper($tp->processName->identityName());
+                    $normalizedProcessName = strtoupper($tp->processName?->identityName() ?? '');
                     $currentIsOutgoingInspection = $isOutgoingInspection($tp);
                     $isNdt6TravelerLine = $inTraveler && (
                         str_starts_with($normalizedProcessName, 'NDT-6')
@@ -498,20 +527,27 @@
                     );
                 @endphp
 
-                @if($inTraveler && $prevTraveler !== true)
+                @if($prevTraveler === true && $currentTravelerGroup !== $previousTravelerGroup && !$receivingInspectionRenderedForBlock)
+                    @php
+                        $dateRows++;
+                        $receivingInspectionRenderedForBlock = true;
+                    @endphp
+                    @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows, 'selectedTravelerInspection' => $previousSelectedTraveler])
+                @endif
+                @if($startsTravelerBlock)
                     @php
                         $receivingInspectionRenderedForBlock = false;
                     @endphp
                 @endif
-                @if($inTraveler && $prevTraveler !== true && !$previousIsOutgoingInspection && !$currentIsOutgoingInspection)
+                @if($startsTravelerBlock && !$previousIsOutgoingInspection && !$currentIsOutgoingInspection)
                     @php
                         $dateRows++;
                     @endphp
-                    <tr><td class="div1 border-l-b-r " style="min-height: 36px; align-content: center">{{ $dateRows }}</td>
+                    <tr class="{{ $selectedTravelerLine ? 'traveler-selected' : '' }}"><td class="div1 border-l-b-r " style="min-height: 36px; align-content: center">{{ $dateRows }}</td>
                     <td class="div2 border-r-b fs-9" style="min-height: 36px; align-content: center"><strong>{{ __('Outcoming inspection') }}</strong></td>
                     <td class="div3 border-r-b fs-9" style="min-height: 36px; align-content: center">{{ __('Visual') }}</td>
                     <td class="div4 border-r-b " style="min-height: 36px; align-content: center">{{ __('N/A') }}</td>
-                    <td class="div5 border-r-b " style="min-height: 36px; align-content: center">{{ __('AT') }}</td>
+                    <td class="div5 border-r-b " style="min-height: 36px; align-content: center"></td>
                     <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>
                     <td class="div7 border-r-b" style="min-height: 36px; align-content: center"></td>
                     <td class="div8 border-r-b " style="min-height: 36px; align-content: center"></td></tr>
@@ -522,22 +558,14 @@
                         $dateRows++;
                         $receivingInspectionRenderedForBlock = true;
                     @endphp
-                    @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows])
-                @endif
-
-                @if(!$inTraveler && $prevTraveler === true && !$receivingInspectionRenderedForBlock)
-                    @php
-                        $dateRows++;
-                        $receivingInspectionRenderedForBlock = true;
-                    @endphp
-                    @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows])
+                    @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows, 'selectedTravelerInspection' => $selectedTravelerLine])
                 @endif
 
                 @php $dateRows++; @endphp
-                <tr><td class="div1 border-l-b-r " style="min-height: 36px; align-content: center">{{ $dateRows }}</td>
+                <tr class="{{ $selectedTravelerLine ? 'traveler-selected' : '' }}" data-process-id="{{ $tp->id }}"><td class="div1 border-l-b-r " style="min-height: 36px; align-content: center">{{ $dateRows }}</td>
                 <td class="div2 border-r-b fs-9" style="min-height: 36px; align-content: center">
                     <strong>
-                        @if($tp->processName->hasIdentity(['NDT-1', 'NDT-4']))
+                        @if($tp->processName?->hasIdentity(['NDT-1', 'NDT-4']))
                             {{ __('NDT') }}
                         @else
                             {{ $processName }}
@@ -546,14 +574,14 @@
                 </td>
                 <td class="div3 border-r-b fs-75" style="min-height: 36px; align-content: center">
                     @if($subLabel !== '')
-                        <span class="process-specification" style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $subLabel }}</span>
+                        <span class="process-specification">{{ $subLabel }}</span>
                         @if($tp->ec) ( EC ) @endif
                     @endif
                     @php
                         $additionalDescription = \App\Services\TravelerPrintDescription::additional(
                             $tp->descriptionForSpecification((int) $subId), $subLabel,
-                            [$processName, $tp->processName->name, $tp->processName->identityName(),
-                                $tp->processName->hasIdentity(['NDT-1', 'NDT-4']) ? 'NDT' : '']
+                            [$processName, $tp->processName?->name ?? '', $tp->processName?->identityName() ?? '',
+                                $tp->processName?->hasIdentity(['NDT-1', 'NDT-4']) ? 'NDT' : '']
                         );
                     @endphp
                     @if($additionalDescription !== '')
@@ -561,19 +589,13 @@
                     @endif
                 </td>
                 <td class="div4 border-r-b " style="min-height: 36px; align-content: center">
-                    @if(!empty($tp->repair_order))
-                        {{ $tp->repair_order }}
-                    @elseif(!$inTraveler)
-                        {{ filled($current_tdr->workorder->number) ? 'W'.$current_tdr->workorder->number : '' }}
-                    @elseif($tp->processName->hasIdentity('Paint'))
-                        {{ filled($current_wo->number) ? 'W'.$current_wo->number : '' }}
-                    @endif
+                    {{ $tp->repair_order }}
                 </td>
                 <td class="div5 border-r-b " style="min-height: 36px; align-content: center">
                     @if($inTraveler)
-                        {{ $vendorName ?: ($tp->vendor?->name ?? '') }}
+                        {{ $selectedTravelerLine ? ($vendorName ?: ($tp->vendor?->name ?? '')) : ($tp->vendor?->name ?? '') }}
                     @else
-                        {{ __('AT') }}
+                        {{ $rowVendorNames[$tp->id][$subId] ?? $rowVendorNames[$tp->id][0] ?? $tp->vendor?->name ?? '' }}
                     @endif
                 </td>
                 <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>
@@ -586,6 +608,8 @@
 
                 @php
                     $prevTraveler = $inTraveler;
+                    $previousTravelerGroup = $currentTravelerGroup;
+                    $previousSelectedTraveler = $selectedTravelerLine;
                     $previousIsOutgoingInspection = $currentIsOutgoingInspection;
                 @endphp
             @endforeach
@@ -595,7 +619,7 @@
                     $dateRows++;
                     $receivingInspectionRenderedForBlock = true;
                 @endphp
-                @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows])
+                @include('admin.tdr-processes.partials.traveler-receiving-inspection-row', ['dateRows' => $dateRows, 'selectedTravelerInspection' => $previousSelectedTraveler])
             @endif
             @php
                 $travelerMinTotal = (int) ($formConfig['traveler_table_total_rows'] ?? $formConfig['other_table_rows'] ?? 14);
@@ -611,7 +635,18 @@
                 <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>
                 <td class="div7 border-r-b" style="min-height: 36px; align-content: center"></td>
                 <td class="div8 border-r-b " style="min-height: 36px; align-content: center"></td></tr>
-            @endfor</tbody></table>
+            @endfor</tbody>
+            <tfoot>
+                <tr><td colspan="8" class="traveler-document-footer">
+                    <footer>
+                        <div class="row" style="width: 100%; padding: 5px 0;">
+                            <div class="col-6 text-start">{{ __('Form #032') }}</div>
+                            <div class="col-6 text-end">{{ __('Rev#0, 29 June 2020') }}</div>
+                        </div>
+                    </footer>
+                </td></tr>
+            </tfoot>
+        </table>
         <div id="traveler-table-meta" class="d-none" data-date-rows="{{ $dateRows }}" data-total-rows="{{ $totalRow }}" aria-hidden="true"></div>
 
         <template id="traveler-empty-rows-fragment">
@@ -631,17 +666,6 @@
 
     </div>
 
-    <footer >
-        <div class="row" style="width: 100%; padding: 5px 0;">
-            <div class="col-6 text-start">
-                {{__("Form #032")}}
-            </div>
-            <div class="col-6 text-end  ">
-                {{__('Rev#0, 29 June 2020   ')}}
-            </div>
-        </div>
-
-    </footer>
 </div>
 
 @include('admin.tdr-processes.partials.traveler-template-images')

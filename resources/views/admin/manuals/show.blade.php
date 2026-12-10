@@ -1778,7 +1778,7 @@
                     </div>
                     <div class="col-md-6">
                         <label for="manual_drawer_eff_code" class="form-label">{{ __('EFF Code') }}</label>
-                        <input id="manual_drawer_eff_code" type="text" class="form-control" name="eff_code">
+                        <input id="manual_drawer_eff_code" type="text" class="form-control" name="eff_code" pattern="[LR]" title="L or R. Leave blank for both sides.">
                     </div>
                     <div class="col-md-6">
                         <label for="manual_drawer_img" class="form-label">{{ __('Image') }}</label>
@@ -1874,7 +1874,7 @@
                     </div>
                     <div class="col-md-6">
                         <label for="manual_edit_drawer_eff_code" class="form-label">{{ __('EFF Code') }}</label>
-                        <input id="manual_edit_drawer_eff_code" type="text" class="form-control" name="eff_code">
+                        <input id="manual_edit_drawer_eff_code" type="text" class="form-control" name="eff_code" pattern="[LR]" title="L or R. Leave blank for both sides.">
                     </div>
                     <div class="col-md-6">
                         <label for="manual_edit_drawer_img" class="form-label">{{ __('Image') }}</label>
@@ -3408,7 +3408,9 @@
                 effCodeInput.className = 'form-control me-2';
                 effCodeInput.style.width = '120px';
                 effCodeInput.value = effCode || '';
-                effCodeInput.placeholder = 'EFF Code';
+                effCodeInput.placeholder = 'L or R';
+                effCodeInput.pattern = '[LR]';
+                effCodeInput.title = 'L or R. Leave blank for both sides.';
 
                 var scopeTypeSelect = document.createElement('select');
                 scopeTypeSelect.className = 'form-select manual-unit-scope-type';
@@ -3601,6 +3603,11 @@
                         return partNumberPayload;
                     });
 
+                    if (partNumbers.some(unit => unit.eff_code !== '' && !['L', 'R'].includes(unit.eff_code))) {
+                        showNotification('Enter L or R in EFF Code, or leave it blank.', 'error');
+                        return;
+                    }
+
                     var incompleteScope = partNumbers.some(function (unit) {
                         return (unit.default_scope_type === 'component' && !unit.default_scope_component_id)
                             || (unit.default_scope_type === 'part_group_option' && !unit.default_scope_part_group_option_id);
@@ -3691,6 +3698,7 @@
 @endsection
 
 @section('scripts')
+    <script src="{{ asset('js/components/eff-code-inline.js') }}?v={{ hash_file('sha256', public_path('js/components/eff-code-inline.js')) }}" defer></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
             const lockedManualFlags = @json(array_keys(json_decode($cmm->part_flag_locks ?? '[]', true) ?: []));

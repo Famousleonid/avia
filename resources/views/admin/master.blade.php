@@ -24,10 +24,13 @@
 
 
     <script>
+        const adminPageThemeScope = @json($pageThemeSettingsScope ?? null);
         window.forceDarkTheme = {{ auth()->check() && auth()->user()->roleIs('Technician') ? 'true' : 'false' }};
 
         (function () {
-            if (window.forceDarkTheme) {
+            if (adminPageThemeScope) {
+                document.documentElement.dataset.bsTheme = @json($pageTheme ?? 'light');
+            } else if (window.forceDarkTheme) {
                 document.documentElement.setAttribute('data-bs-theme', 'dark');
                 window.UserScopedStorage.setItem('theme', 'dark');
             } else {
@@ -282,6 +285,7 @@
 
             root.querySelectorAll('input[data-project-date]').forEach(input => {
                 if (input._projectDatePicker) return;
+                const isHiddenInput = input.type === 'hidden';
                 const capitalizeMonth = !input.hasAttribute('data-project-date-lower');
                 const shortYear = input.hasAttribute('data-project-date-short-year');
                 const manualEntry = input.hasAttribute('data-project-date-numeric');
@@ -328,6 +332,8 @@
                         }
                     },
                 });
+                // Flatpickr initializes its backing input as text.
+                if (isHiddenInput) input.type = 'hidden';
             });
         };
 
@@ -378,60 +384,34 @@
             }
         }
 
-        // ------------------------------------
-        // 🔥 ТОЛЬКО ДЛЯ Technician: всегда DARK
-        // ------------------------------------
-        if (window.forceDarkTheme) {
-            // Форсим тёмную тему и в DOM, и в window.UserScopedStorage
-            document.documentElement.setAttribute('data-bs-theme', 'dark');
-            window.UserScopedStorage.setItem('theme', 'dark');
-            updateThemeIcon('dark');
+        let savingPageTheme = false;
+        async function toggleTheme(event) {
+            event.preventDefault();
+            if (savingPageTheme || (window.forceDarkTheme && !adminPageThemeScope)) return;
 
-            // Кнопки темы отключаем (чтобы не путали)
-            if (themeToggle) {
-                themeToggle.addEventListener('click', function (e) {
-                    e.preventDefault();
+            const root = document.documentElement;
+            const theme = root.dataset.bsTheme === 'light' ? 'dark' : 'light';
+            if (adminPageThemeScope) {
+                savingPageTheme = true;
+                const saved = await window.UserUiSettings.set(adminPageThemeScope, 'theme', theme, {
+                    keepalive: true,
+                    spinner: false,
                 });
+                savingPageTheme = false;
+                if (!saved) {
+                    window.showNotification?.('Could not save the theme preference.', 'error');
+                    return;
+                }
+            } else {
+                window.UserScopedStorage.setItem('theme', theme);
             }
 
-            if (themeToggleMobile) {
-                themeToggleMobile.addEventListener('click', function (e) {
-                    e.preventDefault();
-                });
-            }
-
-        } else {
-            // ------------------------------------
-            // 🔥 ДЛЯ ДРУГИХ РОЛЕЙ: нормальное переключение
-            // ------------------------------------
-            function toggleTheme() {
-                let currentTheme = document.documentElement.getAttribute('data-bs-theme');
-                let newTheme = currentTheme === 'light' ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-bs-theme', newTheme);
-                window.UserScopedStorage.setItem('theme', newTheme);
-                updateThemeIcon(newTheme);
-            }
-
-            if (themeToggle) {
-                themeToggle.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    toggleTheme();
-                });
-            }
-
-            if (themeToggleMobile) {
-                themeToggleMobile.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    toggleTheme();
-                });
-            }
-
-            // Инициализируем тему из window.UserScopedStorage
-            let storedTheme = window.UserScopedStorage.getItem('theme') || 'dark';
-            if (!window.UserScopedStorage.getItem('theme')) window.UserScopedStorage.setItem('theme', 'dark');
-            document.documentElement.setAttribute('data-bs-theme', storedTheme);
-            updateThemeIcon(storedTheme);
+            root.dataset.bsTheme = theme;
+            updateThemeIcon(theme);
         }
+        themeToggle?.addEventListener('click', toggleTheme);
+        themeToggleMobile?.addEventListener('click', toggleTheme);
+        updateThemeIcon(document.documentElement.dataset.bsTheme);
 
         // Подсветка активного пункта в sidebar (один раз)
         $('#sidebarMenu a').each(function () {

@@ -77,6 +77,15 @@ class FormLinkHandler {
         } else {
             currentUrl.searchParams.delete('vendor_id');
         }
+        if (link.classList.contains('travel-form-link')) {
+            [...currentUrl.searchParams.keys()].filter(key => key.startsWith('row_vendor_ids[')).forEach(key => currentUrl.searchParams.delete(key));
+            const processTable = link.closest('.tdr-processes-table') || link.closest('table') || localRoot;
+            processTable.querySelectorAll('select.vendor-select:not(.traveler-vendor-select)[data-tdr-process-id]').forEach(select => {
+                if (select.value && !select.disabled) {
+                    currentUrl.searchParams.set(`row_vendor_ids[${select.dataset.tdrProcessId}][${select.dataset.process || '0'}]`, select.value);
+                }
+            });
+        }
         link.setAttribute('href', currentUrl.pathname + currentUrl.search + currentUrl.hash);
     }
 }

@@ -10,7 +10,8 @@
         $detailsId = "ws-{$wo->id}-details";
         $openPanels = is_array($uiState['open'] ?? null) ? $uiState['open'] : [];
         $processesOpen = in_array("ws-{$wo->id}-processes", $openPanels, true);
-        $ecOpen = in_array("ws-{$wo->id}-ec", $openPanels, true);
+        // Older saved states include EC panels that were opened automatically.
+        $ecOpen = ($uiState['ecClosedByDefault'] ?? false) === true && in_array("ws-{$wo->id}-ec", $openPanels, true);
         $cardOpen = in_array($detailsId, $openPanels, true)
             || $processesOpen || $ecOpen
             || in_array("ws-{$wo->id}-parts", $openPanels, true);
@@ -53,14 +54,16 @@
                     <button type="button" class="ws-ro-toggle" data-ws-ro="{{ route('mains.quantum-ro-lines', $wo) }}" data-ws-number="w{{ $wo->number }}" aria-haspopup="dialog" aria-controls="wsRoModal" aria-label="RO Envelope for w{{ $wo->number }}">RO Envelope</button>
                 </div>
             </div>
-            <button type="button" class="ws-card-toggle" aria-controls="{{ $detailsId }}" aria-expanded="{{ $cardOpen ? 'true' : 'false' }}" aria-label="Details for w{{ $wo->number }}"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+            <div class="ws-card-controls">
+                <button type="button" class="ws-fullscreen-toggle" data-ws-fullscreen aria-haspopup="dialog" aria-controls="wsFullscreen" aria-label="Expand w{{ $wo->number }} to full window" title="Expand to full window"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i></button>
+                <button type="button" class="ws-card-toggle" aria-controls="{{ $detailsId }}" aria-expanded="{{ $cardOpen ? 'true' : 'false' }}" aria-label="Details for w{{ $wo->number }}"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+            </div>
         </div>
         <div class="ws-halves" id="{{ $detailsId }}" @if(!$cardOpen) hidden @endif>
             <div class="ws-half">
                 <button type="button" class="ws-half-toggle" data-ws-default-open data-ws-detail="ws-{{ $wo->id }}-processes" aria-controls="ws-{{ $wo->id }}-processes" aria-expanded="{{ $processesOpen ? 'true' : 'false' }}">
                     <span class="ws-half-label">Parts / Processes</span>
-                    <span hidden>Total <strong data-ws-count="total"></strong></span>
-                    <span hidden>Unfinished <strong data-ws-count="unfinished" data-ws-highlight></strong></span>
+                    <span data-ws-panel-progress hidden></span>
                     <i class="bi bi-chevron-down"></i>
                 </button>
                 <div class="ws-detail" id="ws-{{ $wo->id }}-processes" data-ws-panel="processes" @if(!$processesOpen) hidden @endif>
@@ -68,8 +71,9 @@
                 </div>
             </div>
             <div class="ws-half ws-ec">
-                <button type="button" class="ws-half-toggle" data-ws-default-open data-ws-detail="ws-{{ $wo->id }}-ec" aria-controls="ws-{{ $wo->id }}-ec" aria-expanded="{{ $ecOpen ? 'true' : 'false' }}">
-                    <span class="ws-half-label">EC</span><strong data-ws-count="ec" hidden></strong><i class="bi bi-chevron-down"></i>
+                <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-ec" aria-controls="ws-{{ $wo->id }}-ec" aria-expanded="{{ $ecOpen ? 'true' : 'false' }}">
+                    <span class="ws-half-label ws-ec-heading">EC <span class="ws-secondary-data" title="EC not required" data-ws-count="ec_na" hidden></span></span>
+                    <strong data-ws-count="ec_label" hidden></strong><i class="bi bi-chevron-right" aria-hidden="true"></i>
                 </button>
                 <div class="ws-detail" id="ws-{{ $wo->id }}-ec" data-ws-panel="ec" @if(!$ecOpen) hidden @endif>
                     <div class="ws-empty" role="status">Loading…</div>
@@ -78,8 +82,7 @@
             <div class="ws-half">
                 <button type="button" class="ws-half-toggle" data-ws-detail="ws-{{ $wo->id }}-parts" aria-controls="ws-{{ $wo->id }}-parts" aria-expanded="false">
                     <span class="ws-half-label">Replacement Parts</span>
-                    <span hidden>Ordered <strong data-ws-count="ordered"></strong></span>
-                    <span hidden>Missing <strong data-ws-count="missing" data-ws-highlight></strong></span>
+                    <span data-ws-panel-progress hidden></span>
                     <i class="bi bi-chevron-down"></i>
                 </button>
                 <div class="ws-detail" id="ws-{{ $wo->id }}-parts" data-ws-panel="parts" hidden>

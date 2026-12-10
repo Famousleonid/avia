@@ -1,6 +1,7 @@
 const PdfUploadHandler = {
     currentRequest: null,
     dropZoneBound: false,
+    categorySave: Promise.resolve(),
 
     init() {
         const form = document.getElementById('pdfUploadForm');
@@ -11,12 +12,22 @@ const PdfUploadHandler = {
         form.dataset.bound = '1';
         form.addEventListener('submit', (event) => event.preventDefault());
         this.bindDropZone();
-        document.getElementById('pdfUploadCategory')?.addEventListener('change', () => this.updateFileTypes());
-        this.updateFileTypes();
+        const category = document.getElementById('pdfUploadCategory');
+        category?.addEventListener('change', () => {
+            this.updateCategoryUi();
+            const value = category.value;
+            this.categorySave = this.categorySave.then(() => window.UserUiSettings?.set(
+                category.dataset.settingsScope, category.dataset.settingsKey, value, {keepalive: true, spinner: false}
+            ));
+        });
+        this.updateCategoryUi();
     },
 
-    updateFileTypes() {
-        const video = document.getElementById('pdfUploadCategory')?.value === 'video';
+    updateCategoryUi() {
+        const category = document.getElementById('pdfUploadCategory');
+        const video = category?.value === 'video';
+        const name = document.getElementById('pdfUploadCategoryName');
+        if (name) name.textContent = category?.selectedOptions[0]?.textContent || '';
         const input = document.getElementById('pdfFileInput');
         if (input) input.accept = video ? '.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm' : '.pdf,.jpg,.jpeg,.png,.webp';
         const title = document.querySelector('#pdfDropZone .pdf-drop-title');
@@ -138,8 +149,8 @@ const PdfUploadHandler = {
 
         const formData = new FormData();
         formData.append('pdf', file);
-        const catSel = document.getElementById('pdfUploadCategory');
-        if (catSel) formData.append('doc_kind', catSel.value || 'general');
+        const uploadCategory = document.getElementById('pdfUploadCategory')?.value || 'general';
+        formData.append('doc_kind', uploadCategory);
 
         const request = new XMLHttpRequest();
         this.currentRequest = request;
@@ -166,8 +177,10 @@ const PdfUploadHandler = {
                 if (typeof PdfLibraryHandler !== 'undefined') {
                     await PdfLibraryHandler.loadPdfLibrary(workorderId);
                     const filter = document.getElementById('pdfCategoryFilter');
-                    if (filter) filter.value = catSel?.value || 'general';
-                    PdfLibraryHandler.renderPdfList();
+                    if (filter && filter.value !== 'all' && Array.from(filter.options).some(option => option.value === uploadCategory)) {
+                        filter.value = uploadCategory;
+                        PdfLibraryHandler.renderPdfList();
+                    }
                 }
 
                 this.showSuccessToast('Document uploaded successfully.');

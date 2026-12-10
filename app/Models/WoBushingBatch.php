@@ -13,6 +13,7 @@ class WoBushingBatch extends Model
         'manual_partition',
         'route_number',
         'legacy_number',
+        'supplements_batch_id',
         'workorder_id',
         'process_id',
         'process_column_key',

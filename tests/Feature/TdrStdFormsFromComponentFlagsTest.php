@@ -2344,6 +2344,42 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $this->assertSame(['PN-RH'], array_column($rows, 'part_number'));
     }
 
+    public function test_stress_form_keeps_log_card_variant_when_an_unselected_sibling_has_effectivity(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $manual = $this->createManual();
+        $unit = $this->createUnit(['manual_id' => $manual->id, 'eff_code' => null]);
+        $wo = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $admin->id]);
+        $parts = [];
+        foreach ([['3-90', '49101-5', 'ABCDEFGH'], ['3-90A', '49101-11', null]] as [$ipl, $pn, $eff]) {
+            $part = Component::create(['manual_id' => $manual->id, 'ipl_num' => $ipl, 'part_number' => $pn,
+                'name' => 'Pin, Aft Trunnion', 'units_assy' => 1, 'eff_code' => $eff, 'stress_relief_list' => true]);
+            StdProcess::updateOrCreate(['manual_id' => $manual->id, 'component_id' => $part->id, 'std' => StdProcess::STD_STRESS],
+                ['process' => 'Stress Relief', 'qty' => 1, 'eff_code' => $eff]);
+            $parts[] = $part;
+        }
+        $this->actingAs($admin);
+        $form = route('tdrs.stressStd', $wo->id);
+        $this->get($form)->assertOk()->assertSee('49101-5')->assertDontSee('49101-11');
+
+        \App\Models\LogCard::create(['workorder_id' => $wo->id, 'component_data' => json_encode([
+            ['component_id' => $parts[1]->id, 'included' => '1'],
+        ])]);
+
+        $response = $this->get($form)->assertOk()->assertSee('49101-11')->assertDontSee('49101-5');
+        $rows = $response->viewData('stress_components');
+        $this->assertSame([['3-90A', '49101-11', 1]], array_map(
+            fn ($row) => [$row->ipl_num, $row->part_number, $row->qty], $rows
+        ));
+        $preview = app(\App\Services\WorkorderStdProcessItemsService::class)
+            ->snapshotRowsForWorkorder($wo, StdProcess::STD_STRESS, true);
+        $this->assertSame(['3-90A'], array_column($preview, 'ipl_num'));
+
+        // The ordered alternate takes precedence over the Log Card in the same IPL family.
+        Tdr::create(['workorder_id' => $wo->id, 'order_component_id' => $parts[0]->id, 'qty' => 1]);
+        $this->get($form)->assertOk()->assertSee('49101-5')->assertDontSee('49101-11');
+    }
+
     public function test_std_forms_sort_ipl_with_section_suffix_naturally(): void
     {
         $admin = $this->createUserWithRole('Admin');

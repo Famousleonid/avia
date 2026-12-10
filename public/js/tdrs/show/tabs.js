@@ -53,6 +53,8 @@ document.addEventListener('DOMContentLoaded', function() {
     var itemIpl = document.getElementById('compProcessesIpl');
     var itemPn = document.getElementById('compProcessesPn');
     var itemSn = document.getElementById('compProcessesSn');
+    var itemManualNumber = document.getElementById('compProcessesManualNumber');
+    var itemManualLib = document.getElementById('compProcessesManualLib');
     var addProcessBtn = document.getElementById('compProcessesAddProcessBtn');
     
     var extraPartsProcessesUrl = window.TdrshowConfig1.value161;
@@ -98,6 +100,11 @@ document.addEventListener('DOMContentLoaded', function() {
         var m = modal ? bootstrap.Modal.getInstance(modal) : null;
         if (m) m.hide();
     };
+
+    document.addEventListener('bushing:batch-process-added', function() {
+        if (bushingTabBody) loadBushingPartial();
+        window.refreshTdrPrlPaperButtons();
+    });
 
     document.getElementById('editBushingModalClearBtn')?.addEventListener('click', function() {
         if (typeof window.clearEditBushingForm === 'function') {
@@ -1130,6 +1137,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 } else {
                     u.searchParams.delete('vendor_id');
                 }
+                target.querySelectorAll('select.vendor-select:not(.traveler-vendor-select)[data-tdr-process-id]').forEach(function(select) {
+                    if (select.value && !select.disabled) {
+                        var key = 'row_vendor_ids[' + select.dataset.tdrProcessId + '][' + (select.dataset.process || '0') + ']';
+                        u.searchParams.set(key, select.value);
+                    }
+                });
                 window.open(u.toString(), '_blank');
             });
         });
@@ -1352,20 +1365,26 @@ document.addEventListener('DOMContentLoaded', function() {
         loadProcessesAndBind(event.detail.tdrId, activeProcessesContainer || body);
     });
 
-    function loadProcessesAndBind(tdrId, container) {
+    function loadProcessesAndBind(tdrId, container, options = {}) {
         var target = container || body;
         var isTabTarget = target === body;
         if (!target) return;
+        var previousWrapper = target.querySelector('.processes-modal-body');
+        if (options.preserveContent && String(previousWrapper?.dataset.tdrId) !== String(tdrId)) return Promise.resolve(null);
         activeProcessesContainer = target;
-        disposePartProcessesFigSummary(target);
-        target.innerHTML = ("<div class=\"text-center py-5 text-muted\">" + String(window.TdrshowConfig1.value73) + "</div>");
-        if (isTabTarget) {
+        if (!options.preserveContent) {
+            disposePartProcessesFigSummary(target);
+            target.innerHTML = ("<div class=\"text-center py-5 text-muted\">" + String(window.TdrshowConfig1.value73) + "</div>");
+        }
+        if (isTabTarget && !options.preserveContent) {
             document.querySelector('[data-process-header-toolbar]')?.replaceChildren();
             if (woNum) woNum.textContent = '-';
             if (itemName) itemName.textContent = '-';
             if (itemIpl) itemIpl.textContent = '-';
             if (itemPn) itemPn.textContent = '-';
             if (itemSn) itemSn.textContent = '-';
+            if (itemManualNumber) itemManualNumber.textContent = '—';
+            if (itemManualLib) itemManualLib.textContent = '—';
             if (addProcessBtn) { addProcessBtn.dataset.tdrId = tdrId; addProcessBtn.disabled = true; }
         }
         var url = processesBodyUrl.replace('__ID__', tdrId);
@@ -1385,10 +1404,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 return r.text();
             })
             .then(function(html) {
+                if (options.preserveContent && !target.contains(previousWrapper)) return null;
                 if (html.indexOf('processes-modal-body') === -1 || /<\s*body[\s>]/i.test(html)) {
                     throw new Error('Unexpected full page response for Part Processes partial');
                 }
                 disposeProcessRoDeleteTooltips(target);
+                disposePartProcessesFigSummary(target);
                 target.innerHTML = html;
                 try {
                     var wrapper = target.querySelector('.processes-modal-body');
@@ -1398,9 +1419,12 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (itemIpl) itemIpl.textContent = wrapper.dataset.componentIpl || 'N/A';
                         if (itemPn) itemPn.textContent = wrapper.dataset.componentPn || 'N/A';
                         if (itemSn) itemSn.textContent = wrapper.dataset.serialNumber || 'N/A';
+                        if (itemManualNumber) itemManualNumber.textContent = wrapper.dataset.manualNumber || '—';
+                        if (itemManualLib) itemManualLib.textContent = wrapper.dataset.manualLib || '—';
                     }
                     if (typeof Sortable !== 'undefined' && typeof SortableHandler !== 'undefined') {
-                        SortableHandler.init(updateOrderUrl, null, target.querySelector('#sortable-tbody'));
+                        SortableHandler.init(updateOrderUrl, null, target.querySelector('#sortable-tbody'),
+                            () => loadProcessesAndBind(tdrId, target, {preserveContent: true}));
                     }
                     bindProcessHandlers(wrapper, target);
                     if (typeof FormLinkHandler !== 'undefined') FormLinkHandler.init(target);
@@ -1429,9 +1453,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 } catch (initError) {
                     console.error('Part Processes init failed:', initError);
                     if (isTabTarget && addProcessBtn) addProcessBtn.disabled = false;
+                    if (options.preserveContent) throw initError;
                 }
+                return target.querySelector('#sortable-tbody');
             })
             .catch(function(error) {
+                if (options.preserveContent) throw error;
                 console.error('Part Processes fetch failed:', error);
                 target.innerHTML = ("<div class=\"alert alert-danger\">" + String(window.TdrshowConfig1.value75) + "<div class=\"small mt-1\">") + (error && error.message ? error.message : '') + '</div></div>';
                 if (isTabTarget && addProcessBtn) addProcessBtn.disabled = false;

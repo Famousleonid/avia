@@ -10,6 +10,9 @@
 
         init(config) {
             this.config = config;
+            this.descriptionDrafts = {...(config?.specificationDescriptions || {})};
+            this.specificationCache = new Map();
+            this.processLoadVersion = 0;
             if (!this.config || !document.getElementById('editCPForm')) return;
 
             if (document.readyState === 'loading') {
@@ -37,28 +40,53 @@
             }
         },
 
-        renderSpecificationDescriptions(container, processNameId) {
+        renderSpecificationDescriptions(container) {
             const target = container.querySelector('.edit-spec-descriptions');
             if (!target) return;
             target.replaceChildren();
             const selected = [...container.querySelectorAll('.edit-spec-list input:checked')];
             if (!selected.length) { this.showDescriptions(container, false); return; }
-            selected.forEach(input => {
-                const label = document.createElement('label');
-                label.className = 'edit-spec-description';
+            selected.forEach((input, index) => {
+                const row = document.createElement('div');
+                row.className = 'edit-spec-description';
+                const label = document.createElement('div');
+                label.className = 'edit-spec-description-label';
                 const title = document.createElement('span');
                 title.textContent = input.nextElementSibling.textContent;
                 const field = document.createElement('textarea');
                 field.className = 'form-control form-control-sm';
                 field.name = 'specification_descriptions[' + input.value + ']';
-                field.maxLength = 500; field.rows = 3; field.placeholder = 'Description';
+                field.maxLength = 10000; field.rows = 3; field.placeholder = 'Description';
                 field.setAttribute('aria-label', 'Description: ' + title.textContent);
                 this.descriptionDrafts ??= {...(this.config.specificationDescriptions || {})};
                 field.value = this.descriptionDrafts[input.value] ?? (document.querySelector('#editCPForm [name="description"]')?.value || '');
                 field.addEventListener('input', () => { this.descriptionDrafts[input.value] = field.value; });
-                label.append(title, field); target.append(label);
+                const remove = this.removeSpecificationButton(input, title.textContent, () => {
+                    const buttons = target.querySelectorAll('.edit-spec-remove');
+                    const next = buttons[Math.min(index, buttons.length - 1)] || container.querySelector('input[type="search"]');
+                    next?.focus({preventScroll: true});
+                });
+                label.append(title, remove);
+                row.append(label, field);
+                target.append(row);
             });
             this.showDescriptions(container, true);
+        },
+
+        removeSpecificationButton(input, label, restoreFocus) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-sm btn-outline-danger edit-spec-remove';
+            const name = 'Remove specification: ' + label;
+            button.title = name;
+            button.setAttribute('aria-label', name);
+            button.textContent = '×';
+            button.addEventListener('click', () => {
+                input.checked = false;
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+                restoreFocus();
+            });
+            return button;
         },
 
         createSpecificationPicker(container, processNameId) {
@@ -98,7 +126,7 @@
                 empty.classList.toggle('d-none', count > 0); list.scrollTop = 0;
             });
             list.addEventListener('change', event => {
-                this.renderSpecificationDescriptions(container, processNameId);
+                this.renderSpecificationDescriptions(container);
                 if (event.target.checked) container.querySelector('textarea[name="specification_descriptions[' + event.target.value + ']"]')?.focus({preventScroll: true});
             });
         },
@@ -112,6 +140,9 @@
             input.className = 'form-check-input'; input.id = 'process_' + rowIndex + '_' + process.id; input.checked = checked;
             const label = document.createElement('label'); label.className = 'form-check-label'; label.htmlFor = input.id;
             window.renderProcessChoiceLabel(label, process); div.append(input, label);
+            if (input.type === 'radio') {
+                div.append(this.removeSpecificationButton(input, process.process, () => input.focus({preventScroll: true})));
+            }
             container.querySelector('.edit-spec-list').append(div);
         },
 
@@ -174,6 +205,18 @@
 
             this.initNdtPlusSelect(ndtPlusContainer, ndtPlusSelect);
             this.initPageLoad(processNameSelect, ecCheckboxContainer, ndtPlusContainer, ndtPlusSelect);
+            if (processNameSelect?.matches('[data-machining-variant]')) {
+                processNameSelect.addEventListener('change', () => {
+                    const picker = document.querySelector('#editCPForm .edit-spec-list');
+                    if (picker) this.config.currentProcesses = [...picker.querySelectorAll('input:checked')].map(input => Number(input.value));
+                    delete processNameSelect.dataset.loaded;
+                    const oldName = processNameSelect.dataset.processName;
+                    processNameSelect.dataset.processName = processNameSelect.selectedOptions[0]?.textContent || '';
+                    const heading = document.querySelector('[data-edit-process-heading]');
+                    if (heading && oldName) heading.textContent = heading.textContent.replace(oldName, processNameSelect.dataset.processName);
+                    this.initPageLoad(processNameSelect, ecCheckboxContainer, ndtPlusContainer, ndtPlusSelect);
+                });
+            }
             this.bindCheckboxChange();
             this.bindModal();
             this.bindFormSubmit();
@@ -283,7 +326,7 @@
                 processOptionsContainer.addEventListener('focusin', expandPicker);
                 processOptionsContainer.addEventListener('change', event => {
                     if (!event.target.matches('input[type="radio"], input[type="checkbox"]')) return;
-                    if (event.target.type === 'checkbox') return;
+                    if (event.target.type === 'checkbox' || !event.target.checked) return;
                     processRow.classList.remove('specification-picker-expanded');
                     document.querySelector('#editCPForm [name="description"]')?.focus({preventScroll: true});
                 });
@@ -298,10 +341,19 @@
             saveButton.disabled = true;
             processOptionsContainer.innerHTML = '<div class="text-muted">Loading processes...</div>';
 
-            fetch(`${this.config.getProcessesUrl}?processNameId=${processNameId}&manualId=${manualId}`)
+            const savedRowQuery = this.config.tdrProcessId ? '&tdrProcessId=' + encodeURIComponent(this.config.tdrProcessId) : '';
+            if (selectElement.matches('[data-machining-variant]')) selectElement.disabled = true;
+            fetch(`${this.config.getProcessesUrl}?processNameId=${processNameId}&manualId=${manualId}${savedRowQuery}`)
                 .then(r => r.ok ? r.json() : r.json().then(e => { throw new Error(e.error || e.message); }))
                 .then(data => {
                     if (loadVersion !== this.processLoadVersion) return;
+                    data.existingProcesses ??= [];
+                    data.existingProcesses.forEach(process => this.specificationCache.set(Number(process.id), process));
+                    (this.config.currentProcesses || []).forEach(id => {
+                        if (!data.existingProcesses.some(process => Number(process.id) === Number(id)) && this.specificationCache.has(Number(id))) {
+                            data.existingProcesses.push(this.specificationCache.get(Number(id)));
+                        }
+                    });
                     this.createSpecificationPicker(processOptionsContainer, processNameId);
                     let hasProcesses = false;
 
@@ -311,6 +363,10 @@
 
                     if (data.existingProcesses?.length) {
                         const firstId = currentProcesses[0];
+                        if (this.isMachiningProcess(processNameId)) {
+                            const ranks = new Map(currentProcesses.map((id, index) => [Number(id), index]));
+                            data.existingProcesses.sort((a, b) => (ranks.get(Number(a.id)) ?? Infinity) - (ranks.get(Number(b.id)) ?? Infinity));
+                        }
                         data.existingProcesses.forEach(process => {
                             const multiple = this.isMachiningProcess(processNameId);
                             const checked = multiple ? currentProcesses.some(id => id == process.id) : process.id == firstId;
@@ -319,7 +375,7 @@
                         });
                     }
 
-                    this.renderSpecificationDescriptions(processOptionsContainer, processNameId);
+                    this.renderSpecificationDescriptions(processOptionsContainer);
                     if (hasProcesses) {
                         saveButton.disabled = false;
                     } else {
@@ -335,6 +391,8 @@
                     processOptionsContainer.innerHTML = `<div class="text-danger">Error: ${err.message}</div>`;
                     saveButton.disabled = true;
             (window.NotificationHandler?.error || window.notifyError)('Error while loading processes');
+                }).finally(() => {
+                    if (loadVersion === this.processLoadVersion && selectElement.matches('[data-machining-variant]')) selectElement.disabled = false;
                 });
         },
 
@@ -481,7 +539,7 @@
                     if (data.success && data.process) {
                         if (!processOptionsContainer.querySelector('.edit-spec-list')) this.createSpecificationPicker(processOptionsContainer, processNameId);
                         this.appendSpecification(processOptionsContainer, data.process, processNameId, rowIndex, true);
-                        this.renderSpecificationDescriptions(processOptionsContainer, processNameId);
+                        this.renderSpecificationDescriptions(processOptionsContainer);
                         const search = processOptionsContainer.querySelector('input[type="search"]');
                         search.value = ''; search.dispatchEvent(new Event('input'));
                         document.getElementById('newProcessInput').value = '';
@@ -505,10 +563,10 @@
 
             form.addEventListener('submit', (e) => {
                 const processRow = document.querySelector('.process-row');
-                const checkedRadio = processRow?.querySelector('.process-options input:checked');
+                const selectedSpecification = processRow?.querySelector('.edit-spec-list input:checked');
                 const ndtIds = Array.from(processRow?.querySelectorAll('.ndt-plus-process-options input[type="checkbox"]:checked') || []).map(cb => parseInt(cb.value));
 
-                if (!checkedRadio) {
+                if (!selectedSpecification) {
                     e.preventDefault();
                     (window.NotificationHandler?.warning || window.notifyWarn)('Please select a specification.');
                     return;
@@ -535,7 +593,7 @@
                     const selected = (typeof $ !== 'undefined' && $(ndtPlusSelect).val()) || [];
                     plusHidden.value = selected.length ? selected.map(id => parseInt(id)).sort((a, b) => a - b).join(',') : '';
                 }
-            });
+            }, true);
         }
     };
 

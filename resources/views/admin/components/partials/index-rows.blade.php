@@ -116,7 +116,14 @@
         </td>
         <td class="text-center">{{ $unitsAssy !== '' ? $unitsAssy : '-' }}</td>
         @if($showEffCodeColumn)
-            <td class="text-center">{{ filled($component->eff_code) ? $component->eff_code : '-' }}</td>
+            <td class="text-center component-eff-code"
+                data-eff-code="{{ $component->eff_code ?? '' }}"
+                @if(! $partMutationLocked)
+                    data-eff-url="{{ route('components.updateEffCode', $component) }}"
+                    tabindex="0" role="button"
+                    title="{{ __('Double-click or press Enter to edit EFF Code') }}"
+                    aria-label="{{ __('Edit EFF Code') }}: {{ $component->ipl_num }}"
+                @endif>{{ filled($component->eff_code) ? $component->eff_code : '-' }}</td>
         @endif
         @if($showKitChoiceGroupColumn)
             <td class="text-center manual-part-choice-cell">

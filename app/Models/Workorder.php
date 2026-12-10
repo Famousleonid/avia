@@ -6,6 +6,7 @@ use App\Traits\HasMediaHelpers;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\QueryException;
 use Spatie\MediaLibrary\MediaCollections\File;
@@ -31,8 +32,11 @@ class Workorder extends Model implements HasMedia
         'approval_changed_at' => 'datetime',
         'done_at' => 'date',
         'sales_invoice_date' => 'date',
+        'sales_invoice_paid_at' => 'date',
+        'invoice_paid_changed_at' => 'datetime',
         'shipping_shipment_at' => 'date',
         'wo_estimate_date' => 'date',
+        'wo_estimate_sent_at' => 'date',
         'work_estimate' => 'array',
         'open_at'    => 'datetime',
         'draft_number' => 'integer',
@@ -267,6 +271,11 @@ class Workorder extends Model implements HasMedia
         return $this->hasMany(MarketingWoFile::class);
     }
 
+    public function estimateOpenReminder()
+    {
+        return $this->hasOne(MarketingWoEstimateOpenReminder::class);
+    }
+
     public function registerMediaConversions(\Spatie\MediaLibrary\MediaCollections\Models\Media $media = null): void
     {
         // Document scans are shown from their originals, without photo thumbnails.
@@ -315,6 +324,15 @@ class Workorder extends Model implements HasMedia
             });
     }
 
+    public function scanDocuments(): MorphMany
+    {
+        return $this->media()
+            ->where('collection_name', 'quality')
+            ->where('disk', 'private')
+            ->where('mime_type', 'application/pdf')
+            ->whereNotNull('custom_properties->scan_import_id');
+    }
+
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
@@ -343,8 +361,10 @@ class Workorder extends Model implements HasMedia
                 'serial_number',
                 'wo_terms',
                 'wo_estimate_amount',
+                'wo_estimate_sent_at',
                 'sales_invoice_amount',
                 'sales_invoice_date',
+                'sales_invoice_paid_at',
                 'shipping_shipment_at',
                 'shipping_freight_forwarder',
                 'shipping_awb_no',
@@ -365,6 +385,15 @@ class Workorder extends Model implements HasMedia
         $actor = $this->approval_changed_at !== null ? $this->approval_changed_by : $this->approve_name;
 
         return $actor ? $date.' · '.$actor : $date;
+    }
+
+    public function invoicePaidTooltip(): ?string
+    {
+        if ($this->invoice_paid_changed_at === null) {
+            return null;
+        }
+
+        return $this->invoice_paid_changed_by.' · '.$this->invoice_paid_changed_at->format('d/M/Y H:i');
     }
 
     public function isDone(): bool

@@ -47,16 +47,18 @@ class TravelerProcessTemplateController extends Controller
         $wo = new \App\Models\Workorder(['number' => '']);
         $tdr = new Tdr(['qty' => 1, 'serial_number' => '']);
         $tdr->setRelation('component', $component)->setRelation('workorder', $wo);
-        $rows = $template->steps->filter(fn ($step) => $step->process?->process_name)->map(function ($step) {
-            $row = new \App\Models\TdrProcess([
+        $pending = $template->steps->filter(fn ($step) => $step->process?->process_name)->map(function ($step) {
+            return [
                 'process_names_id' => $step->process->process_names_id, 'processes' => [$step->process_id],
                 'description' => $step->description, 'in_traveler' => (bool) $step->traveler_group,
-                'traveler_group' => $step->traveler_group, 'sort_order' => $step->sort_order,
+                'traveler_group' => $step->traveler_group ? 1 : null, 'sort_order' => $step->sort_order,
                 'ec' => $step->process->process_name->hasIdentity(['EC', 'Machining (EC)']),
-            ]);
-            $row->setRelation('processName', $step->process->process_name)->setRelation('vendor', null);
-            return $row;
-        });
+            ];
+        })->all();
+        $names = $template->steps->pluck('process.process_name')->filter()->keyBy('id');
+        $rows = collect(\App\Services\TdrMachiningSelection::coalesce($pending))->map(
+            fn ($attributes) => (new \App\Models\TdrProcess($attributes))->setRelation('processName', $names[$attributes['process_names_id']])->setRelation('vendor', null)
+        );
         return view('admin.tdr-processes.travelForm', [
             'templatePreview' => true, 'previewTemplateName' => $template->name,
             'current_tdr' => $tdr, 'current_wo' => $wo, 'manual' => $manual,

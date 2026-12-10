@@ -206,12 +206,13 @@ class TravelerProcessTemplates
                 ->map(fn ($row) => $row->traveler_group ?: 1)->max() + 1;
             $ids = [];
             $machiningEcSpecs = [];
+            $pending = [];
             foreach ($steps as $step) {
                 $manualProcess = $catalog[$step->process_id];
                 $identity = $step->process->process_name->identityName();
                 $isEc = $identity === 'EC';
                 $isMachiningEc = $identity === 'Machining (EC)';
-                $row = TdrProcess::create([
+                $pending[] = [
                     'tdrs_id' => $tdr->id,
                     'process_names_id' => $step->process->process_names_id,
                     'processes' => [$step->process_id],
@@ -224,10 +225,13 @@ class TravelerProcessTemplates
                     'user_id' => $user->id,
                     'ec' => $isEc || $isMachiningEc,
                     'standalone_ec_only' => $isEc,
-                ]);
+                ];
+            }
+            foreach (TdrMachiningSelection::coalesce($pending) as $attributes) {
+                $row = TdrMachiningSelection::append($attributes);
                 $ids[] = $row->id;
-                if ($isMachiningEc) {
-                    $machiningEcSpecs[] = $step->process_id;
+                if (TdrMachiningSelection::kind($row->processName) === 'EC') {
+                    $machiningEcSpecs = array_merge($machiningEcSpecs, $row->processes);
                 }
             }
             if ($machiningEcSpecs !== []) {

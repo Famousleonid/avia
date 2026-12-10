@@ -42,18 +42,15 @@ class WorkorderPartsList
             ->get();
         $transfers = Transfer::where('workorder_id', $workorder->id)->get();
         $usedLegacy = [];
-        return $kit->map(fn ($row) => ['row' => $row, 'kit' => true])
-            ->concat($prl->map(fn ($row) => ['row' => $row, 'kit' => false]))
+        return $this->orderEntries($kit, $prl)
             ->map(function ($entry) use ($receipts, $legacy, $transfers, &$usedLegacy) {
                 $row = $entry['row'];
+                $part = $entry['part'];
                 $key = $this->key($row);
-                $component = data_get($row, 'orderComponent') ?? data_get($row, 'component');
-                $assembly = data_get($row, 'orderComponentAssembly');
-                $options = collect(data_get($row, 'prl_part_numbers', data_get($row, 'kit_component_options', [])));
-                $activeIds = $options->reject(fn ($o) => !empty($o['crossed_out']))->pluck('component_id');
-                if ($options->isEmpty()) $activeIds = collect([data_get($component, 'id')]);
+                $activeIds = $part->options->reject(fn ($o) => !empty($o['crossed_out']))->pluck('component_id');
+                if ($part->options->isEmpty()) $activeIds = collect([$part->component->id]);
                 $tdr = $row instanceof Tdr ? $row : null;
-                if (!$tdr && $entry['kit']) {
+                if (!$tdr && $part->component->kit) {
                     $matches = $legacy->filter(fn ($t) => !isset($usedLegacy[$t->id]) && (int) $t->qty === (int) data_get($row, 'qty') && $activeIds->contains($t->order_component_id ?: $t->component_id));
                     if ($matches->count() === 1) {
                         $tdr = $matches->first();
@@ -62,20 +59,43 @@ class WorkorderPartsList
                 }
                 $saved = $receipts->get($key);
                 $transfer = $transfers->first(fn ($t) => $t->receipt_row_key === $key || ($tdr && (int) $t->tdr_id === (int) $tdr->id));
-                $display = (object) [
-                    'id' => data_get($component, 'id'),
-                    'ipl_num' => data_get($assembly, 'assy_ipl_num') ?: data_get($component, 'ipl_num'),
-                    'part_number' => data_get($assembly, 'assy_part_number') ?: data_get($component, 'part_number'),
-                    'name' => data_get($component, 'name'), 'kit' => $entry['kit'],
-                ];
-                return (object) [
-                    'id' => $key, 'transfer_id' => $transfer?->id, 'tdr_id' => $tdr?->id, 'component' => $display, 'orderComponent' => null,
-                    'qty' => data_get($row, 'qty'), 'options' => $options,
+                return (object) ((array) $part + [
+                    'id' => $key, 'transfer_id' => $transfer?->id, 'tdr_id' => $tdr?->id,
+                    'orderComponent' => null,
                     'received_qty' => $saved?->received_qty,
-                    'crossed_out' => (bool) data_get($row, 'prl_crossed_out', false),
                     'po_num' => $row instanceof Tdr ? $row->po_num : ($saved ? $saved->po_num : ($tdr?->po_num ?? data_get($row, 'po_num'))),
                     'received' => $row instanceof Tdr ? $row->received : ($saved ? $saved->received : $tdr?->received),
-                ];
+                ]);
+            })->values();
+    }
+
+    public function requirements(Workorder $workorder): Collection
+    {
+        [$kit, $prl] = app(TdrPrintFormController::class)->receiptRows($workorder);
+        return $this->orderEntries($kit, $prl)->pluck('part');
+    }
+
+    private function orderEntries(Collection $kit, Collection $prl): Collection
+    {
+        return $kit->map(fn ($row) => ['row' => $row, 'kit' => true])
+            ->concat($prl->map(fn ($row) => ['row' => $row, 'kit' => false]))
+            ->map(function (array $entry): array {
+                ['row' => $row, 'kit' => $isKit] = $entry;
+                $component = data_get($row, 'orderComponent') ?? data_get($row, 'component');
+                $assembly = data_get($row, 'orderComponentAssembly');
+
+                return ['row' => $row, 'part' => (object) [
+                    'component' => (object) [
+                        'id' => data_get($component, 'id'),
+                        'ipl_num' => data_get($assembly, 'assy_ipl_num') ?: data_get($component, 'ipl_num'),
+                        'part_number' => data_get($assembly, 'assy_part_number') ?: data_get($component, 'part_number'),
+                        'name' => data_get($component, 'name'),
+                        'kit' => $isKit,
+                    ],
+                    'qty' => data_get($row, 'qty'),
+                    'options' => collect(data_get($row, 'prl_part_numbers', data_get($row, 'kit_component_options', []))),
+                    'crossed_out' => (bool) data_get($row, 'prl_crossed_out', false),
+                ]];
             })->values();
     }
 

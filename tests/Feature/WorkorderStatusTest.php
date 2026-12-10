@@ -1,8 +1,8 @@
 <?php
 namespace Tests\Feature;
 
-use App\Models\{Customer, Process, ProcessName, StdProcess, Tdr, TdrProcess, Workorder, WoBushing, WoBushingBatch, WoBushingLine, WoBushingProcess};
-use App\Services\{WorkorderPartsList, WorkorderStatus};
+use App\Models\{Customer, EcRegisterEntry, Process, ProcessName, StdProcess, Tdr, TdrProcess, Workorder, WorkorderStdProcess, WoBushing, WoBushingBatch, WoBushingLine, WoBushingProcess};
+use App\Services\{QuantumKitIssues, WorkorderPartsList, WorkorderStatus};
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\{BuildsDomainData, TestCase};
 
@@ -282,20 +282,43 @@ class WorkorderStatusTest extends TestCase
         foreach ([$wo,$other] as $owner) {
             $tdr = Tdr::create(['workorder_id'=>$owner->id,'component_id'=>$component->id,'qty'=>1]);
             foreach ([false,true] as $done) {
-                TdrProcess::create(['tdrs_id'=>$tdr->id,'process_names_id'=>$type->id,'concession_number'=>'EC-'.$owner->id.'-'.(int)$done,
-                    'date_start'=>'2026-09-01','date_finish'=>$done?'2026-09-10':null]);
+                TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $type->id, 'date_finish' => '2026-08-10']);
+                EcRegisterEntry::create(['workorder_id' => $owner->id, 'description' => $component->name,
+                    'approval_number' => 'EC-'.$owner->id.'-'.(int) $done, 'sent_on' => '2026-09-01',
+                    'issue_date' => $done ? '2026-09-10' : null]);
             }
         }
         $this->mock(WorkorderPartsList::class, fn($m)=>$m->shouldReceive('rows')->andReturn(collect()));
         $card = app(WorkorderStatus::class)->forWorkorder($wo);
         $this->assertCount(2,$card['ec']);
         $html = $this->actingAs($this->createUserWithRole('Manager'))->getJson(route('workorders.status.panel', [$wo, 'processes']))
-            ->assertOk()->assertJsonPath('panels.ec.counts.ec', 2)->json('panels.ec.html');
+            ->assertOk()->assertJsonPath('panels.ec.counts.ec', 2)->assertJsonPath('panels.ec.counts.ec_label', 2)
+            ->assertJsonPath('panels.ec.counts.ec_na', '')->json('panels.ec.html');
         $this->assertStringContainsString('EC-'.$wo->id.'-1',$html);
         $this->assertStringNotContainsString('EC-'.$other->id.'-1',$html);
         $this->assertStringContainsString('10/Sep/2026',$html);
         $this->assertStringContainsString('bi-arrow-right ws-ec-sent',$html);
         $this->assertStringContainsString('bi-box-arrow-in-left ws-ec-returned',$html);
+    }
+
+    public function test_ec_panel_distinguishes_an_uncreated_required_ec_from_no_requirement(): void
+    {
+        $wo = $this->createWorkorder();
+        $component = $this->createComponent($wo->unit->manual);
+        $type = ProcessName::firstOrCreate(['name' => 'Machining (AT)'], ['process_sheet_name' => 'Machining']);
+        $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $component->id, 'qty' => 1]);
+        $process = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $type->id, 'ec' => true]);
+
+        $this->actingAs($this->createUserWithRole('Manager'));
+        $url = route('workorders.status.panel', [$wo, 'processes']);
+        $html = $this->getJson($url)->assertOk()->assertJsonPath('panels.ec.counts.ec', 0)
+            ->assertJsonPath('panels.ec.counts.ec_label', 'Required')->assertJsonPath('panels.ec.counts.ec_na', '')->json('panels.ec.html');
+        $this->assertStringContainsString('EC record not created.', $html);
+
+        $process->update(['ignore_row' => true]);
+        $html = $this->getJson($url)->assertOk()->assertJsonPath('panels.ec.counts.ec_label', '')
+            ->assertJsonPath('panels.ec.counts.ec_na', 'N/A')->json('panels.ec.html');
+        $this->assertStringContainsString('EC not required.', $html);
     }
 
     public function test_workorder_list_and_panel_requests_only_return_the_requested_data(): void
@@ -307,7 +330,15 @@ class WorkorderStatusTest extends TestCase
         TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $process->id]);
         $part = (object) ['qty' => 8, 'received_qty' => 3, 'crossed_out' => false,
             'component' => (object) ['ipl_num' => '1-1', 'part_number' => 'REPLACEMENT-PN', 'name' => 'Test part', 'kit' => true]];
-        $this->mock(WorkorderPartsList::class, fn ($mock) => $mock->shouldReceive('rows')->once()->andReturn(collect([$part])));
+        $completed = (object) ['qty' => 2, 'received_qty' => 2, 'crossed_out' => false,
+            'component' => (object) ['ipl_num' => '1-2', 'part_number' => 'RECEIVED-PRL-PN', 'name' => 'Received test part', 'kit' => false]];
+        $this->mock(WorkorderPartsList::class, fn ($mock) => $mock->shouldReceive('rows')->once()->andReturn(collect([$part, $completed])));
+        $this->mock(QuantumKitIssues::class, fn ($mock) => $mock->shouldReceive('forParts')->once()
+            ->withArgs(fn ($number, $rows) => $number === (string) $wo->number && $rows->first() === $part)
+            ->andReturn([
+                'reserves' => [1 => ['qty' => 6, 'pn' => 'QUANTUM-ALTERNATE-PN']],
+                'purchase_orders' => [['RECEIVED-PRL-PN', 'TEST-PO', 1, 0, '2027-01-25']],
+            ]));
         $this->actingAs($this->createUserWithRole('Manager'));
 
         $html = $this->getJson(route('workorders.status', ['workorder_id' => $wo->id, 'state' => 'all']))->assertOk()->json('html');
@@ -317,19 +348,35 @@ class WorkorderStatusTest extends TestCase
         $this->assertStringNotContainsString('07/Sep/2026', $html);
         $this->assertStringNotContainsString('WO-PROCESS-PART', $html);
         $this->assertStringNotContainsString('REPLACEMENT-PN', $html);
-        $this->assertStringNotContainsString('No EC records.', $html);
+        $this->assertStringNotContainsString('EC not required.', $html);
         $this->assertStringNotContainsString('Routes run in parallel:', $html);
+        $this->getJson(route('workorders.status', ['page' => 2, 'state' => 'all']))->assertOk();
 
         $details = $this->getJson(route('workorders.status.panel', [$wo, 'processes']))->assertOk()
             ->assertJsonPath('panels.processes.counts', ['total' => 2, 'unfinished' => 2])
-            ->assertJsonPath('panels.ec.counts.ec', 0)->assertJsonMissingPath('panels.parts');
+            ->assertJsonPath('panels.ec.counts.ec', 0)->assertJsonPath('panels.ec.counts.ec_na', 'N/A')
+            ->assertJsonMissingPath('panels.parts');
         $this->assertStringContainsString('WO-PROCESS-PART', $details->json('panels.processes.html'));
         $forecast = $this->getJson(route('workorders.status.panel', [$wo, 'forecast']))->assertOk()
             ->assertJsonPath('panels.forecast.days', 6)->assertJsonPath('panels.forecast.date', '07/Sep/2026');
         $this->assertStringContainsString('07/Sep/2026', $forecast->json('panels.forecast.html'));
         $parts = $this->getJson(route('workorders.status.panel', [$wo, 'parts']))->assertOk()
-            ->assertJsonPath('panels.parts.counts', ['ordered' => 8, 'missing' => 5])->assertJsonMissingPath('panels.processes');
+            ->assertJsonPath('panels.parts.counts', ['ordered' => 10, 'missing' => 5])->assertJsonMissingPath('panels.processes');
         $this->assertStringContainsString('REPLACEMENT-PN', $parts->json('panels.parts.html'));
+        $this->assertStringContainsString('Qty Res', $parts->json('panels.parts.html'));
+        $this->assertStringContainsString('RECEIVED-PRL-PN', $parts->json('panels.parts.html'));
+        $this->assertStringContainsString('QUANTUM-ALTERNATE-PN', $parts->json('panels.parts.html'));
+        $this->assertStringContainsString('TEST-PO', $parts->json('panels.parts.html'));
+        $this->assertStringContainsString('25/Jan/2027', $parts->json('panels.parts.html'));
+        $partsHtml = $parts->json('panels.parts.html');
+        $this->assertStringContainsString('<strong>10 / 2</strong>', $parts->json('panels.parts.progress'));
+        $this->assertStringContainsString('data-tone="low">20%', $parts->json('panels.parts.progress'));
+        $this->assertStringContainsString('<td class="num">6</td>', $partsHtml);
+        $this->assertStringContainsString('<strong>8 / —</strong>', $partsHtml);
+        $this->assertStringNotContainsString('>Missing<', $partsHtml);
+        $this->assertStringNotContainsString('>Received<', $partsHtml);
+        $this->assertMatchesRegularExpression('/<section aria-label="PRL">.*<strong>2 \/ 2<\/strong>.*data-tone="complete">100%.*data-ws-prl-search/s', $partsHtml);
+        $this->assertMatchesRegularExpression('/<section aria-label="PRL">.*RECEIVED-PRL-PN.*<details class="ws-parts-disclosure ws-kit-details">.*REPLACEMENT-PN/s', $partsHtml);
     }
 
     public function test_status_checkboxes_filter_combinations_and_restore_per_user(): void
@@ -361,6 +408,27 @@ class WorkorderStatusTest extends TestCase
             ->assertSee('data-ws-status="approved"',false)
             ->assertDontSee('data-ws-status="all"',false)
             ->assertDontSee('data-ws-status="completed"',false);
+    }
+
+    public function test_ec_panel_ignores_legacy_auto_open_state_and_restores_an_explicit_open(): void
+    {
+        $user = $this->createUserWithRole('Manager');
+        $wo = $this->createWorkorder();
+        $panel = 'ws-'.$wo->id.'-ec';
+        $this->actingAs($user);
+        $state = [
+            'filters' => ['state' => 'all', 'number' => (string) $wo->number],
+            'open' => ['ws-'.$wo->id.'-details', $panel],
+        ];
+        $setting = ['scope' => 'wo-status', 'key' => 'state'];
+
+        $this->postJson(route('user-ui-settings.store'), $setting + ['value' => $state])->assertOk();
+        $this->get(route('workorders.status'))->assertOk()
+            ->assertSee('aria-controls="'.$panel.'" aria-expanded="false"', false);
+
+        $this->postJson(route('user-ui-settings.store'), $setting + ['value' => $state + ['ecClosedByDefault' => true]])->assertOk();
+        $this->get(route('workorders.status'))->assertOk()
+            ->assertSee('aria-controls="'.$panel.'" aria-expanded="true"', false);
     }
 
     public function test_saved_filters_restore_only_the_first_fifteen_cards(): void
@@ -495,6 +563,47 @@ class WorkorderStatusTest extends TestCase
         $this->assertSame(array_slice($parsed[1], 0, 15), $restoredNumbers[1]);
     }
 
+    public function test_wo_status_counts_dated_std_lists_and_keeps_undated_lists_out_of_remaining_sort(): void
+    {
+        $customer = Customer::create(['name' => 'STD status customer']);
+        $finished = $this->createWorkorder(['customer_id' => $customer->id]);
+        $started = $this->createWorkorder(['customer_id' => $customer->id]);
+        $assigned = $this->createWorkorder(['customer_id' => $customer->id]);
+        $ndt = ProcessName::firstOrCreate(['name' => 'STD NDT List'], ['form_number' => 'TEST', 'show_in_process_picker' => false]);
+        $paint = ProcessName::firstOrCreate(['name' => 'STD Paint List'], ['form_number' => 'TEST', 'show_in_process_picker' => false]);
+        $cad = ProcessName::firstOrCreate(['name' => 'STD CAD List'], ['form_number' => 'TEST', 'show_in_process_picker' => false]);
+        $std = fn ($wo, $name, $type, $attributes) => WorkorderStdProcess::create($attributes + [
+            'workorder_id' => $wo->id, 'process_name_id' => $name->id, 'std_type' => $type,
+        ]);
+        $std($finished, $ndt, 'ndt', ['date_finish' => '2026-10-16']);
+        $std($finished, $cad, 'cad', []);
+        $std($finished, $paint, 'paint', ['date_start' => '2026-10-15', 'ignore_row' => true]);
+        $std($assigned, $ndt, 'ndt', ['date_promise' => '2026-10-16']);
+        $std($started, $paint, 'paint', ['date_start' => '2026-10-15']);
+        $carrier = Tdr::create(['workorder_id' => $started->id, 'tdr_type' => Tdr::TYPE_STD_LIST_CARRIER]);
+        TdrProcess::create(['tdrs_id' => $carrier->id, 'process_names_id' => $paint->id, 'date_start' => '2026-10-15']);
+        $assignedCarrier = Tdr::create(['workorder_id' => $assigned->id, 'tdr_type' => Tdr::TYPE_STD_LIST_CARRIER]);
+        TdrProcess::create(['tdrs_id' => $assignedCarrier->id, 'process_names_id' => $cad->id]);
+
+        $this->actingAs($this->createUserWithRole('Admin'));
+        $cards = $this->getJson(route('workorders.status', ['customer_id' => $customer->id, 'state' => 'all']))
+            ->assertOk()->assertJsonPath('total', 3)->json('html');
+        $this->assertStringContainsString('class="ws-card ws-no-processes" data-workorder="'.$finished->id.'"', $cards);
+        $this->assertStringContainsString('title="Parts / Bushings">1/0</strong>', $cards);
+        $this->assertSame(1, substr_count($cards, 'No processes created'));
+
+        $sorted = $this->getJson(route('workorders.status', ['customer_id' => $customer->id, 'state' => 'all', 'sort' => 'remaining']))
+            ->assertOk()->assertJsonPath('total', 2)->json('html');
+        preg_match_all('/data-workorder="(\d+)"/', $sorted, $ids);
+        $this->assertSame([(string) $finished->id, (string) $started->id], $ids[1]);
+
+        $legacyOnly = TdrProcess::create(['tdrs_id' => $assignedCarrier->id, 'process_names_id' => $paint->id, 'date_finish' => '2026-10-16']);
+        $legacyCard = $this->getJson(route('workorders.status', ['workorder_id' => $assigned->id, 'state' => 'all']))
+            ->assertOk()->json('html');
+        $this->assertStringContainsString('class="ws-card ws-no-processes" data-workorder="'.$assigned->id.'"', $legacyCard);
+        $this->assertDatabaseHas('tdr_processes', ['id' => $legacyOnly->id]);
+    }
+
     public function test_remaining_process_sort_orders_the_full_filtered_list_before_pagination(): void
     {
         $customer = Customer::create(['name' => 'Remaining processes customer']);
@@ -608,7 +717,10 @@ class WorkorderStatusTest extends TestCase
 
         $this->actingAs($this->createUserWithRole('Manager'));
         $url = route('workorders.status.panel', [$wo, 'processes']);
-        $html = $this->getJson($url)->assertOk()->assertJsonPath('panels.processes.counts', ['total' => 1, 'unfinished' => 1])->json('panels.processes.html');
+        $pending = $this->getJson($url)->assertOk()->assertJsonPath('panels.processes.counts', ['total' => 1, 'unfinished' => 1]);
+        $this->assertStringContainsString('<strong>2 / 1</strong>', $pending->json('panels.processes.progress'));
+        $this->assertStringContainsString('data-tone="partial">50%', $pending->json('panels.processes.progress'));
+        $html = $pending->json('panels.processes.html');
         $this->assertStringContainsString('<strong>Cad plating</strong>', $html);
         $this->assertStringContainsString('Completed · 02/Nov/2026', $html);
         $this->assertStringContainsString('<strong>Paint</strong>', $html);
@@ -616,7 +728,10 @@ class WorkorderStatusTest extends TestCase
         $this->assertStringContainsString('title="Parts / Bushings">0/0</strong>', $this->getJson(route('workorders.status', ['workorder_id' => $wo->id]))->assertOk()->json('html'));
 
         $paintStep->update(['date_finish' => '2026-12-02']);
-        $completed = $this->getJson($url)->assertOk()->assertJsonPath('panels.processes.counts', ['total' => 1, 'unfinished' => 0])->json('panels.processes.html');
+        $finished = $this->getJson($url)->assertOk()->assertJsonPath('panels.processes.counts', ['total' => 1, 'unfinished' => 0]);
+        $this->assertStringContainsString('<strong>2 / 2</strong>', $finished->json('panels.processes.progress'));
+        $this->assertStringContainsString('data-tone="complete">100%', $finished->json('panels.processes.progress'));
+        $completed = $finished->json('panels.processes.html');
         $this->assertStringContainsString('Completed · 02/Dec/2026', $completed);
         $this->assertStringNotContainsString('No processes recorded.', $completed);
         $this->assertStringNotContainsString('data-ws-remaining=', $completed);

@@ -19,6 +19,117 @@ class TdrProcessTravelerGroupFormTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    public function test_traveler_print_includes_whole_part_route_without_changing_group_or_ro_data(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $component = Component::create(['manual_id' => $wo->unit->manual_id, 'name' => 'Tube, Sliding', 'part_number' => 'ALL-ROUTE-PN', 'ipl_num' => '13-180B']);
+        $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $component->id, 'serial_number' => 'L0070', 'qty' => 1]);
+        $vendor = Vendor::create(['name' => 'Original traveler vendor']);
+        $override = Vendor::create(['name' => 'Selected traveler vendor']);
+        $external = Vendor::create(['name' => 'Standalone vendor']);
+        $rows = collect();
+        foreach ([['Machining (EC)', null, 'R-MACH', $external], ['Chrome stripping', 1, 'R-T1', $vendor], ['Chrome plating', 1, 'R-T1', $vendor], ['NDT-4', 2, 'R-T2', $vendor], ['Paint', null, null, null]] as $i => [$name, $group, $ro, $rowVendor]) {
+            $pn = ProcessName::firstOrCreate(['name' => $name], ['process_sheet_name' => 'OTHER', 'form_number' => 'QA', 'print_form' => true]);
+            $spec = Process::create(['process_names_id' => $pn->id, 'process' => 'Route specification '.$i]);
+            $specIds = [$spec->id];
+            if ($i === 2) $specIds[] = Process::create(['process_names_id' => $pn->id, 'process' => 'Second plating specification'])->id;
+            $rows->push(TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $pn->id, 'processes' => $specIds,
+                'sort_order' => $i, 'in_traveler' => $group !== null, 'traveler_group' => $group,
+                'repair_order' => $ro, 'vendor_id' => $rowVendor?->id, 'ignore_row' => false, 'description' => 'Detail instruction '.$i]));
+        }
+        $hidden = $rows->first()->replicate(); $hidden->ignore_row = true; $hidden->description = 'Ignored operation'; $hidden->save();
+        $otherTdr = $tdr->replicate(); $otherTdr->serial_number = 'OTHER-PART'; $otherTdr->save();
+        $otherRow = $rows->first()->replicate(); $otherRow->tdrs_id = $otherTdr->id; $otherRow->description = 'Another part operation'; $otherRow->save();
+        $unnamed = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => null, 'processes' => [],
+            'sort_order' => 8, 'in_traveler' => false, 'ignore_row' => false, 'description' => 'Unnamed inspection still prints']);
+        $legacyInspections = collect();
+        foreach (['outgoing', 'receiving'] as $stage) {
+            $legacySpec = Process::create(['process_names_id' => null, 'process' => 'Visual/dimensional']);
+            $legacyInspections->push(TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => null,
+                'processes' => [$legacySpec->id], 'sort_order' => 7, 'in_traveler' => $stage === 'receiving',
+                'traveler_group' => $stage === 'receiving' ? 2 : null, 'ignore_row' => false,
+                'description' => 'Inspection stage: '.$stage, 'repair_order' => 'R-LEGACY', 'vendor_id' => $vendor->id]));
+        }
+        $before = TdrProcess::orderBy('id')->get()->map->getAttributes()->all();
+        $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword()]);
+        foreach ([[1, $override->id], [2, $override->id], [1, null]] as [$selected, $selectedVendorId]) {
+            $response = $this->get(route('tdr-processes.travelForm', ['id' => $tdr->id, 'traveler_group' => $selected, 'vendor_id' => $selectedVendorId]))->assertOk();
+            $response->assertSeeInOrder(['Route specification 0', 'Route specification 1', 'Route specification 2', 'Second plating specification', 'Route specification 3', 'Route specification 4'])
+                ->assertDontSee('Ignored operation')->assertDontSee('Another part operation')->assertSee('Unnamed inspection still prints');
+            $dom = new \DOMDocument(); @$dom->loadHTML($response->getContent()); $xpath = new \DOMXPath($dom);
+            $response->assertDontSee('Inspection stage: outgoing')->assertDontSee('Inspection stage: receiving');
+            foreach ($legacyInspections as $legacyInspection) {
+                $this->assertCount(0, $xpath->query('//tr[@data-process-id="'.$legacyInspection->id.'"]'));
+            }
+            $this->assertCount(1, $xpath->query('//tr[@data-process-id="'.$unnamed->id.'"]'));
+            $this->assertSame(2, substr_count($response->getContent(), '<strong>Receiving inspection</strong>'));
+            $this->assertSame(2, substr_count($response->getContent(), '<strong>Outcoming inspection</strong>'));
+            foreach ($rows as $row) {
+                $printed = $xpath->query('//tr[@data-process-id="'.$row->id.'"]');
+                $this->assertCount(count($row->processes), $printed);
+                foreach ($printed as $tr) {
+                    $this->assertSame($row->in_traveler && $row->traveler_group === $selected, str_contains($tr->getAttribute('class'), 'traveler-selected'));
+                    $cells = $xpath->query('./td', $tr);
+                    $this->assertSame((string) $row->repair_order, trim($cells[3]->textContent));
+                    $this->assertSame($row->in_traveler ? ($row->traveler_group === $selected && $selectedVendorId ? $override->name : $vendor->name) : ($row->vendor_id ? $external->name : ''), trim($cells[4]->textContent));
+                }
+            }
+            foreach ($xpath->query('//tbody/tr[not(@data-process-id)]') as $tr) {
+                $cells = $xpath->query('./td', $tr);
+                $this->assertSame('', trim($cells[4]->textContent));
+            }
+            if (getenv('TRAVELER_ROUTE_QA_EXPORT')) file_put_contents(base_path('codex-test-runtime/traveler-whole-route-t'.$selected.'.html'), $response->getContent());
+        }
+        $response = $this->get(route('tdr-processes.travelForm', ['id' => $tdr->id, 'traveler_group' => 1,
+            'vendor_id' => $override->id, 'row_vendor_ids' => [
+                $rows[0]->id => [$rows[0]->processes[0] => $vendor->id],
+                $rows[4]->id => [0 => $external->id],
+                $rows[3]->id => [0 => $external->id], // Cannot override another Traveler group.
+                $otherRow->id => [0 => $external->id],
+            ]]))->assertOk();
+        $dom = new \DOMDocument(); @$dom->loadHTML($response->getContent()); $xpath = new \DOMXPath($dom);
+        foreach ([[$rows[0], 'R-MACH', $vendor->name], [$rows[4], '', $external->name], [$rows[3], 'R-T2', $vendor->name]] as [$row, $ro, $expectedVendor]) {
+            $cells = $xpath->query('//tr[@data-process-id="'.$row->id.'"]/td');
+            $this->assertSame($ro, trim($cells[3]->textContent));
+            $this->assertSame($expectedVendor, trim($cells[4]->textContent));
+        }
+        $this->assertSame($before, TdrProcess::orderBy('id')->get()->map->getAttributes()->all());
+    }
+
+    public function test_print_keeps_interleaved_travelers_together_like_tdr_without_writing_order(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $component = Component::create(['manual_id' => $wo->unit->manual_id, 'name' => 'TORQUE LINK UPPER', 'part_number' => '49205-107', 'ipl_num' => '3-1280']);
+        $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $component->id, 'serial_number' => 'MK030379', 'qty' => 1]);
+        $rows = collect();
+        foreach ([null, null, 1, 1, 1, 1, 1, 1, null, 1, 1, null, 2, null, 2] as $index => $group) {
+            $name = in_array($index, [1, 8]) ? 'Machining (AT)' : 'NDT-1';
+            $pn = ProcessName::firstOrCreate(['name' => $name], ['process_sheet_name' => 'OTHER', 'form_number' => 'QA']);
+            $spec = Process::create(['process_names_id' => $pn->id, 'process' => 'Order specification '.$index]);
+            $rows->push(TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $pn->id, 'processes' => [$spec->id],
+                'sort_order' => $index + 1, 'in_traveler' => $group !== null, 'traveler_group' => $group, 'ignore_row' => false,
+                'repair_order' => 'R-ROW-'.$index]));
+        }
+        $before = $rows->map(fn ($row) => $row->fresh()->getAttributes())->all();
+        $this->actingAs($admin);
+        foreach ([1, 2] as $selected) {
+            $response = $this->get(route('tdr-processes.travelForm', ['id' => $tdr->id, 'traveler_group' => $selected]))->assertOk();
+            $dom = new \DOMDocument(); @$dom->loadHTML($response->getContent()); $xpath = new \DOMXPath($dom);
+            $expected = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 8, 11, 12, 14, 13];
+            $printed = $xpath->query('//tr[@data-process-id]');
+            $this->assertSame(array_map(fn ($i) => (string) $rows[$i]->id, $expected), array_map(fn ($tr) => $tr->getAttribute('data-process-id'), iterator_to_array($printed)));
+            foreach ($expected as $position => $index) {
+                $this->assertSame('R-ROW-'.$index, trim($xpath->query('./td', $printed[$position])[3]->textContent));
+            }
+            $this->assertSame(2, substr_count($response->getContent(), '<strong>Outcoming inspection</strong>'));
+            $this->assertSame(2, substr_count($response->getContent(), '<strong>Receiving inspection</strong>'));
+            if (getenv('TRAVELER_ORDER_QA_EXPORT')) file_put_contents(getenv('TRAVELER_ORDER_QA_EXPORT'), $response->getContent());
+        }
+        $this->assertSame($before, $rows->map(fn ($row) => $row->fresh()->getAttributes())->all());
+    }
+
     public function test_traveler_group_standard_form_prints_only_grouped_ndt_processes(): void
     {
         $admin = $this->createUserWithRole('Admin');

@@ -8,7 +8,7 @@ const PdfLibraryHandler = {
      * Загружает список PDF файлов для рабочего заказа
      * @param {number|string} workorderId - ID рабочего заказа
      */
-    async loadPdfLibrary(workorderId) {
+    async loadPdfLibrary(workorderId, { resetFilter = false } = {}) {
         const container = document.getElementById('pdfListContainer');
         if (!container) {
             console.error('PDF list container not found');
@@ -28,28 +28,26 @@ const PdfLibraryHandler = {
 
             const data = await response.json();
 
-            // keep the full list; the toggle decides whether generated docs show
             this._allPdfs = Array.isArray(data.pdfs) ? data.pdfs : [];
             this._uploadCategories = data.upload_categories || [];
 
-            const updateOptions = (id, categories, prefix = [], suffix = []) => {
+            const updateOptions = (id, categories, fallback, reset = false) => {
                 const select = document.getElementById(id);
                 if (!select || !Array.isArray(categories)) return;
-                const value = select.value;
-                select.replaceChildren(...[...prefix, ...categories, ...suffix].map(item => new Option(item.name, item.key)));
-                select.value = Array.from(select.options).some(option => option.value === value) ? value : select.options[0]?.value;
+                const value = reset ? fallback : select.value;
+                select.replaceChildren(...categories.map(item => new Option(item.name, item.key)));
+                select.value = categories.some(item => item.key === value) ? value : fallback;
             };
-            updateOptions('pdfUploadCategory', data.upload_categories);
-            if (typeof PdfUploadHandler !== 'undefined') PdfUploadHandler.updateFileTypes();
-            updateOptions('pdfCategoryFilter', data.document_categories,
-                [{key:'uploaded',name:'Uploaded only'},{key:'all',name:'All documents'}],
-                [{key:'ec_draft',name:'EC Draft (generated)'},{key:'fc',name:'F&C (generated)'},{key:'machining',name:'Machining (generated)'}]);
+            updateOptions('pdfUploadCategory', data.upload_categories, 'general');
+            if (typeof PdfUploadHandler !== 'undefined') PdfUploadHandler.updateCategoryUi();
+            updateOptions('pdfCategoryFilter', [{ key: 'all', name: 'All documents' }, ...(data.document_categories ?? [])], 'all', resetFilter);
             const filter = document.getElementById('pdfCategoryFilter');
             if (filter && !filter._bound) {
                 filter._bound = true;
                 filter.addEventListener('change', () => this.renderPdfList());
             }
 
+            if (typeof PdfBadgeHandler !== 'undefined') PdfBadgeHandler.setCount?.(this._allPdfs.length);
             this.renderPdfList();
         } catch (error) {
             console.error('Load PDF error:', error);
@@ -60,26 +58,15 @@ const PdfLibraryHandler = {
     renderPdfList() {
         const container = document.getElementById('pdfListContainer');
         if (!container) return;
-        const cat = document.getElementById('pdfCategoryFilter')?.value || 'uploaded';
+        const cat = document.getElementById('pdfCategoryFilter')?.value || 'all';
         const all = this._allPdfs || [];
-        const pdfs = all.filter(p => {
-            if (cat === 'all') return true;
-            if (cat === 'uploaded') return !p.is_generated;   // General + EC Approved
-            return p.kind === cat;                            // exact category
-        });
-
-        // badge counts the user-visible (uploaded) files only
-        if (typeof PdfBadgeHandler !== 'undefined') {
-            const pdfBadge = document.getElementById('pdfCountBadge');
-            if (pdfBadge) {
-                const n = all.filter(p => !p.is_generated).length;
-                if (n > 0) { pdfBadge.textContent = n; pdfBadge.classList.remove('d-none'); }
-                else { pdfBadge.textContent = ''; pdfBadge.classList.add('d-none'); }
-            }
-        }
+        const pdfs = cat === 'all'
+            ? [...all].sort((first, second) => (second.created_at || '').localeCompare(first.created_at || '') || second.id - first.id)
+            : all.filter(pdf => pdf.kind === cat);
 
         if (pdfs.length === 0) {
-            container.innerHTML = '<div class="text-muted text-center py-4">No documents in this category.</div>';
+            const message = cat === 'all' ? 'No documents yet.' : 'No documents in this category.';
+            container.innerHTML = `<div class="text-muted text-center py-4">${message}</div>`;
             return;
         }
 
@@ -90,13 +77,14 @@ const PdfLibraryHandler = {
                 const uploadDate = escape(pdf.display_date || '');
                 const displayName = escape(pdf.name && pdf.name !== pdf.file_name ? pdf.name : pdf.file_name);
                 const displayTitle = escape(pdf.name && pdf.name !== pdf.file_name ? `${pdf.name} (${pdf.file_name})` : pdf.file_name);
+                const scanFilename = pdf.kind === 'scans' ? escape(pdf.file_name) : '';
 
                 html += `
                     <div class="pdf-list-row pdf-card" data-pdf-id="${pdf.id}">
                         <div class="pdf-list-icon" aria-hidden="true">${pdf.mime_type?.startsWith('video/') ? 'VID' : (pdf.mime_type?.startsWith('image/') ? 'IMG' : 'PDF')}</div>
                         <div class="min-w-0">
                             <div class="pdf-list-title" title="${displayTitle}">${displayName} <span class="badge ${pdf.is_generated ? 'bg-secondary' : (pdf.kind === 'ec_approved' ? 'bg-success' : 'bg-info')}" style="font-size:9px;vertical-align:middle">${escape(pdf.kind_label || 'General')}</span></div>
-                            <div class="pdf-list-meta">${fileSize} · ${uploadDate}</div>
+                            <div class="pdf-list-meta">${scanFilename ? `<span class="text-break">${scanFilename}</span> · ` : ''}${fileSize} · ${uploadDate}</div>
                         </div>
                         <div class="pdf-list-actions">
                             <button class="btn btn-sm btn-outline-info view-pdf-btn"
@@ -104,7 +92,7 @@ const PdfLibraryHandler = {
                                     data-url="${pdf.url}"
                                     data-mime="${escape(pdf.mime_type)}"
                                     data-download="${pdf.download_url}"
-                                    data-name="${displayName}"
+                                    data-name="${scanFilename || displayName}"
                                     title="View document"
                                     aria-label="View document">
                                 <i class="bi bi-eye"></i>
@@ -116,7 +104,7 @@ const PdfLibraryHandler = {
                                aria-label="Download">
                                 <i class="bi bi-download"></i>
                             </a>
-                            <button class="btn btn-sm btn-outline-secondary rename-pdf-btn"
+                            ${pdf.read_only ? '' : `<button class="btn btn-sm btn-outline-secondary rename-pdf-btn"
                                     type="button"
                                     data-id="${pdf.id}"
                                     data-name="${displayName}"
@@ -130,7 +118,7 @@ const PdfLibraryHandler = {
                                     title="Delete"
                                     aria-label="Delete">
                                 <i class="bi bi-trash"></i>
-                            </button>
+                            </button>`}
                         </div>
                     </div>
                 `;

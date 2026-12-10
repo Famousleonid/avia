@@ -154,6 +154,8 @@ class UnitController extends Controller
                 return response()->json(['success' => false, 'error' => 'Invalid part_numbers format'], 400);
             }
 
+            $request->validate(['part_numbers.*.eff_code' => 'nullable|string|in:L,R']);
+
             $newPartNumbersArray = array_map(function ($unit) {
                 return $unit['part_number'] ?? null;
             }, $partNumbersPayload);

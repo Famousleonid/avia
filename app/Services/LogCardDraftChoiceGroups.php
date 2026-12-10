@@ -10,7 +10,7 @@ class LogCardDraftChoiceGroups
     /** Group selectable parts independently of their parent ASSY; never combine BOM members. */
     public function merge(Collection $components, Collection $assyGroups, Collection $catalogGroups): Collection
     {
-        $parts = $components->filter(fn ($part) => (int) ($part->units_assy ?? 1) === 1)->keyBy('id');
+        $parts = $components->filter(fn ($part) => $part->logCardUnitCount() === 1)->keyBy('id');
         $parent = array_combine($parts->keys()->all(), $parts->keys()->all());
         $find = function ($id) use (&$find, &$parent) {
             return $parent[$id] === $id ? $id : ($parent[$id] = $find($parent[$id]));

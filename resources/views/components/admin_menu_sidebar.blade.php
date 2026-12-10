@@ -60,6 +60,8 @@
         && $sidebarUser->roleIs(['Admin', 'Manager']);
     $canManageTravelerNotes = $sidebarUser
         && $sidebarUser->can('feature.library.traveler_notes');
+    $canManageDocumentCategories = $sidebarUser && $sidebarUser->isSystemAdmin();
+    $onDocumentCategories = $canManageDocumentCategories && request()->routeIs('document_categories.*');
     $showLibraryMenu = $canSeeLegacyLibraryMenu
         || $canManageTravelerNotes
         || $canManageWorkStages
@@ -99,7 +101,7 @@
     @endif
     @if($showEcMenu)
         <li class="nav-item">
-            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.index') }}">
+            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.register.index') }}">
                 <i class="bi bi-clipboard-data me-2"></i> <span>EC</span>
             </a>
         </li>
@@ -114,9 +116,12 @@
         </a>
     </li>
 
-    @if($sidebarUser?->roleIs(['Admin', 'Manager']) || $sidebarUser?->can('feature.wo_status.efficiency'))
+    @php
+        $canWoReports = $sidebarUser?->can('workorders.view') && ($sidebarUser?->can('workorders.estimate') || $sidebarUser?->can('feature.disposition_report'));
+    @endphp
+    @if($sidebarUser?->roleIs(['Admin', 'Manager']) || $sidebarUser?->can('feature.wo_status.efficiency') || $canWoReports)
         <li class="nav-item">
-            <a class="nav-link press-spinner {{ request()->routeIs('workorders.status', 'workorders.status.efficiency') ? 'active' : '' }}" href="{{ route($sidebarUser?->roleIs(['Admin', 'Manager']) ? 'workorders.status' : 'workorders.status.efficiency') }}">
+            <a class="nav-link press-spinner {{ request()->routeIs('workorders.status', 'workorders.status.*', 'tdrs.work-estimate.*', 'disposition-report.*') ? 'active' : '' }}" href="{{ route($sidebarUser?->roleIs(['Admin', 'Manager']) ? 'workorders.status' : ($sidebarUser?->can('feature.wo_status.efficiency') ? 'workorders.status.efficiency' : 'workorders.status.reports')) }}">
                 <i class="bi bi-speedometer2 me-2"></i> <span>WO Status</span>
             </a>
         </li>
@@ -183,7 +188,7 @@
                 type="button"
                 data-bs-toggle="collapse"
                 data-bs-target="#menu-lib"
-                aria-expanded="false"
+                aria-expanded="{{ $onDocumentCategories ? 'true' : 'false' }}"
                 data-persist="1"
                 aria-controls="menu-lib">
 
@@ -193,7 +198,15 @@
         </button>
 
 
-        <ul class="list-unstyled collapse ms-4" id="menu-lib">
+        <ul class="list-unstyled collapse ms-4 {{ $onDocumentCategories ? 'show' : '' }}" id="menu-lib">
+
+            @if($canManageDocumentCategories)
+                <li class="nav-item press-spinner">
+                    <a href="{{ route('document_categories.index') }}" class="nav-link {{ $onDocumentCategories ? 'active' : '' }}">
+                        <i class="bi bi-dot"></i><span>Document Categories</span>
+                    </a>
+                </li>
+            @endif
 
             @if($canManageWorkStages)
                 @include('components.work-stages-menu-link')
@@ -257,12 +270,6 @@
                 <a href="{{route('process_names.index')}}" class="nav-link"><i class="bi bi-dot"></i><span>Process Names</span></a>
             </li>
             @endif
-            @if(auth()->user()->isSystemAdmin())
-            <li class="nav-item press-spinner">
-                <a href="{{ route('document_categories.index') }}" class="nav-link"><i class="bi bi-dot"></i><span>Document Categories</span></a>
-            </li>
-            @endif
-
             <li class="nav-item press-spinner">
                 <a href="{{route('scopes.index')}}" class="nav-link"><i class="bi bi-dot"></i><span>Scopes</span></a>
             </li>
@@ -298,7 +305,7 @@
     @endif
     @if ($showEcMenu)
         <li class="nav-item">
-            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.index') }}">
+            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.register.index') }}">
                 <i class="bi bi-clipboard-data me-2"></i> <span>EC</span>
             </a>
         </li>
@@ -371,7 +378,7 @@
 
         @systemadmin
             @php
-                $systemMenuOpen = request()->routeIs('admin.activity.*', 'mobile.*', 'admin.access.*', 'admin.project-settings.*', 'admin.std-process-audit.*');
+                $systemMenuOpen = request()->routeIs('admin.activity.*', 'mobile.*', 'admin.access.*', 'admin.project-settings.*', 'admin.std-process-audit.*', 'admin.scan-reviews.*');
             @endphp
             <li class="nav-item">
                 <button class="nav-link w-100 d-flex align-items-center flex-nowrap text-start"
@@ -427,6 +434,11 @@
                     <li class="nav-item press-spinner">
                         <a href="{{ route('admin.std-process-audit.index') }}" class="nav-link {{ request()->routeIs('admin.std-process-audit.*') ? 'active' : '' }}">
                             <i class="bi bi-exclamation-triangle me-2"></i> <span>STD audit</span>
+                        </a>
+                    </li>
+                    <li class="nav-item press-spinner">
+                        <a href="{{ route('admin.scan-reviews.index') }}" class="nav-link {{ request()->routeIs('admin.scan-reviews.*') ? 'active' : '' }}">
+                            <i class="bi bi-file-earmark-pdf me-2" aria-hidden="true"></i> <span>Scans for Review</span>
                         </a>
                     </li>
                 </ul>

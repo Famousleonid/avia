@@ -180,7 +180,7 @@
 
         <div
             id="{{ $printMarkQrId }}"
-            class="system-print-qr"
+            @class(['system-print-qr', 'system-print-qr--machining' => $printMarkQrMachining ?? false])
             data-screen-placement="{{ $printMarkQrScreenPlacement }}"
             aria-label="{{ $printMarkWarnings ? 'Missing required ' . implode(' and ', $printMarkWarnings) : 'Print verification QR code' }}"
         >@if($printMarkLabel !== '')<span class="system-print-qr__label">{{ $printMarkLabel }}</span>@endif<span class="system-print-qr__code">{!! \App\Support\SimpleQrSvg::svg($printMarkPayload, $printMarkQrSize) !!}</span>@if($printMarkWarnings)<span class="system-print-qr__warning">Missing required {{ implode(' and ', $printMarkWarnings) }}</span>@endif</div>

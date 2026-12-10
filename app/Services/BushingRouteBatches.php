@@ -30,7 +30,8 @@ class BushingRouteBatches
         $routes = [];
         foreach ($lines as $line) {
             foreach ($line->processes as $row) {
-                if ($this->hasHistory($row) || ($row->batch && $this->hasHistory($row->batch))) {
+                if ($this->hasHistory($row) || $row->batch?->supplements_batch_id
+                    || ($row->batch && $this->hasHistory($row->batch))) {
                     $ids[$line->id] = true;
                 }
             }
@@ -57,6 +58,15 @@ class BushingRouteBatches
         return array_keys($ids);
     }
 
+    public function supplementSources(WoBushingLine $line): Collection
+    {
+        return $line->processes->filter(fn (WoBushingProcess $row) => $row->batch
+            && (int) $row->batch->workorder_id === (int) $line->workorder_id
+            && $row->qty > 0
+            && (trim((string) $row->batch->repair_order) !== '' || trim((string) $row->repair_order) !== ''))
+            ->unique(fn (WoBushingProcess $row) => $row->batch_id.':'.$row->qty);
+    }
+
     public function labels(int $workorderId): array
     {
         $labels = [];
@@ -64,8 +74,8 @@ class BushingRouteBatches
         foreach (WoBushingBatch::where('workorder_id', $workorderId)->whereHas('woBushingProcesses')
             ->with('process.process_name')->orderBy('id')->get() as $batch) {
             $key = $batch->process_column_key ?: WoBushingProcessColumnKey::fromProcess($batch->process);
-            if (!$batch->route_number) $counts[$key] = ($counts[$key] ?? 0) + 1;
-            $number = $batch->route_number ?: ($batch->legacy_number ?: $counts[$key]);
+            if (!$batch->route_number && !$batch->supplements_batch_id) $counts[$key] = ($counts[$key] ?? 0) + 1;
+            $number = $batch->route_number ?: ($batch->legacy_number ?: ($counts[$key] ?? 0));
             $labels[$key][$batch->id] = $batch->route_label ?: 'B'.$number;
         }
         return $labels;
@@ -90,7 +100,7 @@ class BushingRouteBatches
             $batches = WoBushingBatch::where('workorder_id', $bushing->workorder_id)->lockForUpdate()->get();
             foreach ($batches as $batch) {
                 if (in_array($batch->id, $retainedBatchIds, true)) continue;
-                if (!$batch->route_number && !$batch->legacy_number) {
+                if (!$batch->route_number && !$batch->legacy_number && !$batch->supplements_batch_id) {
                     foreach ($labels as $byId) {
                         if (isset($byId[$batch->id])) {
                             $batch->legacy_number = (int) substr($byId[$batch->id], 1);

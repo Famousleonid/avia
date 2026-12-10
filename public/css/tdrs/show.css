@@ -106,7 +106,21 @@
 
         .tdr-show-paper-strip {
             align-items: flex-start !important;
+            min-width: 0;
+            max-width: 100%;
+            overflow-x: auto;
+            padding-top: 6px;
+            padding-bottom: 6px;
         }
+
+        .tdr-show-paper-header { min-width: 0; }
+        .tdr-show-paper-header > :first-child { flex: 0 0 120px; }
+        .tdr-show-paper-strip > *,
+        .tdr-show-paper-main > * { flex-shrink: 0; }
+        .tdr-show-paper-strip .tdr-show-paper-main,
+        .tdr-show-paper-strip .tdr-show-paper-main > .d-flex,
+        .tdr-show-paper-strip .tdr-show-paper-std,
+        .tdr-show-paper-strip .tdr-show-paper-extra { flex-wrap: nowrap; }
 
         .tdr-pdf-paper-wrap {
             display: flex;
@@ -127,11 +141,12 @@
         }
 
         .tdr-show-paper-divider {
+            flex-shrink: 0;
             align-self: stretch;
             width: 1px;
             min-height: 76px;
             margin: 2px .55rem;
-            background: rgba(255, 255, 255, .22);
+            background: #7c858d;
         }
 
         .tdr-show-paper-std {
@@ -196,10 +211,9 @@
             }
         }
 
-        @media (max-width: 1280px) {
-            .tdr-show-paper-wo {
-                display: none !important;
-            }
+        @media (max-width: 767.98px) {
+            .tdr-show-paper-header { flex-wrap: wrap; gap: .5rem; }
+            .tdr-show-paper-strip { flex: 1 1 100%; margin-left: 0 !important; padding-left: 0 !important; }
         }
 
         #pdfCountBadge {
@@ -329,6 +343,13 @@
         }
 
         /* Edit Part Process and related modals (iframe) - ensure on top */
+        @media (max-width: 767.98px) {
+            #editBushingModal .modal-header { flex-wrap: wrap; gap: .5rem; }
+            #editBushingModal .bushing-modal-heading { flex: 1 1 calc(100% - 48px); min-width: 0; }
+            #editBushingModal .modal-header > .btn-close { flex-shrink: 0; }
+            #editBushingModalActions { order: 3; flex-basis: 100%; flex-wrap: wrap; margin-left: 0 !important; }
+        }
+
         #editTdrProcessModal, #editBushingModal, #addProcessesModal, #addPartModal, #changeSnModal {
             z-index: 1080 !important;
         }

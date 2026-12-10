@@ -283,10 +283,22 @@ class ProcessController extends Controller
             ->pluck('processes_id')
             ->toArray();
 
-        // Each Process Name owns its specifications. Sharing a printed form
-        // does not make Machining AT, EC and OUT interchangeable in the picker.
-        $existingProcesses = Process::whereIn('id', $existingProcessIds)
-            ->where('process_names_id', $processNameId)
+        // Preserve saved AT specifications after an adjacent row was promoted to EC.
+        // New catalogue choices still belong to the requested Process Name.
+        $savedIds = [];
+        if (!$bushingContext && $request->filled('tdrProcessId')) {
+            $saved = \App\Models\TdrProcess::with('tdr.workorder', 'tdr.component')->findOrFail((int) $request->query('tdrProcessId'));
+            abort_unless($request->user()->can('workorders.view', $saved->tdr->workorder), 403);
+            $savedManualIds = [$saved->tdr->component?->manual_id, $saved->tdr->workorder->unit?->manual_id];
+            abort_unless(in_array((int) $manualId, array_map('intval', $savedManualIds), true), 422);
+            if ((int) $saved->process_names_id === (int) $processNameId
+                || (\App\Services\TdrMachiningSelection::kind($saved->processName)
+                    && \App\Services\TdrMachiningSelection::kind(ProcessName::find($processNameId)))) {
+                $savedIds = \App\Models\TdrProcess::normalizeStoredProcessIds($saved->processes);
+            }
+        }
+        $existingProcesses = Process::where(fn ($q) => $q->whereIn('id', $existingProcessIds)
+            ->where('process_names_id', $processNameId)->orWhereIn('id', $savedIds))
             ->orderBy('process')
             ->get();
 

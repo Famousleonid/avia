@@ -8,7 +8,14 @@
     <link rel="stylesheet" href="{{ asset('css/forms/service-bulletin-log.css') }}?v={{ filemtime(public_path('css/forms/service-bulletin-log.css')) }}">
 </head>
 <body>
-@include('shared.print-mark.qr', ['printMarkFormKey' => 'sb'])
+@include('shared.print-mark.qr', [
+    'printMarkFormKey' => 'sb',
+    'printMarkQrHostSelector' => '.sb-form-page',
+    'printMarkQrTop' => 'var(--sb-margin-top)',
+    'printMarkQrPageRight' => 'var(--sb-margin-right)',
+    'printMarkQrPrintTop' => 'var(--sb-margin-top)',
+    'printMarkQrPrintRight' => 'var(--sb-margin-right)',
+])
 
 @php
     $serviceBulletinReadOnly = (bool) ($serviceBulletinAccess['read_only'] ?? false);
@@ -185,6 +192,13 @@
             <div class="sb-settings-body">
                 <label for="serviceBulletinTableFontSize">Table Font (pt)</label>
                 <input id="serviceBulletinTableFontSize" type="number" min="6" max="14" step="0.1" value="8.3">
+                <fieldset class="sb-margin-settings">
+                    <legend>Page margins (mm)</legend>
+                    @foreach(['top' => 'Top', 'bottom' => 'Bottom', 'left' => 'Left', 'right' => 'Right'] as $side => $label)
+                        <label>{{ $label }}<input data-print-margin="{{ $side }}" type="number" min="6.35" max="20" step="0.05" value="6.35"></label>
+                    @endforeach
+                </fieldset>
+                <p class="sb-settings-help">Letter landscape. Minimum margins: 6.35 mm (¼ inch). Rows are repaginated to fit. Increase margins if your printer clips an edge.</p>
             </div>
             <div class="sb-settings-footer">
                 <button class="sb-settings-reset" type="button" data-reset-print-settings>Reset</button>
@@ -193,6 +207,7 @@
         </form>
     </dialog>
 </main>
+<script src="{{ asset('js/forms/service-bulletin-print.js') }}?v={{ filemtime(public_path('js/forms/service-bulletin-print.js')) }}"></script>
 <script>
     (function () {
         var settingsScope = 'tdrs.service-bulletin-log';
@@ -201,6 +216,8 @@
         var appliedTableFontSize = defaultTableFontSize;
         var settingsDialog = document.getElementById('serviceBulletinPrintSettings');
         var fontSizeInput = document.getElementById('serviceBulletinTableFontSize');
+        var marginInputs = Array.from(document.querySelectorAll('[data-print-margin]'));
+        var appliedMargins = {top: 6.35, bottom: 6.35, left: 6.35, right: 6.35};
         var form = document.querySelector('.sb-log-form');
         var saveButton = document.querySelector('.sb-save');
         var notePresetButtons = Array.from(document.querySelectorAll('[data-note-preset-text]'));
@@ -271,27 +288,8 @@
             });
         });
 
-        // Blank rows are presentation only: never submit them as bulletin records.
         function fillBlankRows() {
-            document.querySelectorAll('.sb-form-page').forEach(function (page) {
-                page.querySelectorAll('.sb-blank-row').forEach(function (row) { row.remove(); });
-                var table = page.querySelector('.sb-table');
-                var footer = page.querySelector('.sb-page-footer');
-                if (!table || !footer) return;
-                var available = Math.floor(footer.getBoundingClientRect().top - table.getBoundingClientRect().bottom) - 2;
-                var count = Math.floor(available / 52);
-                if (count < 1) return;
-                var height = Math.floor(available / count);
-                for (var i = 0; i < count; i++) {
-                    var row = table.tBodies[0].insertRow();
-                    row.className = 'sb-blank-row';
-                    row.setAttribute('aria-hidden', 'true');
-                    for (var column = 0; column < 12; column++) {
-                        var cell = row.insertCell();
-                        cell.style.height = height + 'px';
-                    }
-                }
-            });
+            window.ServiceBulletinPrintLayout?.refresh();
         }
         window.addEventListener('beforeprint', fillBlankRows);
         window.addEventListener('afterprint', fillBlankRows);
@@ -314,25 +312,41 @@
 
         async function loadPrintSettings() {
             var savedValue = await window.UserUiSettings.get(settingsScope, tableFontSizeKey, defaultTableFontSize);
+            applyMargins(await window.UserUiSettings.get(settingsScope, 'page_margins_mm', null));
             applyTableFontSize(savedValue);
+        }
+
+        function applyMargins(values) {
+            marginInputs.forEach(function (input) {
+                var side = input.dataset.printMargin;
+                var value = Number.parseFloat(values?.[side]);
+                appliedMargins[side] = Number.isFinite(value) ? Math.min(20, Math.max(6.35, value)) : 6.35;
+                input.value = String(appliedMargins[side]);
+                document.documentElement.style.setProperty('--sb-margin-' + side, appliedMargins[side] + 'mm');
+            });
         }
 
         document.querySelector('[data-open-print-settings]')?.addEventListener('click', function () {
             if (!settingsDialog || typeof settingsDialog.showModal !== 'function') return;
             if (fontSizeInput) fontSizeInput.value = String(appliedTableFontSize);
+            marginInputs.forEach(function (input) { input.value = String(appliedMargins[input.dataset.printMargin]); });
             settingsDialog.showModal();
         });
 
         document.querySelector('[data-save-print-settings]')?.addEventListener('click', async function () {
             var value = normalizeTableFontSize(fontSizeInput?.value);
+            applyMargins(Object.fromEntries(marginInputs.map(function (input) { return [input.dataset.printMargin, input.value]; })));
             applyTableFontSize(value);
             await window.UserUiSettings.set(settingsScope, tableFontSizeKey, value);
+            await window.UserUiSettings.set(settingsScope, 'page_margins_mm', appliedMargins);
             settingsDialog?.close();
         });
 
         document.querySelector('[data-reset-print-settings]')?.addEventListener('click', async function () {
+            applyMargins(null);
             applyTableFontSize(defaultTableFontSize);
             await window.UserUiSettings.set(settingsScope, tableFontSizeKey, null);
+            await window.UserUiSettings.set(settingsScope, 'page_margins_mm', null);
         });
 
         loadPrintSettings().catch(function (error) {

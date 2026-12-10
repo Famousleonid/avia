@@ -14,10 +14,24 @@
     }
     #editCPForm .edit-spec-list .form-check { margin-bottom: 8px; }
     #editCPForm .edit-spec-description { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
-    #editCPForm .edit-spec-description > span { display: block; margin-bottom: 4px; white-space: pre-line; }
+    #editCPForm .edit-spec-description-label { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+    #editCPForm .edit-spec-description-label span { white-space: pre-line; overflow-wrap: anywhere; }
+    #editCPForm .edit-spec-remove {
+        flex: 0 0 auto;
+        display: inline-grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        font-size: 1.1rem;
+        line-height: 1;
+    }
+    #editCPForm .edit-spec-list input:not(:checked) ~ .edit-spec-remove { display: none; }
+    #editCPForm .edit-spec-list .edit-spec-remove { margin-inline-start: 8px; }
     #editCPForm .edit-spec-description textarea { min-height: 84px; flex: none; }
     @media (max-width: 767px) {
         #editCPForm .edit-spec-description { grid-template-columns: minmax(0, 1fr); }
         #editCPForm .edit-spec-list, #editCPForm .edit-spec-descriptions { max-height: 240px; }
+        #editCPForm .edit-spec-remove { width: 36px; height: 36px; }
     }
 </style>

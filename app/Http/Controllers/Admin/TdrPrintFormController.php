@@ -24,8 +24,6 @@ use App\Models\WoBushingLine;
 use App\Models\Workorder;
 use App\Models\WorkorderKitPrlCrossout;
 use App\Models\WorkorderUnitInspection;
-use App\Models\ManualPartGroupCoverage;
-use App\Models\ManualPartGroupOption;
 use App\Models\WorkorderPartGroupSelection;
 use App\Services\PartGroupCoverageResolver;
 use App\Services\ManualIplBranchRuleResolver;
@@ -113,6 +111,8 @@ class TdrPrintFormController extends Controller
         $ordersParts = $necessary
             ? Tdr::query()
                 ->prlParts($current_wo->id, $necessary->id, $code?->id)
+                ->withActivePrlComponent()
+                ->orderBy('id')
                 ->with([
                     'codes',
                     'component' => function($query) {
@@ -143,34 +143,26 @@ class TdrPrintFormController extends Controller
             return $tdr;
         });
 
-        $groupCoverage = $current_wo->isOverhaul()
-            ? $this->coverageResolver()->coverageForWorkorder($current_wo, \App\Models\ManualPartGroup::SCOPE_PRL)
-            : [];
-        $groupOptionComponentIds = ManualPartGroupOption::query()
-            ->whereIn('id', collect($groupCoverage)->pluck('option_id')->filter()->unique()->all())
-            ->pluck('component_id', 'id');
-        $legacyAssemblyOptionIds = ManualPartGroupCoverage::query()
-            ->whereIn('legacy_component_assembly_id', $ordersParts->pluck('order_component_assembly_id')->filter()->all())
-            ->pluck('manual_part_group_option_id', 'legacy_component_assembly_id');
-        $ordersParts->each(function (Tdr $tdr) use ($groupCoverage, $groupOptionComponentIds, $legacyAssemblyOptionIds): void {
-            $component = $tdr->orderComponent ?? $tdr->component;
-            $covered = $component ? ($groupCoverage[(int) $component->id] ?? null) : null;
-            if (! $covered) {
-                return;
-            }
-
-            $selectedOptionComponentId = (int) ($groupOptionComponentIds[(int) $covered['option_id']] ?? 0);
-            if ($selectedOptionComponentId > 0 && (int) ($tdr->order_component_id ?? 0) === $selectedOptionComponentId) {
-                return;
-            }
-
-            $selectedAssemblyOptionId = (int) ($legacyAssemblyOptionIds[(int) ($tdr->order_component_assembly_id ?? 0)] ?? 0);
-            if ($selectedAssemblyOptionId > 0 && $selectedAssemblyOptionId === (int) $covered['option_id']) {
+        $resolver = $this->partsCoverageResolver ?? $this->coverageResolver()->forSnapshot($current_wo);
+        $assemblyOptions = $resolver->prlAssemblyOptions($current_wo, $ordersParts);
+        $groupCoverage = $resolver->coverageForPrlOrders($current_wo, $ordersParts, $assemblyOptions);
+        $remainingCoverage = $groupCoverage;
+        $isOverhaul = $current_wo->isOverhaul();
+        $ordersParts->each(function (Tdr $tdr) use (&$remainingCoverage, $assemblyOptions, $isOverhaul): void {
+            $assemblyId = $tdr->order_component_assembly_id;
+            $componentId = $assemblyId
+                ? ($assemblyOptions[$assemblyId]->component_id ?? null)
+                : ($tdr->order_component_id ?? $tdr->component_id);
+            $covered = $remainingCoverage[$componentId] ?? null;
+            if (! $covered || $covered['covered_qty'] <= 0 || (! $isOverhaul && $covered['covered_qty'] === PHP_INT_MAX)) {
                 return;
             }
 
             $requiredQty = max(1, (int) ($tdr->qty ?? 1));
             $coveredQty = min($requiredQty, (int) $covered['covered_qty']);
+            if ($covered['covered_qty'] !== PHP_INT_MAX) {
+                $remainingCoverage[$componentId]['covered_qty'] -= $coveredQty;
+            }
             $tdr->group_crossout_reason = (string) $covered['reason'];
             $tdr->group_covered_qty = $coveredQty;
             $tdr->prl_crossed_out = $coveredQty >= $requiredQty;
@@ -222,15 +214,29 @@ class TdrPrintFormController extends Controller
             return $aSecond - $bSecond;
         })->values(); // values() переиндексирует коллекцию после сортировки
 
+        $selectedGroupRows = collect($this->selectedPartGroupPrlRows($current_wo, $ordersParts))->map(
+            function (array $row) use (&$remainingCoverage): array {
+                $componentId = $row['component']['id'];
+                $covered = $remainingCoverage[$componentId]['covered_qty'] ?? 0;
+                if ($row['codes']['code'] === 'ASSY' && $covered > 0 && $covered < PHP_INT_MAX) {
+                    $usedQty = min($row['qty'], $covered);
+                    $remainingCoverage[$componentId]['covered_qty'] -= $usedQty;
+                    $row['qty'] -= $usedQty;
+                    $row['prl_crossed_out'] = $row['qty'] === 0;
+                }
+
+                return $row;
+            }
+        );
         $ordersParts = $ordersParts
-            ->concat($this->selectedPartGroupPrlRows($current_wo, $ordersParts))
+            ->concat($selectedGroupRows)
             ->values();
 
         // KIT parts have already been purchased. Consume that supply before the
         // order PRL is printed, then append the bushing order to the same form.
         $ordersParts = $this->removeKitSupplyFromPrlRows($current_wo, $ordersParts);
         $ordersParts = $ordersParts
-            ->concat($this->removeTdrDuplicatesFromBushingRows($this->buildBushingPrlRows($current_wo), $ordersParts))
+            ->concat($this->removeTdrDuplicatesFromBushingRows($this->buildBushingPrlRows($current_wo, $groupCoverage), $ordersParts))
             ->reject(fn ($row): bool => (bool) data_get($row, 'prl_crossed_out', false))
             ->values();
 
@@ -390,6 +396,7 @@ class TdrPrintFormController extends Controller
         $necessary = Necessary::where('name', 'Order New')->first();
         $orders = $necessary
             ? Tdr::query()->prlParts($workorder->id, $necessary->id, Code::missing()?->id)
+                ->withActivePrlComponent()
                 ->with(['component', 'orderComponent', 'orderComponentAssembly'])->get()
             : collect();
 
@@ -399,7 +406,7 @@ class TdrPrintFormController extends Controller
         )->count();
     }
 
-    private function buildBushingPrlRows(Workorder $workorder)
+    private function buildBushingPrlRows(Workorder $workorder, ?array $groupCoverage = null)
     {
         $manualId = (int) ($workorder->unit->manual_id ?? 0);
         $selectedByComponent = $this->selectedBushingComponents($workorder);
@@ -425,7 +432,7 @@ class TdrPrintFormController extends Controller
                 fn (Component $component): bool => $selectedByComponent->has($component->id)
             )->values();
         }
-        $partGroupCrossouts = $this->partGroupCrossedOutIdentities($workorder);
+        $partGroupCrossouts = $this->partGroupCrossedOutIdentities($workorder, coverage: $groupCoverage);
         $kitBushingCrossouts = $this->kitBushingCrossedOutIdentities($workorder, $manualId);
         $componentCoverage = $partGroupCrossouts['component_ids'] ?? [];
         foreach ($kitBushingCrossouts['component_ids'] ?? [] as $componentId => $qty) {
@@ -1060,12 +1067,12 @@ class TdrPrintFormController extends Controller
         return (string) preg_replace('/\s+/', '', mb_strtoupper(trim((string) $partNumber)));
     }
 
-    private function partGroupCrossedOutIdentities(Workorder $workorder, bool $forKit = false): array
+    private function partGroupCrossedOutIdentities(Workorder $workorder, bool $forKit = false, ?array $coverage = null): array
     {
         if (! $workorder->isOverhaul()) {
             return ['component_ids' => [], 'part_numbers' => [], 'reasons' => []];
         }
-        $coverage = $this->coverageResolver()
+        $coverage ??= $this->coverageResolver()
             ->coverageForWorkorder($workorder, \App\Models\ManualPartGroup::SCOPE_PRL, excludeSelectedHead: $forKit);
         $componentIds = collect($coverage)->mapWithKeys(fn (array $item, $componentId): array => [
             (int) $componentId => (int) $item['covered_qty'],
@@ -1878,7 +1885,7 @@ class TdrPrintFormController extends Controller
             )->sum('qty');
 
         $tdr_ws = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with('component')
             ->inDisplayOrder()
             ->get();
@@ -1902,7 +1909,7 @@ class TdrPrintFormController extends Controller
         $ecEligibleIds = ProcessName::whereIdentityNames(['Machining (EC)', 'Machining', 'Machining (Blend)', 'RIL'])->pluck('id');
         $showEcInForm = false;
         $tdrsForEcCheck = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with('tdrProcesses')
             ->get();
         foreach ($tdrsForEcCheck as $tdr) {
@@ -1925,7 +1932,7 @@ class TdrPrintFormController extends Controller
         // Получаем все уникальные process_names_id из TdrProcess для данного workorder
         $processNameIds = TdrProcess::whereHas('tdr', function ($query) use ($current_wo) {
             $query->where('workorder_id', $current_wo->id)
-                  ->where('use_process_forms', true);
+                  ->visibleInActiveTable();
         })->distinct()->pluck('process_names_id');
 
         // Получаем ProcessName по этим ID с фильтрами. EC включаем только если showEcInForm
@@ -1938,7 +1945,7 @@ class TdrPrintFormController extends Controller
 
         // Получаем Tdr, где use_process_form = true, с предварительной загрузкой TdrProcess
         $tdrs = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with(['tdrProcesses' => function($query) {
                 $query->whereHas('processName', function ($q) {
                         $q->where('show_in_process_picker', true);
@@ -2086,7 +2093,7 @@ class TdrPrintFormController extends Controller
             )->sum('qty');
 
         $tdr_ws = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with('component')
             ->inDisplayOrder()
             ->get();
@@ -2100,7 +2107,7 @@ class TdrPrintFormController extends Controller
         $ecEligibleIdsEmp = ProcessName::whereIdentityNames(['Machining (EC)', 'Machining', 'Machining (Blend)', 'RIL'])->pluck('id');
         $showEcInFormEmp = false;
         $tdrsForEcCheckEmp = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with('tdrProcesses')
             ->get();
         foreach ($tdrsForEcCheckEmp as $tdrEc) {
@@ -2122,7 +2129,7 @@ class TdrPrintFormController extends Controller
         // Получаем все уникальные process_names_id из TdrProcess для данного workorder
         $processNameIds = TdrProcess::whereHas('tdr', function ($query) use ($current_wo) {
             $query->where('workorder_id', $current_wo->id)
-                  ->where('use_process_forms', true);
+                  ->visibleInActiveTable();
         })->distinct()->pluck('process_names_id');
 
         // Получаем ProcessName по этим ID с фильтрами, ограничиваем до 20 элементов
@@ -2164,7 +2171,7 @@ class TdrPrintFormController extends Controller
 
         // Получаем Tdr, где use_process_form = true, с предварительной загрузкой TdrProcess
         $tdrs = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with(['tdrProcesses' => function($query) {
                 $query->whereHas('processName', function ($q) {
                         $q->where('show_in_process_picker', true);
@@ -2748,6 +2755,10 @@ class TdrPrintFormController extends Controller
             ->get()
             ->filter(function (WorkorderPartGroupSelection $selection) use ($existingComponentIds): bool {
                 if (! $selection->group || ! $selection->option || ! $selection->group->appliesTo(\App\Models\ManualPartGroup::SCOPE_PRL)) {
+                    return false;
+                }
+
+                if ($selection->option->component_id !== null && ! $selection->option->component) {
                     return false;
                 }
 

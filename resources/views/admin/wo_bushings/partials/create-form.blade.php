@@ -141,7 +141,12 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($bushings as $bushIplNum => $bushingGroup)
+                            @foreach($bushings->groupBy(fn ($family) => $family->first()->manual_id, true) as $manualFamilies)
+                                @include('admin.wo_bushings.partials.manual-heading', [
+                                    'headingManual' => $manualFamilies->first()->first()->manual,
+                                    'headingColumns' => 13,
+                                ])
+                                @foreach($manualFamilies as $bushIplNum => $bushingGroup)
                                 @php
                                     $groupKey = (string) ($bushIplNum ?: 'no_ipl');
                                     $capacityOptions = \App\Support\BushingPrlGrouping::capacityOptions($bushingGroup);
@@ -281,7 +286,8 @@
                                     @endforeach
                                 </tr>
                             @endforeach
-                        </tbody>
+                        @endforeach
+                            </tbody>
                     </table>
                 </div>
             </div>

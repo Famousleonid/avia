@@ -13,6 +13,53 @@ class DocumentLibraryTest extends TestCase
     use DatabaseTransactions;
     use BuildsDomainData;
 
+    public function test_upload_category_is_user_specific_and_both_selectors_use_the_library_catalogue(): void
+    {
+        $category = DocumentCategory::create(['name' => 'Inspection scans']);
+        $wo = $this->createWorkorder();
+        $first = $this->createUserWithRole('Admin');
+        $second = $this->createUserWithRole('Admin');
+        $setting = ['scope' => 'workorders.documents', 'key' => 'upload_category', 'value' => $category->key];
+        $this->actingAs($first)->postJson(route('user-ui-settings.store'), $setting)->assertOk();
+
+        $modal = function (): \DOMXPath {
+            $document = new \DOMDocument();
+            $document->loadHTML(view('admin.tdrs.partials.show-modals', ['pdfLibraryOnly' => true])->render(),
+                LIBXML_NOERROR | LIBXML_NOWARNING);
+
+            return new \DOMXPath($document);
+        };
+        $options = fn (\DOMXPath $document, string $select): array => collect(iterator_to_array(
+            $document->query("//select[@id='$select']/option")
+        ))->map(fn (\DOMElement $option) => $option->getAttribute('value'))->all();
+
+        $category->update(['name' => 'Inspection certificates']);
+        $firstModal = $modal();
+        $uploadOptions = $options($firstModal, 'pdfUploadCategory');
+        $showOptions = $options($firstModal, 'pdfCategoryFilter');
+        $this->assertSame($category->key, $firstModal->evaluate('string(//select[@id="pdfUploadCategory"]/option[@selected]/@value)'));
+        $this->assertSame('Inspection certificates', trim($firstModal->evaluate('string(//*[@id="pdfUploadCategoryName"])')));
+        $this->assertContains('video', $uploadOptions);
+        $this->assertSame(['all', ...$uploadOptions], $showOptions);
+        $this->assertContains('ec_approved', $showOptions);
+        $this->assertSame('all', $firstModal->evaluate('string(//select[@id="pdfCategoryFilter"]/option[@selected]/@value)'));
+        $list = $this->getJson(route('workorders.pdfs', $wo))->assertOk();
+        $this->assertSame($uploadOptions, array_column($list->json('upload_categories'), 'key'));
+        $this->assertSame(['scans', ...$uploadOptions], array_column($list->json('document_categories'), 'key'));
+
+        $this->flushSession();
+        $this->actingAs($second);
+        $this->assertSame('general', $modal()->evaluate('string(//select[@id="pdfUploadCategory"]/option[@selected]/@value)'));
+
+        $category->delete();
+        $this->flushSession();
+        $this->actingAs($first);
+        $afterRemoval = $modal();
+        $this->assertSame('general', $afterRemoval->evaluate('string(//select[@id="pdfUploadCategory"]/option[@selected]/@value)'));
+        $this->assertNotContains($category->key, $options($afterRemoval, 'pdfUploadCategory'));
+        $this->assertContains($category->key, $options($afterRemoval, 'pdfCategoryFilter'));
+    }
+
     public function test_video_upload_is_restricted_to_video_category_and_can_be_viewed_and_downloaded(): void
     {
         $wo = $this->createWorkorder();
@@ -47,7 +94,8 @@ class DocumentLibraryTest extends TestCase
         }
         $admin = $this->createUserWithRole('Admin', ['is_admin' => true]);
         $this->flushSession();
-        $this->actingAs($admin)->get(route('document_categories.index'))->assertOk()->assertSee('Document Categories');
+        $this->actingAs($admin)->get(route('document_categories.index'))->assertOk()->assertSee('Document Categories')
+            ->assertSee('Video is a built-in category for video uploads.');
         $this->post(route('document_categories.store'), ['name' => 'Scan category'])->assertRedirect();
         $created = DocumentCategory::where('name', 'Scan category')->firstOrFail();
         $this->assertStringStartsWith('category_', $created->key);

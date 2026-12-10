@@ -12,27 +12,14 @@
         $ec = $ecStatuses[$workorder->id] ?? null;
         $ecState = $ec['state'] ?? 'none';
 
-        $startDate = format_project_date($ec['date_start'] ?? null);
-        $finishDate = format_project_date($ec['date_finish'] ?? null);
-
-        $startBy = $ec['date_start_user'] ?? ($ec['user_name'] ?? '');
-        $finishBy = $ec['date_finish_user'] ?? ($ec['user_name'] ?? '');
-
-        $startDateText = $startDate ?: '—';
-        $finishDateText = $finishDate ?: '—';
-
-        $ecTitle = '';
-        if ($ecState === 'none') {
-            $ecTitle = 'There is no EC process';
-        } elseif ($ecState === 'exists') {
-            $ecTitle = 'EC: open: ' . ($startBy ?: ' ');
-        } elseif ($ecState === 'started') {
-            $ecTitle = 'EC: start ' . $startDateText . ' (' . ($startBy ?: '—') . ').';
-        } elseif ($ecState === 'finished') {
-            $ecTitle = 'EC: start ' . $startDateText . ' (' . ($startBy ?: '—') . '); finish ' . $finishDateText . ' (' . ($finishBy ?: '—') . ').';
-        } else {
-            $ecTitle = 'EC: —';
-        }
+        $sentDate = format_project_date($ec['sent_on'] ?? null) ?: '—';
+        $issueDate = format_project_date($ec['issue_date'] ?? null) ?: '—';
+        $ecTitle = match ($ecState) {
+            'finished' => "EC · Sent $sentDate · Received $issueDate",
+            'started' => "EC · Sent $sentDate",
+            'exists' => 'EC · Open',
+            default => 'No EC register entry',
+        };
     @endphp
 
     <tr

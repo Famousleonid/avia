@@ -374,6 +374,7 @@
                                     } elseif ($groupKey === 'No Bush IPL Number') {
                                         $groupKey = 'no_ipl';
                                     }
+                                    $groupKey = $component->manual_id.'|'.$groupKey;
                                     if(!$savedBushingsGrouped->has($groupKey)) { $savedBushingsGrouped[$groupKey] = collect(); }
                                     $ndtValue = data_get($bushItem, 'processes.ndt', []);
                                     if (is_null($ndtValue)) { $ndtValue = []; } elseif (!is_array($ndtValue)) { $ndtValue = [$ndtValue]; }
@@ -425,7 +426,12 @@
                             );
                         });
                     @endphp
-                    @foreach($savedBushingsGrouped as $groupKey => $savedBushings)
+                    @foreach($savedBushingsGrouped->groupBy(fn ($family) => $family->first()['component']->manual_id, true) as $manualFamilies)
+                        @include('admin.wo_bushings.partials.manual-heading', [
+                            'headingManual' => $manualFamilies->first()->first()['component']->manual,
+                            'headingColumns' => 10,
+                        ])
+                    @foreach($manualFamilies as $groupKey => $savedBushings)
                         @foreach($savedBushings as $savedBushing)
                             @php
                                 $component = $savedBushing['component'];
@@ -531,6 +537,7 @@
                                 @include('admin.wo_bushings.partials.attachments', ['component' => $component])
                             </tr>
                         @endforeach
+                    @endforeach
                     @endforeach
                     @if($savedBushingsGrouped->isEmpty())
                         <tr>

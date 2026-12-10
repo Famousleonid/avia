@@ -26,16 +26,8 @@
             return document.getElementById('partsModal' + workorderNumber);
         },
 
-        getReceivedCounter: function (workorderNumber) {
-            return document.getElementById('receivedQty' + workorderNumber);
-        },
-
         getPoNoInput: function (selectElement) {
             return selectElement.closest('.po-no-container').querySelector('.po-no-input');
-        },
-
-        getTableRows: function (modal) {
-            return modal ? modal.querySelectorAll('tbody tr') : [];
         },
 
         getQtyFromRow: function (row) {
@@ -46,7 +38,7 @@
 
     // ===== 3. API частей =====
     const PartsApi = {
-        saveField: async function (tdrsId, field, value, workorderNumber) {
+        saveField: async function (tdrsId, field, value) {
             const csrfToken = TokenUtils.getCsrfToken();
             const url = config.receiptUrl;
             if (field === 'po_num' && value === 'Customer') {
@@ -75,9 +67,6 @@
                 .then(data => {
                     if (data.success) {
                         PartsAppearance.markSaved(tdrsId, field, value);
-                        if (field === 'received') {
-                            PartsCounter.updateReceivedCount(workorderNumber);
-                        }
                         return data;
                     }
                     showNotification(data.message || 'Save failed', 'error');
@@ -89,31 +78,6 @@
                     showNotification(error.message || 'Save failed', 'error');
                     return {success: false};
                 });
-        }
-    };
-
-    // ===== 5. Счётчик Received Qty =====
-    const PartsCounter = {
-        updateReceivedCount: function (workorderNumber) {
-            const modal = DomUtils.getModal(workorderNumber);
-            if (!modal) return;
-
-            const rows = DomUtils.getTableRows(modal);
-            let receivedQty = 0;
-
-            rows.forEach(function (row) {
-                if (row.classList.contains('prl-complete')) {
-                    receivedQty += 1;
-                }
-            });
-
-            const receivedSpan = DomUtils.getReceivedCounter(workorderNumber);
-            if (receivedSpan) {
-                receivedSpan.textContent = receivedQty;
-                const orderedSpan = document.getElementById('orderedRows' + workorderNumber);
-                receivedSpan.closest('.main-parts-count')?.classList.remove('d-none');
-                receivedSpan.closest('.main-parts-count')?.classList.toggle('is-complete', Number(orderedSpan?.textContent) === receivedQty);
-            }
         }
     };
 
@@ -246,7 +210,6 @@
                 number.style.display = select.value === 'INPUT' ? 'block' : 'none';
             }
             PartsAppearance.refresh(row);
-            PartsCounter.updateReceivedCount(input.dataset.workorderNumber);
         },
         markSaved: function (tdrsId, field, value) {
             if (field === 'received_qty') {
@@ -277,8 +240,6 @@
             const modal = row.closest('.modal');
             if (updateCounters) PartsAppearance.updateStatusCount(modal);
             PartsAppearance.filterRow(row);
-            const workorderNumber = row.querySelector('[data-workorder-number]')?.dataset.workorderNumber;
-            if (updateCounters && workorderNumber) PartsCounter.updateReceivedCount(workorderNumber);
         },
         updateStatusCount: function (modal) {
             if (!modal) return;
@@ -312,7 +273,7 @@
                         PartsAppearance.restore(input.dataset.tdrsId, 'received_qty');
                         return;
                     }
-                    if (input.value !== input.dataset.savedQty) PartsApi.saveField(input.dataset.tdrsId, 'received_qty', input.value, input.dataset.workorderNumber);
+                    if (input.value !== input.dataset.savedQty) PartsApi.saveField(input.dataset.tdrsId, 'received_qty', input.value);
                 });
             });
             document.querySelectorAll('.main-prl-filter').forEach(input => {
@@ -349,7 +310,6 @@
                 PartsAppearance.refresh(row, false);
             });
             PartsAppearance.updateStatusCount(DomUtils.getModal(config.number));
-            PartsCounter.updateReceivedCount(config.number);
         }
     };
 
@@ -369,7 +329,7 @@
                 PartsAppearance.refresh(row);
             } else {
                 PoNoManager.hideInput(input);
-                PartsApi.saveField(key, 'po_num', selectElement.value, selectElement.dataset.workorderNumber);
+                PartsApi.saveField(key, 'po_num', selectElement.value);
             }
         },
 
@@ -410,7 +370,7 @@
             }
 
             this.timeouts[timeoutKey] = setTimeout(function () {
-                PartsApi.saveField(tdrsId, 'po_num', value, workorderNumber);
+                PartsApi.saveField(tdrsId, 'po_num', value);
                 delete PoNoDebounceManager.timeouts[timeoutKey];
             }, CONFIG.debounceDelay);
         }
@@ -420,10 +380,9 @@
     const ReceivedManager = {
         handleDateChange: function (inputElement) {
             const tdrsId         = inputElement.getAttribute('data-tdrs-id');
-            const workorderNumber = inputElement.getAttribute('data-workorder-number');
             const value          = inputElement.value;
 
-            PartsApi.saveField(tdrsId, 'received', value, workorderNumber);
+            PartsApi.saveField(tdrsId, 'received', value);
         }
     };
 
@@ -472,7 +431,7 @@
                 const data = await response.json();
                 if (typeof data.html !== 'string') throw new Error('Invalid parts response.');
                 modal.querySelector('.modal-content').innerHTML = data.html;
-                document.getElementById('orderedRows' + config.number).textContent = data.orderedQty;
+                config.updateReserve?.(data);
                 PartsAppearance.init();
                 loaded = true;
             })().finally(() => { clearTimeout(timeout); loading = null; modal.setAttribute('aria-busy', 'false'); });

@@ -51,7 +51,7 @@ function initTdrsShow() {
             }
 
             if (typeof PdfLibraryHandler !== 'undefined') {
-                await PdfLibraryHandler.loadPdfLibrary(workorderId);
+                await PdfLibraryHandler.loadPdfLibrary(workorderId, { resetFilter: true });
             }
 
             const pdfModal = document.getElementById('pdfModal');

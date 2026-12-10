@@ -9,9 +9,9 @@
 
     @if($current_wo->unit->manuals->builder)
         <div class="card bg-gradient tdr-show-card">
-            {{-- TDR show: link to main, PDF Library, x-paper buttons --}}
+            {{-- WO documents remain in Main; this strip contains printable forms. --}}
             <div class="card-header m-1 shadow">
-                <div class="d-flex text-center align-items-center">
+                <div class="d-flex text-center align-items-center tdr-show-paper-header">
                     <div style="width: 120px;">
                         <a href="{{ route('mains.show', $current_wo->id) }}"
                            class="btn btn-outline-info tdr-show-back-btn"
@@ -24,18 +24,6 @@
                         </a>
                     </div>
                     <div class="ps-2 d-flex align-items-start ms-3 tdr-show-paper-strip">
-                        <div class="me-4 position-relative tdr-pdf-paper-wrap">
-                            <x-paper-button text="PDF"
-                                            color="outline-warning"
-                                            class="open-pdf-modal"
-                                            title="{{ __('Documents') }}"
-                                            ariaLabel="{{ __('Documents') }}"
-                                            data-id="{{ $current_wo->id }}"
-                                            data-number="{{ $current_wo->number }}"/>
-                            <span id="pdfCountBadge" data-count-loaded="1"
-                                  class="badge bg-warning rounded-pill position-absolute {{ $documentCount ? '' : 'd-none' }}"
-                                  style="top: -5px; left: 2px; min-width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: black; font-size: 0.7rem; padding: 0 5px;">{{ $documentCount ?: '' }}</span>
-                        </div>
                         {{-- x-paper buttons --}}
                         @php
                             $paperCountBadgeStyle = 'position: absolute; top: -5px; left: 2px; min-width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; padding: 0 5px;';
@@ -43,7 +31,7 @@
 
                         <div class="tdr-show-paper-main ms-1">
 
-                            <div class="me-3 d-flex flex-wrap tdr-show-paper-wo">
+                            <div class="d-flex tdr-show-paper-wo">
 
                                 <x-paper-button text="WO Box Title"
                                                 href="{{ route('tdrs.wo_BoxTitle', ['id'=> $current_wo->id]) }}"
@@ -51,16 +39,23 @@
                                 <x-paper-button text="WO Process Sheet"
                                                 href="{{ route('tdrs.woProcessForm', ['id'=> $current_wo->id]) }}"
                                                 target="_blank" color="outline-info"/>
-                            </div>
-
-                            <div class="me-3 d-flex flex-wrap">
-
+                                <x-paper-button text="Disassembly" font-size="24px"
+                                                href="{{ route('tdrs.manualPrintForm', ['workorder' => $current_wo->id, 'kind' => 'disassembly']) }}"
+                                                target="_blank" color="outline-info"/>
+                                <x-paper-button text="Assembly" font-size="29px"
+                                                href="{{ route('tdrs.manualPrintForm', ['workorder' => $current_wo->id, 'kind' => 'assembly']) }}"
+                                                target="_blank" color="outline-info"/>
                                 <div class="position-relative d-inline-block">
-                                    <x-paper-button text="In-Process Check Sheet"
+                                    <x-paper-button text="In-Process Check Sheet" font-size="29px"
                                                     href="{{ route('tdrs.inProcessCheckSheet', ['workorder'=> $current_wo->id]) }}"
                                                     title="IN-PROCESS CHECK SHEET"
                                                     target="_blank" color="outline-primary"/>
                                 </div>
+                            </div>
+
+                            <div class="tdr-show-paper-divider" aria-hidden="true"></div>
+
+                            <div class="me-3 d-flex flex-wrap">
                                 <div class="position-relative d-inline-block">
                                     <x-paper-button text="TDR Form"
                                                     href="{{ route('tdrs.tdrForm', ['id'=> $current_wo->id]) }}"
@@ -117,7 +112,8 @@
                                                     target="_blank" color="outline-primary"/>
                                 </span>
                                 <span id="serviceBulletinLogPaperWrap">
-                                    <x-paper-button text="SB Form"
+                                    <x-paper-button text="SB Bulletin Form" font-size="29px"
+                                                    title="Service Bulletin Form"
                                                     href="{{ route('tdrs.serviceBulletinLog', ['workorder' => $current_wo->id]) }}"
                                                     target="_blank" color="outline-primary"/>
                                 </span>
@@ -341,6 +337,9 @@
                             @endforeach
                         </div>
                     @endif
+                    <small class="ms-auto me-3" id="tdrShowManualReference">
+                        @include('shared.manual-reference', ['referenceManual' => $current_wo->unit->manuals])
+                    </small>
                 </div>
 
                 <div class="tab-content" id="tdrShowTabContent">
@@ -359,6 +358,7 @@
                                             id="compProcessesIpl">-</span> | PN: <span id="compProcessesPn">-</span> |
                                         SN: <span id="compProcessesSn">-</span>
                                     </small>
+                                    <small>Manual: <strong id="compProcessesManualNumber">—</strong> · Lib: <strong id="compProcessesManualLib">—</strong></small>
                                 </div>
                                 <div id="partProcessesHeaderActions">
                                     <div data-process-header-toolbar></div>

@@ -40,7 +40,22 @@
     display: none !important;
 }
 .spec-component-part-no { font-size: var(--spec-component-part-no-font-size); }
-.spec-component-serial-no { font-size: var(--spec-component-serial-no-font-size); }
+.spec-component-serial-no {
+    font-size: var(--spec-component-serial-no-font-size);
+    padding-inline: 2px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.spec-component-serial-text {
+    display: inline-block;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    line-height: 1;
+}
 .print-settings-modal .form-label { font-weight: 500; margin-bottom: 0.5rem; }
 .print-settings-modal .form-control { margin-bottom: 1rem; }
 </style>

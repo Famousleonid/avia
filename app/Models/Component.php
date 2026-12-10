@@ -124,6 +124,14 @@ class Component extends Model implements  hasMedia
         return $this->hasMany(ComponentAssembly::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    public function logCardUnitCount(): int
+    {
+        // The catalogue also stores text quantities such as RF and AR.
+        $quantity = trim((string) $this->units_assy);
+
+        return ctype_digit($quantity) ? max(1, (int) $quantity) : 1;
+    }
+
     public function partGroupOptions(): HasMany
     {
         return $this->hasMany(ManualPartGroupOption::class);

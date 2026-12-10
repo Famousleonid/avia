@@ -46,6 +46,18 @@ class PrintMarkService
         return self::PUBLIC_BASE_URL . $printMark->token;
     }
 
+    public function tokenFromPublicUrl(string $url): ?string
+    {
+        if (! str_starts_with($url, self::PUBLIC_BASE_URL)) {
+            return null;
+        }
+
+        $token = strtoupper(substr($url, strlen(self::PUBLIC_BASE_URL)));
+        $pattern = '/\A[' . self::TOKEN_ALPHABET . ']{' . self::TOKEN_LENGTH . '}\z/';
+
+        return preg_match($pattern, $token) === 1 ? $token : null;
+    }
+
     /**
      * Return both the warning snapshot stored with the QR mark and any currently
      * missing FIG/ZONE requirements elsewhere in the same work order.

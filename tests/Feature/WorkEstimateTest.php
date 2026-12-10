@@ -32,13 +32,17 @@ class WorkEstimateTest extends TestCase
         $estimate = route('tdrs.work-estimate.edit', $workorder);
         $main = route('mains.show', $workorder);
         $this->actingAs($admin)->get($main)->assertOk()
-            ->assertSeeInOrder(['data-main-action="manual-drawings"', 'data-main-action="estimate"'], false)
-            ->assertSee('href="'.$estimate.'"', false);
+            ->assertSee('data-main-action="manual-drawings"', false)
+            ->assertDontSee('data-main-action="estimate"', false)
+            ->assertDontSee('data-main-action="disposition-report"', false)
+            ->assertDontSee('data-main-action="logs"', false);
+        $this->get(route('workorders.status.estimates', ['number' => $workorder->number]))
+            ->assertOk()->assertSee('href="'.$estimate.'"', false);
         $this->get(route('tdrs.show', $workorder->id))->assertOk()->assertDontSee($estimate);
         $this->get($estimate)
             ->assertOk()->assertSee('PN-TO Amdt. 03')->assertSee('PART-REPAIR')
             ->assertSee('Preview document')->assertDontSee('Planned processes:')->assertDontSee('Estimate Test Process')
-            ->assertSee('href="'.$main.'"', false);
+            ->assertSee('href="'.route('workorders.status.estimates', ['number' => $workorder->number]).'"', false);
         $this->assertNull($workorder->fresh()->work_estimate);
     }
 

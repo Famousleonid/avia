@@ -41,7 +41,7 @@
     ['printMarkWorkorder' => $current_wo ?? null, 'printMarkWarnings' => $processRequirementWarnings,
      'printMarkFormKey' => isset($process_name->id) ? 'process_'.$process_name->id : 'process'],
     isset($process_name) && \App\Models\ProcessName::isMachiningPrintedForm($process_name)
-        ? ['printMarkQrHostSelector' => '.process-sheet-title-row--machining']
+        ? ['printMarkQrHostSelector' => '.process-sheet-title-row--machining', 'printMarkQrMachining' => true]
         : []
 ))
 @if(!isset($hidePrintButton) || !$hidePrintButton)

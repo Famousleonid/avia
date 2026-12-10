@@ -148,6 +148,30 @@ class SharedAdminUiSettingsTest extends TestCase
             ->assertJsonPath('settings.background_source.mode', 'off');
     }
 
+    public function test_ec_theme_is_light_by_default_and_follows_the_account_across_browsers(): void
+    {
+        $admin = $this->sharedAdmin();
+        $other = $this->createUserWithRole('Technician', ['ec_access' => true]);
+        $scope = UserUiSetting::EC_APPEARANCE_SCOPE;
+        $index = route('ec.register.index');
+
+        $this->actingAs($admin)->browser('a')->get($index)->assertOk()
+            ->assertViewHas('pageTheme', 'light')->assertViewHas('pageThemeSettingsScope', $scope);
+        $this->savePreference($scope, 'theme', 'dark')->assertOk();
+        $this->browser('b')->get($index)->assertOk()->assertViewHas('pageTheme', 'dark');
+        $this->get(route('ec.register.create'))->assertOk()->assertViewHas('pageTheme', 'dark');
+        $this->assertSame(1, DB::table('user_ui_settings')->where('user_id', $admin->id)->where('scope', $scope)->count());
+        $this->assertDatabaseHas('user_ui_settings', [
+            'user_id' => $admin->id, 'scope' => $scope, 'key' => 'theme', 'device_key' => '',
+        ]);
+
+        $this->savePreference($scope, 'theme', 'light')->assertOk();
+        $this->browser('a')->get($index)->assertOk()->assertViewHas('pageTheme', 'light');
+        $this->savePreference($scope, 'theme', 'dark')->assertOk();
+        session()->invalidate();
+        $this->actingAs($other)->get($index)->assertOk()->assertViewHas('pageTheme', 'light');
+    }
+
     public function test_password_reminder_state_stays_shared_and_other_accounts_remain_private(): void
     {
         $admin = $this->sharedAdmin();

@@ -18,6 +18,7 @@
         }
         if (form) {
             form.addEventListener('submit', function(e) {
+                if (e.defaultPrevented) return;
                 e.preventDefault();
                 var submitBtn = form.querySelector('button[type="submit"]');
                 var origText = submitBtn ? submitBtn.innerHTML : '';

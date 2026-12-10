@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\ProjectSetting;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\UserFeatureAccess;
@@ -28,7 +29,7 @@ class AccessController extends Controller
             ->with(['user.role', 'grantedBy'])
             ->whereIn('feature_key', $featureKeys)
             ->get()
-            ->filter(fn (UserFeatureAccess $access): bool => ! $access->user?->isSystemAdmin())
+            ->filter(fn (UserFeatureAccess $access): bool => isset($features[$access->feature_key]['roles_setting']) || ! $access->user?->isSystemAdmin())
             ->sortBy([
                 fn (UserFeatureAccess $left, UserFeatureAccess $right) => strcmp($left->feature_key, $right->feature_key),
                 fn (UserFeatureAccess $left, UserFeatureAccess $right) => strcmp(
@@ -52,6 +53,8 @@ class AccessController extends Controller
             'roles' => Role::query()
                 ->orderBy('name')
                 ->get(['id', 'name']),
+            'allowedRoleIdsByFeature' => collect($features)->filter(fn (array $feature) => isset($feature['roles_setting']))
+                ->map(fn (array $feature) => ProjectSetting::featureRoleIds($feature['roles_setting'])),
             'users' => User::query()
                 ->with('role')
                 ->orderBy('name')
@@ -68,10 +71,10 @@ class AccessController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $featureKeys = array_keys($this->managedFeatures());
+        $features = $this->managedFeatures();
 
         $data = $request->validate([
-            'feature_key' => ['required', 'string', Rule::in($featureKeys)],
+            'feature_key' => ['required', 'string', Rule::in(array_keys($features))],
             'user_ids' => ['required', 'array', 'min:1'],
             'user_ids.*' => ['integer', 'distinct', Rule::exists('users', 'id')->whereNull('deleted_at')],
         ]);
@@ -95,7 +98,7 @@ class AccessController extends Controller
             ->with('role')
             ->whereIn('id', $userIds->all())
             ->get()
-            ->reject(fn (User $user): bool => $user->isSystemAdmin())
+            ->reject(fn (User $user): bool => ! isset($features[$data['feature_key']]['roles_setting']) && $user->isSystemAdmin())
             ->pluck('id')
             ->map(fn ($userId): int => (int) $userId)
             ->values();
@@ -131,6 +134,27 @@ class AccessController extends Controller
             ->with('success', 'Access removed.');
     }
 
+    public function updateRoles(Request $request, string $feature): RedirectResponse
+    {
+        $setting = $this->managedFeatures()[$feature]['roles_setting'] ?? null;
+        abort_unless($setting, 404);
+
+        $data = $request->validate([
+            'save_roles' => ['required', 'accepted'],
+            'role_ids' => ['sometimes', 'array'],
+            'role_ids.*' => ['integer', 'distinct', Rule::exists('roles', 'id')],
+        ]);
+        $roleIds = array_map('intval', array_values($data['role_ids'] ?? []));
+        sort($roleIds);
+        ProjectSetting::query()->upsert([
+            ['key' => $setting, 'value' => json_encode(['role_ids' => $roleIds], JSON_THROW_ON_ERROR)],
+        ], ['key'], ['value']);
+
+        return redirect()->route('admin.access.index')
+            ->with('active_access_feature', $feature)
+            ->with('success', 'Allowed roles saved.');
+    }
+
     private function managedFeatures(): array
     {
         $features = collect(config('features', []))
@@ -141,6 +165,7 @@ class AccessController extends Controller
                     'label' => $definition['label'] ?? Str::headline($key),
                     'group' => $definition['group'] ?? 'Other',
                     'dom_id' => 'access-feature-'.Str::slug(str_replace('.', '-', $key)),
+                    'roles_setting' => $definition['roles_setting'] ?? null,
                 ];
             })
             ->all();

@@ -44,14 +44,14 @@ class ManualPartsEffCodeTest extends TestCase
                 'part_number' => 'PN-100',
                 'name' => 'Manual Part With Eff',
                 'units_assy' => '2',
-                'eff_code' => 'EFF-A',
+                'eff_code' => 'L',
                 'np' => true,
                 'redirect' => route('manuals.show', ['manual' => $manual, 'tab' => 'parts']),
             ]);
 
         $createResponse->assertOk();
         $component = Component::query()->where('manual_id', $manual->id)->where('part_number', 'PN-100')->firstOrFail();
-        $this->assertSame('EFF-A', $component->eff_code);
+        $this->assertSame('L', $component->eff_code);
         $this->assertTrue((bool) $component->np);
 
         $updateResponse = $this
@@ -62,14 +62,14 @@ class ManualPartsEffCodeTest extends TestCase
                 'part_number' => 'PN-100',
                 'name' => 'Manual Part With Eff',
                 'units_assy' => '2',
-                'eff_code' => 'EFF-B',
+                'eff_code' => 'R',
                 'np' => true,
                 'redirect' => route('manuals.show', ['manual' => $manual, 'tab' => 'parts']),
             ]);
 
         $updateResponse->assertOk();
         $component->refresh();
-        $this->assertSame('EFF-B', $component->eff_code);
+        $this->assertSame('R', $component->eff_code);
         $this->assertTrue((bool) $component->np);
 
         $showResponse = $this->actingAs($admin)->get(route('manuals.show', ['manual' => $manual, 'tab' => 'parts']));
@@ -77,8 +77,11 @@ class ManualPartsEffCodeTest extends TestCase
         $showResponse->assertOk();
         $html = $showResponse->getContent();
         $this->assertStringContainsString('EFF Code', $html);
-        $this->assertStringContainsString('EFF-B', $html);
-        $this->assertMatchesRegularExpression('/<th[^>]*title="Kit"[^>]*>Kit<\/th>\s*<th[^>]*title="NP"[^>]*>NP<\/th>\s*<th[^>]*title="Kit E"[^>]*>Kit_E<\/th>/s', $html);
+        $this->assertStringContainsString('data-eff-code="R"', $html);
+        $document = new \DOMDocument();
+        $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $headers = (new \DOMXPath($document))->query('//thead//button[contains(@class,"manual-flag-lock-button")]/span');
+        $this->assertSame(['KIT', 'NP', 'Kit_E'], array_map(fn (\DOMNode $node) => trim($node->textContent), iterator_to_array($headers)));
         $this->assertStringContainsString('data-field="np"', $html);
 
         $jsonResponse = $this->actingAs($admin)->getJson(route('components.showJson', $component));

@@ -134,10 +134,47 @@
         margin-top: 5px;
     }
     .pdf-upload-actions {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        align-items: stretch;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        align-items: center;
+        gap: 8px 12px;
+    }
+    .pdf-upload-category {
+        min-width: 0;
+    }
+    .pdf-upload-category .form-select {
+        max-width: 14rem;
+        font-size: 12px;
+    }
+    .pdf-upload-current {
+        grid-column: 2;
+        color: #f5fbfc;
+        text-align: center;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+    .pdf-upload-actions #clearPdfFileBtn {
+        grid-column: 3;
+        justify-self: end;
+    }
+    .pdf-document-filter .form-select {
+        width: auto;
+        min-width: 0;
+        max-width: min(100%, 22rem);
+        font-size: 12px;
+    }
+    @media (max-width: 575.98px) {
+        .pdf-upload-actions {
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+        .pdf-upload-current {
+            grid-column: 1 / -1;
+            grid-row: 2;
+        }
+        .pdf-upload-actions #clearPdfFileBtn {
+            grid-column: 2;
+            grid-row: 1;
+        }
     }
     .pdf-library-list {
         display: grid;
@@ -216,24 +253,41 @@
 </style>
 
 {{-- PDF Library Modal (same as show) --}}
+@php
+    $documentCategories = \App\Models\DocumentCategory::libraryCategories(true);
+    $uploadCategories = $documentCategories->reject(fn ($category) => $category->trashed());
+    $uploadCategoryScope = 'workorders.documents';
+    $uploadCategoryKey = 'upload_category';
+    $savedUploadCategory = \App\Models\UserUiSetting::query()
+        ->where('user_id', auth()->id())
+        ->where('scope', $uploadCategoryScope)
+        ->where('key', $uploadCategoryKey)
+        ->first()?->value;
+    $selectedUploadCategory = $uploadCategories->first(fn ($category) => $category->key === $savedUploadCategory)
+        ?? $uploadCategories->firstWhere('key', 'general');
+@endphp
 <div class="modal fade pdf-library-modal" id="pdfModal" tabindex="-1" aria-labelledby="pdfModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
                 <h6 class="modal-title text-info" id="pdfModalLabel">Documents - Workorder W<span id="pdfModalWorkorderNumber"></span></h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div id="pdfDocumentPane">
                 <div id="pdfUploadForm" class="pdf-upload-panel mb-4" data-no-spinner>
                     <div class="pdf-upload-grid">
-                        <div class="pdf-upload-actions d-flex flex-wrap align-items-center gap-2">
-                            <label class="form-label mb-0" for="pdfUploadCategory">Upload category:</label>
-                            <select id="pdfUploadCategory" class="form-select form-select-sm" style="width:auto;font-size:12px" title="Document category">
-                                @foreach(\App\Models\DocumentCategory::libraryCategories() as $category)
-                                    <option value="{{ $category->key }}" @selected($category->key === 'general')>{{ $category->name }}</option>
-                                @endforeach
-                            </select>
+                        <div class="pdf-upload-actions">
+                            <div class="pdf-upload-category">
+                                <label class="form-label mb-1" for="pdfUploadCategory">Upload category:</label>
+                                <select id="pdfUploadCategory" class="form-select form-select-sm"
+                                        data-settings-scope="{{ $uploadCategoryScope }}" data-settings-key="{{ $uploadCategoryKey }}">
+                                    @foreach($uploadCategories as $category)
+                                        <option value="{{ $category->key }}" @selected($category->key === $selectedUploadCategory?->key)>{{ $category->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="pdf-upload-current" id="pdfUploadCategoryName" aria-hidden="true">{{ $selectedUploadCategory?->name }}</div>
                             <button class="btn btn-outline-secondary d-none" type="button" id="clearPdfFileBtn">Cancel upload</button>
                         </div>
                         <div>
@@ -257,17 +311,13 @@
 
                     </div>
                 </div>
-                <div class="d-flex align-items-center gap-2 mb-2 ms-1">
+                <div class="pdf-document-filter d-flex flex-wrap align-items-center gap-2 mb-2 ms-1">
                     <label class="form-label mb-0" for="pdfCategoryFilter" style="font-size:12px">Show documents:</label>
-                    <select id="pdfCategoryFilter" class="form-select form-select-sm" style="width:auto;font-size:12px">
-                        <option value="uploaded" selected>Uploaded only</option>
-                        <option value="all">All documents</option>
-                        @foreach(\App\Models\DocumentCategory::withTrashed()->orderBy('name')->get() as $category)
+                    <select id="pdfCategoryFilter" class="form-select form-select-sm">
+                        <option value="all" selected>All documents</option>
+                        @foreach($documentCategories as $category)
                             <option value="{{ $category->key }}">{{ $category->name }}{{ $category->trashed() ? ' (removed)' : '' }}</option>
                         @endforeach
-                        <option value="ec_draft">EC Draft (generated)</option>
-                        <option value="fc">F&amp;C (generated)</option>
-                        <option value="machining">Machining (generated)</option>
                     </select>
                 </div>
                 @if(auth()->user()?->isSystemAdmin())
@@ -571,7 +621,10 @@
     <div class="modal-dialog" style="max-width: calc(100vw - 16px); width: 99vw; height: 90vh;">
         <div class="modal-content bg-gradient" style="height: 90vh;">
             <div class="modal-header">
-                <h6 class="modal-title text-info" id="editBushingModalLabel">{{ __('Update Bushings List') }}</h6>
+                <div class="d-flex flex-column gap-1 bushing-modal-heading">
+                    <h6 class="modal-title text-info" id="editBushingModalLabel">{{ __('Update Bushings List') }}</h6>
+                    <small>@include('shared.manual-reference', ['referenceManual' => $current_wo->unit->manuals])</small>
+                </div>
                 <div class="ms-3 flex-grow-1 d-flex gap-2 align-items-center" id="editBushingModalActions" style="display: none !important;">
                     <button type="button" class="btn btn-success btn-sm" id="editBushingModalSubmitBtn">
                         <i class="fas fa-save"></i> {{ __('Save Bushing Data') }}
@@ -583,7 +636,7 @@
                 </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body p-0 overflow-hidden" id="editBushingModalBody" style="height: calc(90vh - 60px);">
+            <div class="modal-body p-0 overflow-hidden" id="editBushingModalBody" style="flex: 1 1 0; min-height: 0;">
                 <div class="text-center py-5 text-muted">{{ __('Loading...') }}</div>
             </div>
         </div>
@@ -591,19 +644,7 @@
 </div>
 
 {{-- Add Processes Modal (iframe) - processes.create from Update Bushings List --}}
-<div class="modal fade" id="addProcessesModal" tabindex="-1" aria-labelledby="addProcessesModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered" style="max-width: 760px; width: 96%; height: min(720px, 90vh);">
-        <div class="modal-content bg-gradient" style="height: 100%; max-height: 720px;">
-            <div class="modal-header">
-                <h6 class="modal-title text-info" id="addProcessesModalLabel">{{ __('Add Processes') }}</h6>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body p-0 overflow-hidden flex-grow-1" style="min-height: 0;">
-                <iframe id="addProcessesIframe" src="about:blank" style="width: 100%; height: 100%; border: none;"></iframe>
-            </div>
-        </div>
-    </div>
-</div>
+@include('admin.wo_bushings.partials.process-editor-modal')
 
 {{-- Add Part Modal (iframe) - components.create from Update Bushings List --}}
 <div class="modal fade" id="addPartModal" tabindex="-1" aria-labelledby="addPartModalLabel" aria-hidden="true">

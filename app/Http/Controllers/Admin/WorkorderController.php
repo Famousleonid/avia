@@ -9,6 +9,7 @@ use App\Models\Main;
 use App\Models\Manual;
 use App\Models\Tdr;
 use App\Models\Unit;
+use App\Models\EcRegisterEntry;
 use App\Models\ProcessName;
 use App\Models\User;
 use App\Models\UserUiSetting;
@@ -141,6 +142,7 @@ class WorkorderController extends Controller
             'approve_name'   => 'Approved by',
             'description'    => 'Description',
             'serial_number'  => 'Serial number',
+            'sales_invoice_paid_at' => 'Invoice Paid',
             'shipping_shipment_at'        => 'Shipment',
             'shipping_freight_forwarder'  => 'Freight Forwarder',
             'shipping_awb_no'             => 'AWB No.',
@@ -159,7 +161,7 @@ class WorkorderController extends Controller
         $formatValue = function ($field, $value) use ($unitsMap, $customersMap, $instructionsMap, $usersMap) {
             if ($value === null) return null;
 
-            if ($field === 'shipping_shipment_at') {
+            if (in_array($field, ['shipping_shipment_at', 'sales_invoice_paid_at'], true)) {
                 return format_project_date($value) ?? $value;
             }
 
@@ -619,24 +621,11 @@ class WorkorderController extends Controller
                 break;
 
             case 'ec':
-                $ecProcessNameId = $this->getEcProcessNameId();
-
-                if ($ecProcessNameId) {
-                    $query->addSelect([
-                        'ec_sort' => TdrProcess::query()
-                            ->join('tdrs', 'tdrs.id', '=', 'tdr_processes.tdrs_id')
-                            ->selectRaw("
-                                CASE
-                                    WHEN MAX(CASE WHEN tdr_processes.date_finish IS NOT NULL THEN 1 ELSE 0 END) = 1 THEN 3
-                                    WHEN MAX(CASE WHEN tdr_processes.date_start IS NOT NULL THEN 1 ELSE 0 END) = 1 THEN 2
-                                    WHEN COUNT(*) > 0 THEN 1
-                                    ELSE 0
-                                END
-                            ")
-                            ->whereRaw('tdr_processes.process_names_id = ' . (int) $ecProcessNameId)
-                            ->whereColumn('tdrs.workorder_id', 'workorders.id'),
-                    ])->orderBy('ec_sort', $direction);
-                }
+                $query->addSelect([
+                    'ec_sort' => EcRegisterEntry::query()->visible()
+                        ->selectRaw('COALESCE(MAX('.EcRegisterEntry::DATE_STATE_RANK.'), 0)')
+                        ->whereColumn('workorder_id', 'workorders.id'),
+                ])->orderBy('ec_sort', $direction);
                 break;
 
             case 'number':
@@ -650,85 +639,19 @@ class WorkorderController extends Controller
 
     private function buildEcStatuses(Collection $workorders): array
     {
-        $ecStatuses = [];
-        $ecProcessNameId = $this->getEcProcessNameId();
-
-        if (!$ecProcessNameId || $workorders->isEmpty()) {
-            return $ecStatuses;
+        if ($workorders->isEmpty()) {
+            return [];
         }
 
-        $workorderIds = $workorders->pluck('id')->values()->all();
-
-        $ecRows = TdrProcess::query()
-            ->where('process_names_id', $ecProcessNameId)
-            ->whereHas('tdr', function (Builder $q) use ($workorderIds) {
-                $q->whereIn('workorder_id', $workorderIds);
-            })
-            ->with([
-                'tdr:id,workorder_id',
-                'updatedBy:id,name,selection_name_order',
-            ])
-            ->get();
-
-        foreach ($ecRows as $row) {
-            $woId = (int) ($row->tdr?->workorder_id ?? 0);
-            if ($woId <= 0) {
-                continue;
-            }
-
-            $current = $ecStatuses[$woId] ?? [
-                'state' => 'none',
-                'date_start' => null,
-                'date_finish' => null,
-                'date_start_user' => null,
-                'date_finish_user' => null,
-                'user_name' => null,
-            ];
-
-            $userName = $row->updatedBy?->selection_name;
-
-            if (!empty($row->date_finish)) {
-                $current['state'] = 'finished';
-                $current['date_finish'] = $current['date_finish'] ?? $row->date_finish;
-                $current['date_finish_user'] = $current['date_finish_user'] ?? $userName;
-
-                if (!empty($row->date_start)) {
-                    $current['date_start'] = $current['date_start'] ?? $row->date_start;
-                    $current['date_start_user'] = $current['date_start_user'] ?? $userName;
-                }
-            } elseif (!empty($row->date_start)) {
-                if ($current['state'] !== 'finished') {
-                    $current['state'] = 'started';
-                }
-                $current['date_start'] = $current['date_start'] ?? $row->date_start;
-                $current['date_start_user'] = $current['date_start_user'] ?? $userName;
-            } elseif ($current['state'] === 'none') {
-                $current['state'] = 'exists';
-                $current['user_name'] = $current['user_name'] ?? $userName;
-            }
-
-            $ecStatuses[$woId] = $current;
-        }
-
-        foreach ($ecStatuses as $woId => $state) {
-            $ecStatuses[$woId] = [
-                'state' => $state['state'] ?? 'none',
-                'date_start' => $state['date_start'] ?? null,
-                'date_finish' => $state['date_finish'] ?? null,
-                'date_start_user' => $state['date_start_user'] ?? null,
-                'date_finish_user' => $state['date_finish_user'] ?? null,
-                'user_name' => $state['user_name'] ?? null,
-            ];
-        }
-
-        return $ecStatuses;
-    }
-
-    private function getEcProcessNameId(): ?int
-    {
-        $ecProcessNameId = ProcessName::query()->whereIdentityName('EC')->value('id');
-
-        return $ecProcessNameId ? (int) $ecProcessNameId : null;
+        return EcRegisterEntry::query()->visible()->whereIn('workorder_id', $workorders->pluck('id'))
+            ->inDateStatusOrder()->get(['id', 'workorder_id', 'sent_on', 'issue_date'])
+            ->unique('workorder_id')->mapWithKeys(fn (EcRegisterEntry $entry) => [
+                $entry->workorder_id => [
+                    'state' => $entry->issue_date ? 'finished' : ($entry->sent_on ? 'started' : 'exists'),
+                    'sent_on' => $entry->sent_on,
+                    'issue_date' => $entry->issue_date,
+                ],
+            ])->all();
     }
 
     public function create()
@@ -1285,6 +1208,7 @@ class WorkorderController extends Controller
             }
 
             $collections = array_keys($groups);
+            $checkSource = request()->boolean('check_source');
             $media = [];
 
             foreach ($collections as $col) {
@@ -1292,9 +1216,10 @@ class WorkorderController extends Controller
                 $media[$col] = $workorder
                     ->getMedia($col)
                     ->filter(fn($m) => $m->mime_type && Str::startsWith($m->mime_type, 'image/'))
-                    ->map(function ($m) use ($workorder, $col) {
+                    ->map(function ($m) use ($workorder, $col, $checkSource) {
                         return [
                             'id'    => $m->id,
+                            ...($checkSource ? ['available' => is_file($m->getPath()) && is_readable($m->getPath())] : []),
                             'uploaded_date' => $m->created_at ? strtolower($m->created_at->format('d M Y')) : null,
                             'thumb' => route('image.show.thumb', [
                                 'mediaId'   => $m->id,
@@ -1450,6 +1375,7 @@ class WorkorderController extends Controller
                     'display_date' => format_project_date($media->created_at),
                     'kind' => $kind,
                     'kind_label' => $label,
+                    'read_only' => $source === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE,
                     // generated documents (EC drawings / F&C / Machining) — hidden unless "Show generated"
                     'is_generated' => $generated,
                     'gen_type' => $generated ? $genBySource[$source]['label'] : null,
@@ -1465,12 +1391,41 @@ class WorkorderController extends Controller
                 ];
             })->values()->toArray();
 
+            $documentCategories = $uploadCategories->map(fn ($category) => [
+                'key' => $category->key,
+                'name' => $category->name.($category->trashed() ? ' (removed)' : ''),
+            ]);
+
+            if (auth()->user()->can('workorders.view', $workorder)) {
+                $documentCategories->prepend(['key' => 'scans', 'name' => 'Scans']);
+                $scans = $workorder->scanDocuments()->latest()->orderByDesc('id')->get()->map(function ($media) use ($workorder) {
+                    $routeParameters = ['workorder' => $workorder, 'mediaId' => $media->id];
+
+                    return [
+                        'id' => $media->id,
+                        'name' => $media->name,
+                        'file_name' => $media->getCustomProperty('original_name', $media->file_name),
+                        'size' => $media->size,
+                        'mime_type' => $media->mime_type,
+                        'created_at' => $media->created_at->format('Y-m-d H:i:s'),
+                        'display_date' => format_project_date($media->created_at),
+                        'kind' => 'scans',
+                        'kind_label' => 'Scans',
+                        'read_only' => true,
+                        'is_generated' => false,
+                        'url' => route('workorders.scans.show', $routeParameters),
+                        'download_url' => route('workorders.scans.show', $routeParameters + ['download' => 1]),
+                    ];
+                });
+                $pdfs = array_merge($scans->all(), $pdfs);
+            }
+
             return response()->json([
                 'success' => true,
                 'pdfs' => $pdfs,
                 'count' => count($pdfs),
                 'upload_categories' => $uploadCategories->filter(fn ($category) => ! $category->trashed())->values()->map->only(['key', 'name']),
-                'document_categories' => $uploadCategories->map(fn ($category) => ['key' => $category->key, 'name' => $category->name.($category->trashed() ? ' (removed)' : '')]),
+                'document_categories' => $documentCategories,
             ]);
         } catch (\Throwable $e) {
             Log::error("PDF list failed for workorder $id: {$e->getMessage()}");

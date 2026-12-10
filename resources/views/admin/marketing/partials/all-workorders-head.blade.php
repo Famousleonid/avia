@@ -14,6 +14,7 @@
         <th scope="col" data-wo-column="approval_date" style="width: 128px" class="marketing-approval-heading">Date of Approval</th>
         <th scope="col" data-wo-column="invoice" style="width: 112px">Invoiced</th>
         <th scope="col" data-wo-column="invoice_date" style="width: 132px">Invoice Date</th>
+        <th scope="col" data-wo-column="invoice_paid" style="width: 132px">Invoice Paid</th>
         <th scope="col" data-wo-column="ro" style="width: 136px">Customer PO</th>
         <th scope="col" data-wo-column="stage" style="width: 144px">Work Stage</th>
         <th scope="col" data-wo-column="stage_date" style="width: 142px" class="marketing-stage-heading">Stage Date Entered</th>
@@ -54,6 +55,7 @@
         @include('admin.marketing.partials.workorder-date-filter', ['field' => 'approval_date', 'label' => 'Date of Approval'])
         <th><input type="search" data-workorder-filter="invoice" placeholder="Amount" aria-label="Invoiced amount filter"></th>
         @include('admin.marketing.partials.workorder-date-filter', ['field' => 'invoice_date', 'label' => 'Invoice Date'])
+        @include('admin.marketing.partials.workorder-date-filter', ['field' => 'invoice_paid', 'label' => 'Invoice Paid'])
         <th><input type="search" data-workorder-filter="ro" placeholder="Customer PO" aria-label="Customer PO filter"></th>
         <th>
             <button id="marketingAllWoStageFilter" class="form-select form-select-sm text-start marketing-workorder-choice-select" type="button"

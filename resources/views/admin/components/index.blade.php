@@ -639,7 +639,7 @@
 
                         <div class="col-md-6">
                             <label for="drawer_eff_code" class="form-label">{{ __('EFF Code') }}</label>
-                            <input id="drawer_eff_code" type="text" class="form-control" name="eff_code">
+                            <input id="drawer_eff_code" type="text" class="form-control" name="eff_code" pattern="[LR]" title="L or R. Leave blank for both sides.">
                         </div>
 
                         <div class="col-md-6">
@@ -762,7 +762,7 @@
 
                         <div class="col-md-6">
                             <label for="edit_drawer_eff_code" class="form-label">{{ __('EFF Code') }}</label>
-                            <input id="edit_drawer_eff_code" type="text" class="form-control" name="eff_code">
+                            <input id="edit_drawer_eff_code" type="text" class="form-control" name="eff_code" pattern="[LR]" title="L or R. Leave blank for both sides.">
                         </div>
 
                         <div class="col-md-6">
@@ -958,6 +958,7 @@
         @endsection
 
 @section('scripts')
+            <script src="{{ asset('js/components/eff-code-inline.js') }}?v={{ hash_file('sha256', public_path('js/components/eff-code-inline.js')) }}" defer></script>
 
             <script>
                 (() => {

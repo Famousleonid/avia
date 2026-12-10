@@ -11,6 +11,91 @@ class BushingAdditionalQuantityTest extends TestCase
 {
     use BuildsDomainData, DatabaseTransactions;
 
+    /** @dataProvider startedBatchRoutes */
+    public function test_only_system_admin_can_append_to_a_batch_without_changing_its_history(?int $routeNumber): void
+    {
+        $systemAdmin = $this->createUserWithRole('Admin');
+        $admin = $this->createUserWithRole('Admin', ['is_admin' => false]);
+        $wo = $this->createWorkorder(['user_id' => $systemAdmin->id]);
+        $manualId = $wo->unit->manual_id;
+        $part = Component::create(['manual_id' => $manualId, 'ipl_num' => '2-175',
+            'bush_ipl_num' => '2-175', 'part_number' => '8806-11', 'name' => 'Bushing', 'is_bush' => true, 'units_assy' => 2]);
+        $ndt = Process::create(['process_names_id' => ProcessName::whereIdentityName('NDT-4')->firstOrFail()->id,
+            'process' => 'Original NDT specification']);
+        $passivation = Process::create(['process_names_id' => ProcessName::whereIdentityName('Passivation')->firstOrFail()->id,
+            'process' => 'Passivation specification for the manual']);
+        $unlinked = Process::create(['process_names_id' => $passivation->process_names_id, 'process' => 'Other manual specification']);
+        $ndt->manuals()->attach($manualId);
+        $bushing = WoBushing::create(['workorder_id' => $wo->id]);
+        $sync = app(WoBushingRelationalSync::class);
+        $sync->syncFromGroupBushings($bushing, ['2-175' => ['items' => [$part->id => [
+            'selected' => 1, 'qty' => 2, 'need_processes' => 1, 'ndt' => [$ndt->id],
+        ]]]]);
+        $line = $bushing->lines()->firstOrFail();
+        $source = $line->processes()->firstOrFail();
+        $batch = $source->batch;
+        $vendor = \App\Models\Vendor::create(['name' => 'Original vendor']);
+        $batch->update(['repair_order' => 'R9776', 'date_start' => '2026-12-01', 'date_finish' => '2026-12-03',
+            'date_promise' => '2026-12-04', 'vendor_id' => $vendor->id, 'route_number' => $routeNumber,
+            'route_label' => $routeNumber ? 'B4.1' : null, 'legacy_number' => $routeNumber ? null : 4,
+            'manual_partition' => (bool) $routeNumber]);
+        $original = [$line->fresh()->getAttributes(), $source->fresh()->getAttributes(), $batch->fresh()->getAttributes()];
+        $url = route('wo_bushings.batches.append-process', $bushing);
+        $edit = route('wo_bushings.edit', ['wo_bushing' => $bushing->id, 'fragment' => 1]);
+        $payload = ['draft_token' => $sync->editState($bushing)['token'], 'line_id' => $line->id,
+            'source_process_id' => $source->id, 'process_id' => $passivation->id];
+        $authenticate = function ($user): void {
+            $this->actingAs($user)->withSession(['auth.version' => (int) $user->auth_version,
+                'password_hash_web' => $user->getAuthPassword()])->withHeaders(['X-Requested-With' => 'XMLHttpRequest']);
+        };
+
+        $authenticate($admin);
+        $this->postJson($url, $payload)->assertForbidden();
+        $authenticate($systemAdmin);
+        $this->get($edit)->assertOk()->assertSee('Add process to batch')->assertSee('R9776');
+        $this->postJson($url, $payload)->assertUnprocessable();
+        $context = ['manual_id' => $manualId, 'workorder_id' => $wo->id, 'context' => 'bushing'];
+        $this->get(route('processes.create', $context + ['process_name_id' => $passivation->process_names_id, 'modal' => 1]))
+            ->assertOk()->assertSee('value="'.$passivation->process_names_id.'" selected>', false);
+        $created = $this->postJson(route('processes.store'), $context + [
+            'process_names_id' => $passivation->process_names_id, 'process' => 'Approved Passivation test specification',
+        ])->assertOk()->assertJsonPath('success', true)->json('process.id');
+        $passivation = Process::findOrFail($created);
+        $payload['process_id'] = $passivation->id;
+        $this->assertSame(1, $line->processes()->count());
+        $this->postJson($url, array_replace($payload, ['source_process_id' => $source->id + 1]))->assertUnprocessable();
+        $this->postJson($url, array_replace($payload, ['process_id' => $unlinked->id]))->assertUnprocessable();
+        $this->postJson($url, array_replace($payload, ['process_id' => $ndt->id]))->assertUnprocessable();
+        $result = $this->postJson($url, $payload)->assertOk()->assertJsonPath('column', 'passivation');
+        $this->postJson($url, $payload)->assertUnprocessable();
+        $payload['draft_token'] = $result->json('draft_token');
+        $this->postJson($url, $payload)->assertUnprocessable();
+
+        $new = $line->processes()->where('process_id', $passivation->id)->sole();
+        $this->assertSame(2, $new->qty);
+        $this->assertSame(1, $bushing->lines()->count());
+        $this->assertSame(2, (int) $bushing->lines()->sum('qty'));
+        $this->assertSame($batch->id, (int) $new->batch->supplements_batch_id);
+        $this->assertEquals($routeNumber, $new->batch->route_number);
+        $this->assertSame($routeNumber ? 'B4.1' : 'B4', $new->batch->route_label);
+        foreach (['repair_order', 'vendor_id', 'date_start', 'date_finish', 'date_promise'] as $field) {
+            $this->assertNull($new->batch->{$field});
+            $this->assertNull($new->{$field});
+        }
+        $this->assertSame($original, [$line->fresh()->getAttributes(), $source->fresh()->getAttributes(), $batch->fresh()->getAttributes()]);
+        $groups = app(BushingSpecProcessGroups::class)->build($wo);
+        $this->assertCount(1, $groups);
+        $this->assertSame(2, $groups[0]['total_qty']);
+        $this->assertContains('Passivation', $groups[0]['processes']);
+        $this->assertSame('R9776', $groups[0]['repair_orders']['NDT']);
+        $this->assertSame('', $groups[0]['repair_orders']['Passivation']);
+    }
+
+    public static function startedBatchRoutes(): array
+    {
+        return ['numbered route' => [4], 'legacy route' => [null]];
+    }
+
     public function test_ndt_options_collapse_formatting_duplicates_but_keep_saved_id_and_distinct_specs(): void
     {
         $name = new ProcessName(['name' => 'NDT-1']);

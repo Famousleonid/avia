@@ -55,7 +55,7 @@
             cache[scope][key] = value;
 
             try {
-                await fetch(storeUrl, {
+                const response = await fetch(storeUrl, {
                     method: 'POST',
                     keepalive: Boolean(options.keepalive),
                     spinner: options.spinner,
@@ -67,8 +67,10 @@
                     },
                     body: JSON.stringify({ scope, key, value }),
                 });
+                return response.ok && !response.redirected;
             } catch (error) {
                 console.error('Failed to save user UI setting', error);
+                return false;
             }
         }
 

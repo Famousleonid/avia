@@ -303,7 +303,7 @@ class ComponentController extends Controller
             'bush_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
             'kit_prl_choice_group' => 'prohibited',
             'units_assy' => 'nullable|string|max:100',
-            'eff_code' => 'nullable|string|max:100',
+            'eff_code' => 'nullable|string|in:L,R',
             'assemblies' => 'nullable|array',
             'assemblies.*.assy_part_number' => 'nullable|string|max:100',
             'assemblies.*.assy_ipl_num' => 'nullable|string|max:50',
@@ -408,7 +408,7 @@ class ComponentController extends Controller
             'ipl_num' => 'nullable|string|max:20',
             'assy_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
             'bush_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
-            'eff_code' => 'nullable|string|max:100',
+            'eff_code' => 'nullable|string|in:L,R',
             'units_assy' => 'nullable|string|max:100',
             'img' => 'nullable|file|image|max:15360',
             'assy_img' => 'nullable|file|image|max:15360',
@@ -521,7 +521,7 @@ class ComponentController extends Controller
             'bush_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
             'kit_prl_choice_group' => 'prohibited',
             'units_assy' => 'nullable|string|max:100',
-            'eff_code' => 'nullable|string|max:100',
+            'eff_code' => 'nullable|string|in:L,R',
             'img' => 'nullable|file|image|max:15360',
             'assy_img' => 'nullable|file|image|max:15360',
             'assemblies' => 'nullable|array',
@@ -619,6 +619,43 @@ class ComponentController extends Controller
 
     }
 
+    public function updateEffCode(Request $request, Component $component)
+    {
+        if ($deny = $this->denyIfComponentPartsLocked($request, $component)) {
+            return $deny;
+        }
+
+        $user = $request->user();
+        $manualId = (int) $component->manual_id;
+        abort_unless($user && ($user->roleIs('Admin')
+            || ! DB::table('manual_user_permissions')->where('manual_id', $manualId)->exists()
+            || $user->permittedManuals()->where('manuals.id', $manualId)->exists()), 403);
+
+        $validated = $request->validate([
+            'eff_code' => 'present|nullable|string|in:L,R',
+            'previous_eff_code' => 'present|nullable|string|max:100',
+        ]);
+
+        return DB::transaction(function () use ($component, $validated) {
+            $part = Component::whereKey($component->id)->lockForUpdate()->firstOrFail();
+            if (trim((string) $part->eff_code) !== trim((string) $validated['previous_eff_code'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('EFF Code was changed by another user. Review the current value and try again.'),
+                    'eff_code' => $part->eff_code,
+                ], 409);
+            }
+            $value = trim((string) $validated['eff_code']);
+            // Saving the model also synchronizes STD EFF and invalidates affected WO snapshots.
+            $part->eff_code = $value !== '' ? $value : null;
+            if ($part->isDirty('eff_code')) {
+                $part->save();
+            }
+
+            return response()->json(['success' => true, 'eff_code' => $part->eff_code]);
+        });
+    }
+
     public function updateFlags(Request $request, Component $component)
     {
         if ($deny = $this->denyIfComponentPartsLocked($request, $component)) {
@@ -698,7 +735,7 @@ class ComponentController extends Controller
             'assy_part_number' => 'nullable|string|max:50',
             'name'             => 'required|string|max:250',
             'units_assy'       => 'nullable|string|max:100',
-            'eff_code'         => 'nullable|string|max:100',
+            'eff_code'         => 'nullable|string|in:L,R',
             'kit_prl_choice_group' => 'prohibited',
             'bush_ipl_num'     => 'nullable|string|max:50',
             'img'              => 'nullable|file|image|max:15360',
@@ -803,7 +840,7 @@ class ComponentController extends Controller
             'ipl_num'      => 'required|string|max:20',
             'assy_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
             'bush_ipl_num' => 'nullable|string|max:20|regex:/^\d+[A-Za-z]*-\d+(?:\s*[A-Za-z][A-Za-z0-9]*)?$/',
-            'eff_code'     => 'nullable|string|max:100',
+            'eff_code'     => 'nullable|string|in:L,R',
             'units_assy'   => 'nullable|string|max:100',
             'img'           => 'nullable|file|image|max:15360',
             'assy_img'      => 'nullable|file|image|max:15360',

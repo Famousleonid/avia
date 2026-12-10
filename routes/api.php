@@ -5,6 +5,9 @@ use App\Http\Controllers\Api\Android\AndroidApiController;
 use App\Http\Controllers\Api\ArchiveController;
 use App\Http\Controllers\Api\Mobile\MobileApiController;
 use App\Http\Controllers\Api\QuantumRoSyncController;
+use App\Http\Controllers\Api\ScanImportController;
+use App\Http\Controllers\Api\ScanReviewController;
+use App\Http\Middleware\EnsureScanImportToken;
 
 /*
 |--------------------------------------------------------------------------
@@ -26,7 +29,20 @@ Route::prefix('archive')
             ->name('archive.download');
         Route::post('/mark-synced', [ArchiveController::class, 'markSynced'])
             ->name('archive.mark-synced');
+        Route::get('/ec-register/form-120', [ArchiveController::class, 'ecForm120'])
+            ->name('archive.ec-form-120');
     });
+
+Route::post('/scan-imports', [ScanImportController::class, 'store'])
+    ->middleware(EnsureScanImportToken::class)
+    ->name('scan-imports.store');
+Route::post('/scan-imports/schedule', [ScanImportController::class, 'reportSchedule'])
+    ->middleware(EnsureScanImportToken::class)
+    ->name('scan-imports.schedule');
+
+Route::post('/scan-imports/reviews', [ScanReviewController::class, 'store'])
+    ->middleware(EnsureScanImportToken::class)
+    ->name('scan-imports.reviews.store');
 
 // Shared route map of the mobile clients. Registered twice: the iOS contour
 // (/api/mobile/*, MobileApiController — source of truth) and the Android
@@ -125,6 +141,7 @@ Route::prefix('android')->name('api.android.')
 Route::prefix('quantum')->name('api.quantum.')->group(function () {
     Route::post('/stock', [\App\Http\Controllers\Api\QuantumStockSyncController::class, 'store'])->name('stock.store');
     Route::post('/unit-history', [\App\Http\Controllers\Api\QuantumUnitHistorySyncController::class, 'store'])->name('unit-history.store');
+    Route::post('/kit-issues', [\App\Http\Controllers\Api\QuantumKitIssueSyncController::class, 'store'])->name('kit-issues.store');
     Route::get('/ro-sync/state', [QuantumRoSyncController::class, 'state'])->name('ro-sync.state');
     Route::post('/ro-sync', [QuantumRoSyncController::class, 'store'])->name('ro-sync.store');
 });

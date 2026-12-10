@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Workorder;
+use App\Services\EcForm120;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -12,6 +13,18 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ArchiveController extends Controller
 {
+    public function ecForm120(EcForm120 $form)
+    {
+        $template = config('archive.ec_form_120_template');
+        abort_unless(is_string($template) && is_readable($template), 503, 'Form #120 template is unavailable.');
+
+        return response($form->render($template), 200, [
+            'Content-Type' => 'application/vnd.ms-excel',
+            'Content-Disposition' => 'attachment; filename="Form # 120.xls"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function pendingMedia(Request $request): JsonResponse
     {
         $limit = (int) $request->query('limit', 100);

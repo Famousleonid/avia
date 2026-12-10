@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\Workorder;
 use App\Notifications\NewMessageNotification;
 use App\Services\MarketingWoFileActivity;
+use App\Services\SalesNotificationFeed;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,7 @@ class MarketingWoFileController extends Controller
         return response()->json($this->readWorkspacePayload($workorder));
     }
 
-    public function store(Request $request, Workorder $workorder): JsonResponse
+    public function store(Request $request, Workorder $workorder, SalesNotificationFeed $feed): JsonResponse
     {
         abort_if($workorder->is_draft, 404);
 
@@ -96,6 +97,8 @@ class MarketingWoFileController extends Controller
 
                 $createdFiles->push($marketingFile);
             }
+
+            DB::transaction(fn () => $createdFiles->each(fn ($file) => $feed->publishFile($workorder, $file)));
         } catch (\Throwable $exception) {
             foreach ($createdFiles as $createdFile) {
                 $createdFile->media?->delete();

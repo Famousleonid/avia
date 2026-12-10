@@ -39,3 +39,6 @@ public/app/*.apk
 /storage/framework/sf_proc_*.err*
 /storage/framework/sf_proc_*.out*
 /tmp/pdfs/
+
+# Reviewed private workbook print exports are deployed with resources, never committed.
+/resources/manual-print-forms/

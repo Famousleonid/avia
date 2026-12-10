@@ -57,7 +57,7 @@ class ScopeSharedAdminUiSettings
                 return;
             }
             $rows = DB::table('user_ui_settings')->where('user_id', $userId)
-                ->where('device_key', '')->where('scope', '!=', UserUiSetting::PASSWORD_SECURITY_SCOPE)
+                ->where('device_key', '')->whereNotIn('scope', UserUiSetting::ACCOUNT_SCOPES)
                 ->get(['user_id', 'scope', 'key', 'value', 'created_at', 'updated_at']);
             foreach ($rows->chunk(200) as $chunk) {
                 DB::table('user_ui_settings')->insert($chunk->map(fn ($row) =>

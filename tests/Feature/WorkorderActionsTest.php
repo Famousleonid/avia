@@ -951,83 +951,29 @@ class WorkorderActionsTest extends TestCase
         $this->assertSame($technician->id, $process->date_finish_user_id);
     }
 
-    public function test_exact_ec_process_dates_can_only_be_edited_by_manager_or_admin(): void
+    public function test_legacy_ec_dates_cannot_be_changed_from_the_workorder(): void
     {
-        $technician = $this->createUserWithRole('Technician');
-        $manager = $this->createUserWithRole('Manager');
-        $roleAdmin = $this->createUserWithRole('Admin', ['is_admin' => false]);
         $workorder = $this->createWorkorder();
-        $tdr = Tdr::query()->create([
-            'workorder_id' => $workorder->id,
-            'tdr_type' => Tdr::TYPE_COMPONENT_TDR,
-        ]);
-        $ecName = ProcessName::query()->firstOrCreate(
-            ['name' => 'EC'],
-            [
-                'process_sheet_name' => 'EC',
-                'form_number' => 'EC',
-                'show_in_process_picker' => true,
-            ]
-        );
-
-        $blockedEc = TdrProcess::query()->create([
+        $tdr = Tdr::query()->create(['workorder_id' => $workorder->id, 'tdr_type' => Tdr::TYPE_COMPONENT_TDR]);
+        $ecName = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'form_number' => 'EC']);
+        $process = TdrProcess::query()->create([
             'tdrs_id' => $tdr->id,
             'process_names_id' => $ecName->id,
-            'sort_order' => 1,
+            'date_start' => '2026-05-07',
         ]);
 
-        $this->actingAs($technician)
-            ->patchJson(route('tdrprocesses.updateDate', $blockedEc), [
-                'date_start' => '2026-05-09',
-                'date_finish' => '2026-05-08',
+        foreach (['Technician', 'Manager', 'Admin'] as $role) {
+            $user = $this->createUserWithRole($role);
+            $this->actingAs($user)->withSession([
+                'auth.version' => (int) $user->auth_version, 'password_hash_web' => $user->getAuthPassword(),
             ])
-            ->assertForbidden()
-            ->assertJsonPath('success', false);
+                ->patchJson(route('tdrprocesses.updateDate', $process), ['date_start' => '2026-05-09', 'date_finish' => '2026-05-10'])
+                ->assertUnprocessable()
+                ->assertJsonPath('message', 'Edit EC dates in the EC register.');
+        }
 
-        $blockedEc->refresh();
-
-        $this->assertNull($blockedEc->date_start);
-        $this->assertNull($blockedEc->date_finish);
-        $this->assertNull($blockedEc->repair_order);
-
-        $managerEc = TdrProcess::query()->create([
-            'tdrs_id' => $tdr->id,
-            'process_names_id' => $ecName->id,
-            'sort_order' => 2,
-        ]);
-
-        $this->actingAs($manager)
-            ->patchJson(route('tdrprocesses.updateDate', $managerEc), [
-                'date_start' => '2026-05-09',
-                'date_finish' => '2026-05-08',
-            ])
-            ->assertOk()
-            ->assertJsonPath('date_start', '2026-05-09')
-            ->assertJsonPath('date_finish', '2026-05-08')
-            ->assertJsonPath('repair_order', 'AT')
-            ->assertJsonPath('date_start_user', $manager->name)
-            ->assertJsonPath('date_finish_user', $manager->name);
-
-        $managerEc->refresh();
-
-        $this->assertSame($manager->id, $managerEc->date_start_user_id);
-        $this->assertSame($manager->id, $managerEc->date_finish_user_id);
-        $this->assertSame('AT', $managerEc->repair_order);
-
-        $adminEc = TdrProcess::query()->create([
-            'tdrs_id' => $tdr->id,
-            'process_names_id' => $ecName->id,
-            'sort_order' => 3,
-        ]);
-
-        $this->actingAs($roleAdmin)
-            ->patchJson(route('tdrprocesses.updateDate', $adminEc), [
-                'date_start' => '2026-05-10',
-            ])
-            ->assertOk()
-            ->assertJsonPath('date_start', '2026-05-10')
-            ->assertJsonPath('repair_order', 'AT')
-            ->assertJsonPath('date_start_user', $roleAdmin->name);
+        $this->assertSame('2026-05-07', $process->fresh()->date_start->toDateString());
+        $this->assertNull($process->fresh()->date_finish);
     }
 
     public function test_allowed_std_process_dates_can_be_edited_by_technician_and_write_text_user(): void

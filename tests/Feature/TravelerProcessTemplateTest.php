@@ -134,6 +134,76 @@ class TravelerProcessTemplateTest extends TestCase
             ->assertJsonPath('template.part_number', '2821-0222;'.$f['part']->part_number);
     }
 
+    public function test_template_merges_adjacent_machining_into_existing_row_and_preserves_traveler_boundary(): void
+    {
+        $f = $this->fixture();
+        $at = ProcessName::firstOrCreate(['name' => 'Machining (AT)'], ['process_sheet_name' => 'MACHINING', 'form_number' => 'QA']);
+        $ec = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'MACHINING', 'form_number' => 'QA']);
+        $f['process']->update(['process_names_id' => $ec->id]);
+        $oldSpec = Process::create(['process_names_id' => $at->id, 'process' => 'Saved AT spec']);
+        $existing = TdrProcess::create(['tdrs_id' => $f['tdr']->id, 'process_names_id' => $at->id,
+            'processes' => [$oldSpec->id], 'description' => 'Saved AT description',
+            'repair_order' => 'AT', 'date_finish' => '2026-12-01']);
+        $template = $this->createTemplate($f);
+        $this->postJson(route('tdr.traveler-template.apply', $f['tdr']), ['template_id' => $template['id'], 'revision' => 1])->assertOk();
+        $this->assertSame(3, TdrProcess::where('tdrs_id', $f['tdr']->id)->count());
+        $existing->refresh();
+        $this->assertSame($ec->id, $existing->process_names_id);
+        $this->assertSame([$oldSpec->id, $f['process']->id], $existing->processes);
+        $this->assertSame('Saved AT description', $existing->descriptionForSpecification($oldSpec->id));
+        $this->assertSame('AT', $existing->repair_order);
+        $this->assertSame('2026-12-01', $existing->date_finish->format('Y-m-d'));
+        $traveler = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('in_traveler', true)->sole();
+        $this->assertSame("Fig 6031\nPage 6128\nRepeat NDT Fig 6031", $traveler->descriptionForSpecification($f['process']->id));
+        $this->assertSame(1, $traveler->traveler_group);
+    }
+
+    public function test_template_repeated_internal_steps_coalesce_and_preview_matches_saved_rows(): void
+    {
+        foreach (['AT', 'EC'] as $kind) {
+            $f = $this->fixture();
+            $name = ProcessName::firstOrCreate(['name' => "Machining ($kind)"], ['process_sheet_name' => 'MACHINING']);
+            $f['process']->update(['process_names_id' => $name->id]);
+            $template = $this->createTemplate($f);
+            $preview = $this->get(route('manuals.traveler-templates.preview', [$f['manual'], $template['id']]))->assertOk();
+            $this->assertSame(0, TdrProcess::where('tdrs_id', $f['tdr']->id)->count());
+            $this->postJson(route('tdr.traveler-template.apply', $f['tdr']), ['template_id' => $template['id'], 'revision' => 1])->assertOk();
+            $rows = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('process_names_id', $name->id)->orderBy('sort_order')->get();
+            $this->assertCount(2, $rows);
+            $this->assertFalse($rows[0]->in_traveler);
+            $this->assertTrue($rows[1]->in_traveler);
+            $this->assertSame("Fig 6031\nPage 6128\nRepeat NDT Fig 6031", $rows[1]->descriptionForSpecification($f['process']->id));
+            $preview->assertSee('Standalone Fig 6031')->assertSee('Repeat NDT Fig 6031');
+        }
+    }
+
+    public function test_interleaved_template_preview_and_apply_merge_the_same_visible_traveler_run(): void
+    {
+        $f = $this->fixture();
+        $specs = [];
+        foreach (['AT', 'EC'] as $kind) {
+            $name = ProcessName::firstOrCreate(['name' => "Machining ($kind)"], ['process_sheet_name' => 'MACHINING']);
+            $spec = Process::create(['process_names_id' => $name->id, 'process' => "Template $kind spec"]);
+            ManualProcess::create(['manual_id' => $f['manual']->id, 'processes_id' => $spec->id]);
+            $specs[] = $spec;
+        }
+        $f['payload']['steps'] = [
+            ['process_id' => $specs[0]->id, 'traveler_group' => 1, 'description' => 'AT instruction'],
+            ['process_id' => $f['process']->id, 'traveler_group' => null, 'description' => 'Fig 6031'],
+            ['process_id' => $specs[1]->id, 'traveler_group' => 1, 'description' => 'EC instruction'],
+        ];
+        $template = $this->createTemplate($f);
+        $preview = $this->get(route('manuals.traveler-templates.preview', [$f['manual'], $template['id']]))->assertOk();
+        $previewRows = $preview->viewData('tdrProcesses');
+        $this->assertCount(2, $previewRows);
+        $this->assertSame([$specs[0]->id, $specs[1]->id], $previewRows[0]->processes);
+        $this->postJson(route('tdr.traveler-template.apply', $f['tdr']), ['template_id' => $template['id'], 'revision' => 1])->assertOk();
+        $traveler = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('in_traveler', true)->sole();
+        $this->assertSame($previewRows[0]->processes, $traveler->processes);
+        $this->assertSame($previewRows[0]->process_names_id, $traveler->process_names_id);
+        $this->assertSame($previewRows[0]->specification_descriptions, $traveler->specification_descriptions);
+    }
+
     private function createTemplate(array $f): array
     {
         $f['user']->permittedManuals()->attach($f['manual']);
@@ -480,15 +550,16 @@ class TravelerProcessTemplateTest extends TestCase
         $machining = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'Machining']);
         $ec = ProcessName::firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC']);
         $f['process']->update(['process_names_id' => $machining->id]);
+        $f['payload']['steps'] = [$f['payload']['steps'][0]];
         $template = $this->createTemplate($f);
         $existing = TdrProcess::create(['tdrs_id' => $f['tdr']->id, 'process_names_id' => $ec->id,
             'processes' => [], 'repair_order' => 'KEEP-RO', 'sort_order' => 1, 'standalone_ec_only' => false]);
         $before = $existing->fresh()->getAttributes();
         $this->postJson(route('tdr.traveler-template.apply', $f['tdr']), ['template_id' => $template['id'], 'revision' => 1])
-            ->assertOk()->assertJsonCount(4, 'process_ids');
+            ->assertOk()->assertJsonCount(2, 'process_ids');
         $this->assertSame($before, $existing->fresh()->getAttributes());
         $rows = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('process_names_id', $machining->id)->get();
-        $this->assertCount(3, $rows);
+        $this->assertCount(1, $rows);
         $this->assertTrue($rows->every(fn ($row) => (bool) $row->ec));
         $companion = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('id', '!=', $existing->id)->where('process_names_id', $ec->id)->sole();
         $this->assertNull($companion->repair_order);

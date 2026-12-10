@@ -20,6 +20,38 @@ class WoBushingSortingTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    public function test_linked_manual_bushings_are_visible_saveable_and_side_filtered(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $child = $this->createManual();
+        $other = $this->createManual();
+        $wo->unit->update(['eff_code' => 'L']);
+        $wo->unit->manual->update(['additional_manual_ids' => [$child->id]]);
+        $parts = [];
+        foreach ([[$wo->unit->manual_id, '', 'ROOT'], [$child->id, 'L', 'LINK-L'],
+            [$child->id, 'R', 'LINK-R'], [$other->id, '', 'OUTSIDE']] as [$manual, $eff, $pn]) {
+            $parts[$pn] = Component::create(['manual_id' => $manual, 'ipl_num' => $eff === 'R' ? '1-10A' : '1-10',
+                'part_number' => $pn, 'name' => 'BUSH', 'is_bush' => 1, 'eff_code' => $eff, 'units_assy' => 1]);
+        }
+        $process = $this->attachProcessToManual($child->id, 'Machining', 'Linked specification');
+        $this->actingAs($admin)->withHeaders(['X-Requested-With' => 'XMLHttpRequest']);
+        $response = $this->get(route('wo_bushings.partial', $wo))->assertOk();
+        $response->assertSee('ROOT')->assertSee('LINK-L')->assertDontSee('LINK-R')->assertDontSee('OUTSIDE');
+        $this->assertCount(2, $response->viewData('bushings'));
+        $this->assertTrue($response->viewData('machiningProcesses')->contains('id', $process->id));
+        $bushing = WoBushing::create(['workorder_id' => $wo->id]);
+        $code = \App\Models\Code::firstOrCreate(['name' => 'Worn'], ['code' => 'K']);
+        $payload = fn ($part) => ['group_bushings' => ['linked' => ['items' => [
+            $part->id => ['selected' => '1', 'qty' => 1, 'need_processes' => '0', 'codes_id' => $code->id],
+        ]]]];
+        $this->putJson(route('wo_bushings.update', $bushing), $payload($parts['LINK-L']))->assertOk();
+        $edit = $this->get(route('wo_bushings.edit', $bushing))->assertOk();
+        $this->assertCount(0, $edit->viewData('retainedManualLines'));
+        $this->putJson(route('wo_bushings.update', $bushing), $payload($parts['LINK-R']))->assertStatus(422);
+        $this->putJson(route('wo_bushings.update', $bushing), $payload($parts['OUTSIDE']))->assertStatus(422);
+    }
+
     public function test_group_members_without_flags_are_available_and_share_original_quantity(): void
     {
         $admin = $this->createUserWithRole('Admin');

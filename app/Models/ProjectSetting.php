@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Model;
 class ProjectSetting extends Model
 {
     public const PRINT_FORMS_QR_ENABLED = 'print_forms.qr_enabled';
+    public const SCAN_FOLDER_SCHEDULE = 'scan_folder.schedule';
     public const MARKETING_WO_ESTIMATE_EMAIL = 'marketing.wo_estimate_email';
+    public const MARKETING_WO_ESTIMATE_OPEN_REMINDER = 'marketing.wo_estimate_open_reminder';
     public const WO_ESTIMATE_EMAIL_SUBJECT = 'WO Waiting Approval reminder after {repeat_every_days} days: {workorder_no} / {customer_name}';
     public const WO_ESTIMATE_EMAIL_DETAILS = <<<'TEMPLATE'
 | Customer | {customer_name}
@@ -29,6 +31,19 @@ class ProjectSetting extends Model
 [Open workorder]({workorder_url}) | [Open marketing customer]({customer_url})
 TEMPLATE;
     public const WO_ESTIMATE_EMAIL_BODY = "This WO is still Waiting Approval after its WO Estimate Date.\n\n".self::WO_ESTIMATE_EMAIL_DETAILS;
+    public const WO_ESTIMATE_OPEN_REMINDER_SUBJECT = 'WO estimate still pending after {days} days: {workorder_no}';
+    public const WO_ESTIMATE_OPEN_REMINDER_BODY = <<<'TEMPLATE'
+This workorder has been open for at least {days} calendar days. Please complete any remaining preparation and send the estimate.
+
+| Customer | {customer_name}
+| WO # | {workorder_no}
+| Open Date | {open_date}
+| WO Estimate Date | {wo_estimate_date}
+| WO Estimate | {wo_estimate_amount}
+| WO Estimate Sent Date | {estimate_sent_date}
+
+[Open workorder]({workorder_url}) | [Open marketing customer]({customer_url})
+TEMPLATE;
 
     protected $fillable = [
         'key',
@@ -73,14 +88,25 @@ TEMPLATE;
         return is_array($setting?->value) ? $setting->value : $default;
     }
 
+    /** @return list<int> */
+    public static function featureRoleIds(string $key): array
+    {
+        $roleIds = self::valueFor($key)['role_ids'] ?? [];
+
+        return is_array($roleIds) ? array_values(array_map('intval', $roleIds)) : [];
+    }
+
     /**
      * @return list<string>
      */
     public static function marketingWoEstimateEmailRecipients(): array
     {
-        $value = self::valueFor(self::MARKETING_WO_ESTIMATE_EMAIL);
-        $emails = data_get($value, 'emails', []);
+        return self::marketingEmailAddresses(self::valueFor(self::MARKETING_WO_ESTIMATE_EMAIL));
+    }
 
+    private static function marketingEmailAddresses(array $value): array
+    {
+        $emails = $value['emails'] ?? [];
         if (! is_array($emails)) {
             return [];
         }
@@ -160,5 +186,17 @@ TEMPLATE;
                 'repeat_enabled' => $repeatEnabled && $repeatEveryDays > 0,
             ]]
         );
+    }
+
+    public static function marketingWoEstimateOpenReminderSettings(): array
+    {
+        $value = self::valueFor(self::MARKETING_WO_ESTIMATE_OPEN_REMINDER);
+
+        return [
+            'emails' => self::marketingEmailAddresses($value),
+            'days' => max(1, min(365, (int) ($value['days'] ?? 10))),
+            'subject_template' => $value['subject_template'] ?? self::WO_ESTIMATE_OPEN_REMINDER_SUBJECT,
+            'body_template' => self::expandMarketingWoEstimateEmailBody($value['body_template'] ?? self::WO_ESTIMATE_OPEN_REMINDER_BODY),
+        ];
     }
 }

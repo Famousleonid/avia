@@ -3,6 +3,7 @@
         number: @json((string) $current_workorder->number),
         loadingHtml: document.getElementById('mainPartsLoadingTemplate').innerHTML,
         partsUrl: @json(route('mains.parts', $current_workorder)),
+        coverageUrl: @json(route('mains.parts', ['workorder' => $current_workorder, 'summary' => 1])),
         receiptUrl: @json(route('workorders.part-receipt.update', $current_workorder)),
         transferFormUrl: @json(route('transfers.transferForm', ':id')),
         transferSourcesUrl: @json(route('workorders.log-card-transfer.sources', $current_workorder)),
@@ -10,6 +11,42 @@
         transferDestroyUrl: @json(route('workorders.log-card-transfer.destroy', $current_workorder)),
     };
     (() => {
+        const config = window.MainPartsConfig;
+        const coverage = document.getElementById('mainPartsReserve' + config.number);
+        if (coverage) {
+            const status = coverage.querySelector('[data-main-parts-coverage-status]');
+            config.updateReserve = data => {
+                if (!data?.reserveRequired || !data?.reservePercentages) return false;
+
+                coverage.querySelectorAll('[data-main-parts-reserve]').forEach(badge => {
+                    const group = badge.dataset.mainPartsReserve;
+                    const label = group.toUpperCase();
+                    const required = data.reserveRequired[group];
+                    const percent = data.reservePercentages[group];
+                    const value = badge.querySelector('strong');
+                    const known = Number.isFinite(percent);
+
+                    badge.querySelector('span').textContent = required ? label : `No ${label}`;
+                    value.hidden = !required;
+                    value.textContent = known ? `${percent}%` : 'No data';
+                    value.dataset.tone = !known ? '' : percent < 50 ? 'low' : percent <= 95 ? 'partial' : 'ready';
+                    badge.hidden = false;
+                });
+                status.hidden = true;
+                return true;
+            };
+
+            fetch(config.coverageUrl, {headers: {'Accept': 'application/json', 'X-No-Spinner': '1'}, cache: 'no-store'})
+                .then(response => {
+                    if (!response.ok || response.redirected) throw new Error('Could not load parts coverage.');
+                    return response.json();
+                })
+                .then(data => {
+                    if (!status.hidden && !config.updateReserve(data)) throw new Error('Invalid parts coverage response.');
+                })
+                .catch(() => { if (!status.hidden) status.textContent = 'Coverage unavailable'; });
+        }
+
         let scriptPromise;
         const openParts = () => {
             const modal = document.getElementById('partsModal' + window.MainPartsConfig.number);

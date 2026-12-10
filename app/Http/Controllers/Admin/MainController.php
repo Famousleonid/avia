@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Component;
+use App\Models\EcRegisterEntry;
+use App\Models\ProcessName;
 use App\Models\GeneralTask;
 use App\Models\MachiningWorkStep;
 use App\Models\Main;
@@ -20,6 +22,8 @@ use App\Models\WoBushingBatch;
 use App\Models\WoBushingProcess;
 use App\Models\Workorder;
 use App\Services\MachiningWorkorderQueueRelease;
+use App\Services\QuantumKitIssues;
+use App\Services\WorkorderPartsList;
 use App\Services\Workorders\FinalInspectionCompletion;
 use App\Services\Workorders\WorkorderVisibilityService;
 use App\Services\WorkorderStdListProcessesService;
@@ -89,9 +93,27 @@ class MainController extends Controller
 
     public function parts(Workorder $workorder)
     {
-        $prl_parts = app(\App\Services\WorkorderPartsList::class)->rows($workorder);
+        $summaryOnly = request()->boolean('summary');
+        $partsList = app(WorkorderPartsList::class);
+        $prl_parts = $summaryOnly ? $partsList->requirements($workorder) : $partsList->rows($workorder);
+        $activeParts = $prl_parts->reject(fn ($part) => $part->crossed_out);
+        $quantumReserves = $activeParts->isEmpty() ? [] : app(QuantumKitIssues::class)
+            ->forParts((string) $workorder->number, $activeParts)['reserves'];
+        $reservePercentages = [];
+        $reserveRequired = [];
+        foreach (['kit' => true, 'prl' => false] as $group => $isKit) {
+            $parts = $activeParts->filter(fn ($part) => (bool) $part->component->kit === $isKit);
+            ['total' => $total, 'covered' => $covered] = QuantumKitIssues::reserveProgress($parts, $quantumReserves);
+            $reserveRequired[$group] = $total > 0;
+            $reservePercentages[$group] = $reserveRequired[$group] && $covered !== null ? floor(1000 * $covered / $total) / 10 : null;
+        }
+        $coverage = compact('reservePercentages', 'reserveRequired');
+        if ($summaryOnly) {
+            return response()->json($coverage)->header('Cache-Control', 'no-store');
+        }
+
         $orderedQty = $prl_parts->count();
-        $receivedQty = $prl_parts->filter(fn ($part) => !$part->crossed_out && !empty($part->received)
+        $receivedQty = $activeParts->filter(fn ($part) => !empty($part->received)
             && trim((string) $part->po_num) !== '' && $part->received_qty !== null
             && (int) $part->received_qty === (int) $part->qty)->count();
 
@@ -101,10 +123,12 @@ class MainController extends Controller
                 'prl_parts' => $prl_parts,
                 'orderedQty' => $orderedQty,
                 'receivedQty' => $receivedQty,
+                'quantumReserves' => $quantumReserves,
+                'requiredUnits' => $activeParts->sum('qty'),
             ])->render(),
             'orderedQty' => $orderedQty,
             'receivedQty' => $receivedQty,
-        ])->header('Cache-Control', 'no-store');
+        ] + $coverage)->header('Cache-Control', 'no-store');
     }
 
     public function quantumRoLines(Workorder $workorder, \App\Services\QuantumRoMatrix $matrixBuilder)
@@ -372,6 +396,9 @@ class MainController extends Controller
         $photoTotalCount = $current_workorder->media()->whereIn('collection_name', $photoGroups)
             ->where('mime_type', 'like', 'image/%')->count();
         $documentCount = $current_workorder->media()->where('collection_name', 'pdfs')->count();
+        if (!$current_workorder->is_draft && $user->can('workorders.view', $current_workorder)) {
+            $documentCount += $current_workorder->scanDocuments()->count();
+        }
 
         // Training
         $user_wo = $current_workorder->user_id;
@@ -640,6 +667,35 @@ class MainController extends Controller
             ]);
         }
 
+        $mainEcEntries = EcRegisterEntry::query()->visible()->where('workorder_id', $current_workorder->id)
+            ->with(['events' => fn ($query) => $query->whereIn('action', ['Created', 'Updated', 'Imported'])->latest('id')])
+            ->inEntryOrder()->get();
+        $linkedEc = $mainEcEntries->whereNotNull('tdr_process_id')->keyBy('tdr_process_id');
+        $unlinkedEc = $mainEcEntries->whereNull('tdr_process_id');
+        $workorderEc = $unlinkedEc->first(fn (EcRegisterEntry $entry) => $entry->events->contains(
+            fn ($event) => $event->action === 'Created' && ($event->details['source'] ?? null) === EcRegisterEntry::MACHINING_SOURCE
+        ));
+        $mainEcByProcess = [];
+        foreach ($components as $component) {
+            foreach ($component->tdrs->flatMap->tdrProcesses as $process) {
+                if ($process->ignore_row || !ProcessName::isExactEcName($process->processName?->identityName())) {
+                    continue;
+                }
+                $matching = $unlinkedEc->filter(fn ($entry) => filled($entry->affected_part_number)
+                    && strcasecmp(trim($entry->affected_part_number), trim((string) $component->part_number)) === 0);
+                $entry = $linkedEc->get($process->id) ?? ($matching->count() === 1 ? $matching->first() : null)
+                    ?? $workorderEc;
+                if (!$entry && $mainEcEntries->count() === 1 && blank($unlinkedEc->first()?->affected_part_number)) {
+                    $entry = $unlinkedEc->first();
+                }
+                if ($entry) {
+                    $mainEcByProcess[$process->id] = $entry;
+                }
+            }
+        }
+        $displayedEntries = collect($mainEcByProcess)->pluck('id');
+        $mainEcEntries = $mainEcEntries->whereNotIn('id', $displayedEntries);
+
         return view('admin.mains.main', compact(
             'userUiSettingsInitial', 'mainUiSettings', 'mainTabs', 'initialMainTab', 'initialGeneralTask', 'showTasks', 'canManageTasks',
             'users',
@@ -667,6 +723,8 @@ class MainController extends Controller
             'trainingWoLatest',
             'trainingHistoryWo',
             'stdListTdrProcesses',
+            'mainEcEntries',
+            'mainEcByProcess',
             'bushingTotalPcs',
             'bushingProcessGroupedRows',
             'bushingProcessSections',

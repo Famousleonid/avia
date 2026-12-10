@@ -2,8 +2,10 @@
 
 namespace App\Observers;
 
+use App\Models\EcRegisterEntry;
 use App\Models\Tdr;
 use App\Models\Workorder;
+use App\Services\EcMachiningRegister;
 use App\Services\WorkorderStdProcessItemsService;
 
 class TdrObserver
@@ -16,6 +18,10 @@ class TdrObserver
     public function deleted(Tdr $tdr): void
     {
         $this->rebuildStdItems($tdr);
+        if ($tdr->workorder_id && EcRegisterEntry::query()->visible()->managedByMachining()
+            ->where('workorder_id', $tdr->workorder_id)->exists()) {
+            app(EcMachiningRegister::class)->afterCommit($tdr, $tdr->workorder_id, false, auth()->user());
+        }
     }
 
     public function restored(Tdr $tdr): void

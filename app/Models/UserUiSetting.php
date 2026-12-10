@@ -13,6 +13,9 @@ class UserUiSetting extends Model
     public const PROJECT_BACKGROUND_KEY = 'background_image';
     public const PASSWORD_SECURITY_SCOPE = 'security.password';
     public const TEMPORARY_PASSWORD_REMINDER_KEY = 'temporary-reminder-last-shown-on';
+    public const EC_APPEARANCE_SCOPE = 'ec.appearance';
+    public const EC_FILTERS_SCOPE = 'ec.filters';
+    public const ACCOUNT_SCOPES = [self::PASSWORD_SECURITY_SCOPE, self::EC_APPEARANCE_SCOPE, self::EC_FILTERS_SCOPE];
 
     protected $fillable = [
         'user_id',
@@ -38,16 +41,16 @@ class UserUiSetting extends Model
                 $q->where(function (Builder $account) use ($context) {
                     $account->where('user_ui_settings.device_key', '')
                         ->where(fn (Builder $q) => $q->where('user_ui_settings.user_id', '!=', $context['user_id'])
-                            ->orWhere('user_ui_settings.scope', self::PASSWORD_SECURITY_SCOPE));
+                            ->orWhereIn('user_ui_settings.scope', self::ACCOUNT_SCOPES));
                 })->orWhere(function (Builder $device) use ($context) {
                     $device->where('user_ui_settings.user_id', $context['user_id'])
-                        ->where('user_ui_settings.scope', '!=', self::PASSWORD_SECURITY_SCOPE)
+                        ->whereNotIn('user_ui_settings.scope', self::ACCOUNT_SCOPES)
                         ->where('user_ui_settings.device_key', $context['key']);
                 });
             });
         });
         static::creating(function (self $setting) {
-            $setting->device_key = $setting->scope === self::PASSWORD_SECURITY_SCOPE
+            $setting->device_key = in_array($setting->scope, self::ACCOUNT_SCOPES, true)
                 ? '' : UiSettingsDevice::keyFor((int) $setting->user_id);
         });
     }

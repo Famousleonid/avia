@@ -25,6 +25,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('notification-events:send-emails')->everyMinute()->withoutOverlapping(10);
         $schedule->command('marketing:send-follow-ups')->dailyAt('07:00');
         $schedule->command('marketing:send-wo-estimate-date-emails')->dailyAt('07:20');
+        $schedule->command('marketing:send-wo-estimate-open-reminders')->dailyAt('07:20')->withoutOverlapping();
         $schedule->command('marketing:send-wo-file-emails')->everyTenMinutes();
         $schedule->command('db:backup')->dailyAt('00:00');
         $schedule->command('activitylog:clean --force')->dailyAt('01:00');

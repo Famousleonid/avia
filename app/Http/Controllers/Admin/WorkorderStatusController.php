@@ -40,21 +40,36 @@ class WorkorderStatusController extends Controller
 
         if ($section === 'processes') {
             $card = $status->processDetails($workorder);
+            $ecCount = $card['ec']->count();
+            $ecRequired = $card['ec_required'];
             $panels = [
                 'processes' => [
                     'html' => view('admin.workorders.partials.status-processes', ['card' => $card, 'rows' => $card['processes']])->render(),
                     'counts' => ['total' => $card['process_total_qty'], 'unfinished' => $card['unfinished_qty']],
+                    'progress' => view('admin.workorders.partials.status-quantity-progress', $card['operation_progress'] + [
+                        'label' => 'Total operations / completed operations in the displayed routes',
+                    ])->render(),
                 ],
                 'ec' => [
-                    'html' => view('admin.workorders.partials.status-ec', ['rows' => $card['ec']])->render(),
-                    'counts' => ['ec' => $card['ec']->count()],
+                    'html' => view('admin.workorders.partials.status-ec', ['rows' => $card['ec'], 'required' => $ecRequired])->render(),
+                    'counts' => [
+                        'ec' => $ecCount,
+                        'ec_label' => $ecCount ?: ($ecRequired ? 'Required' : ''),
+                        'ec_na' => $ecRequired ? '' : 'N/A',
+                    ],
                 ],
             ];
         } elseif ($section === 'parts') {
-            $card = $status->replacementParts($workorder);
+            $card = $status->replacementParts($workorder, includeQuantum: true);
             $panels = ['parts' => [
-                'html' => view('admin.workorders.partials.status-parts', ['rows' => $card['parts']])->render(),
+                'html' => view('admin.workorders.partials.status-parts', [
+                    'rows' => $card['parts'], 'kitProgress' => $card['kit_reserve_progress'], 'prlProgress' => $card['prl_reserve_progress'],
+                    'reserveExportedAt' => $card['reserve_exported_at'], 'purchaseOrders' => $card['purchase_orders'],
+                ])->render(),
                 'counts' => ['ordered' => $card['ordered_qty'], 'missing' => $card['missing_qty']],
+                'progress' => view('admin.workorders.partials.status-quantity-progress', $card['reserve_progress'] + [
+                    'label' => 'Ordered / quantity covered by Quantum reserve',
+                ])->render(),
             ]];
         } else {
             abort_unless($section === 'forecast' && $workorder->approve_at, 404);

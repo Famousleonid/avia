@@ -95,7 +95,8 @@ class BushingSpecProcessGroups
             ))));
             $partNumber = trim((string) $component->part_number);
             $sentBatches = $line->processes
-                ->filter(fn ($row) => $row->batch && ($row->batch->route_number || app(BushingRouteBatches::class)->hasHistory($row->batch) || app(BushingRouteBatches::class)->hasHistory($row))
+                ->filter(fn ($row) => $row->batch && ($row->batch->route_number || $row->batch->supplements_batch_id
+                    || app(BushingRouteBatches::class)->hasHistory($row->batch) || app(BushingRouteBatches::class)->hasHistory($row))
                     && (int) $row->batch->workorder_id === (int) $workorder->id
                     && isset($labelMap[WoBushingProcessColumnKey::fromProcess($row->process)]))
                 ->groupBy(function ($row) use ($line) {
@@ -104,10 +105,12 @@ class BushingSpecProcessGroups
                     // Keep differing operation quantities separate (partial shipments).
                     $memberships = $line->processes->filter(fn ($process) => $process->batch
                         && !$process->batch->route_number
+                        && !$process->batch->supplements_batch_id
                         && (int) $process->batch->workorder_id === (int) $line->workorder_id)
                         ->pluck('batch_id')->unique()->sort()->values()->all();
                     $quantities = $line->processes->filter(fn ($process) => $process->batch
                         && !$process->batch->route_number
+                        && !$process->batch->supplements_batch_id
                         && (app(BushingRouteBatches::class)->hasHistory($process->batch)
                             || app(BushingRouteBatches::class)->hasHistory($process)))
                         ->pluck('qty')->unique();

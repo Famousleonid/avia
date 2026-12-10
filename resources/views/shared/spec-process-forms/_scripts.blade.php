@@ -46,6 +46,33 @@
         root.style.setProperty('--spec-component-serial-no-font-size', (settings.componentSerialNoFontSize || defaultSettings.componentSerialNoFontSize) + 'px');
     }
 
+    function fitSerialNumbers() {
+        document.querySelectorAll('.spec-component-serial-text').forEach(function(text) {
+            const cell = text.closest('.spec-component-serial-no');
+            const styles = window.getComputedStyle(cell);
+            const width = cell.clientWidth - (parseFloat(styles.paddingLeft) || 0)
+                - (parseFloat(styles.paddingRight) || 0) - 1;
+            const height = cell.clientHeight - (parseFloat(styles.paddingTop) || 0)
+                - (parseFloat(styles.paddingBottom) || 0) - 1;
+            if (width <= 0 || height <= 0) return;
+
+            // Measure in layout pixels, without the page's display/print transform.
+            // Reset first so a wider page or smaller text can regain the chosen size.
+            const maximum = Math.min(parseFloat(styles.fontSize), height);
+            text.style.fontSize = maximum + 'px';
+            if (text.scrollWidth <= width) return;
+            let low = 0;
+            let high = maximum;
+            for (let i = 0; i < 12; i++) {
+                const size = (low + high) / 2;
+                text.style.fontSize = size + 'px';
+                if (text.scrollWidth <= width) low = size;
+                else high = size;
+            }
+            text.style.fontSize = (Math.floor(low * 100) / 100) + 'px';
+        });
+    }
+
     function syncDescriptionRowHeight() {
         document.querySelectorAll('.container-fluid').forEach(function(page) {
             page.classList.remove('spec-description-row-expanded');
@@ -158,6 +185,7 @@
         applyPrintSettings(settings);
         removeAllEmptyRows();
         fillPreviewPages(settings);
+        fitSerialNumbers();
         syncDescriptionRowHeight();
         const columnCount = parseInt(document.querySelector('.spec-process-table-body')?.dataset?.columnCount) || 6;
         addEmptyProcessRows(settings.processTableExtraEmptyRows || 0, columnCount);
@@ -221,6 +249,14 @@
             document.fonts.ready.then(window.specProcessFormRefreshLayout);
         }
         window.addEventListener('beforeprint', window.specProcessFormRefreshLayout);
+        window.addEventListener('afterprint', fitSerialNumbers);
+        window.addEventListener('resize', fitSerialNumbers);
+        if (window.ResizeObserver) {
+            const serialResizeObserver = new ResizeObserver(fitSerialNumbers);
+            document.querySelectorAll('.spec-component-serial-no').forEach(function(cell) {
+                serialResizeObserver.observe(cell);
+            });
+        }
 
         const modal = document.getElementById('printSettingsModal');
         if (modal) {

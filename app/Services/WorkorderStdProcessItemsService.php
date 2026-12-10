@@ -82,6 +82,10 @@ class WorkorderStdProcessItemsService
             $insertRows = [];
             $sortOrderByStd = array_fill_keys(StdProcess::validStdValues(), 1);
             $scopeResolver = app(WorkorderPartScopeResolver::class);
+            $coverageResolver = $this->snapshotWorkorder === $workorder
+                ? $this->snapshotCoverage
+                : app(PartGroupCoverageResolver::class);
+            $unselectedIplVariants = $coverageResolver->unselectedIplVariants($workorder);
 
             foreach ($manualIds as $manualId) {
                 /** @var Manual|null $manual */
@@ -137,10 +141,11 @@ class WorkorderStdProcessItemsService
                     }
 
                     // Opposite-side preview rows must not displace a universal working row.
+                    $workingRows = array_values(array_filter($eligibleRows, fn (array $row) => $row['side_exclusion_reason'] === ''));
                     $sideRows = array_values(array_filter($eligibleRows, fn (array $row) => $row['side_exclusion_reason'] !== ''));
                     $eligibleRows = array_merge(
-                        $this->preferEffSpecificVariants(array_values(array_filter($eligibleRows, fn (array $row) => $row['side_exclusion_reason'] === ''))),
-                        $this->preferEffSpecificVariants($sideRows)
+                        $this->preferEffSpecificVariants($workingRows, $unselectedIplVariants),
+                        $this->preferEffSpecificVariants($sideRows, $unselectedIplVariants)
                     );
                     foreach ($eligibleRows as $eligibleRow) {
                         /** @var StdProcess $manualRow */
@@ -362,6 +367,7 @@ class WorkorderStdProcessItemsService
         $byComponent = [];
         $byIpl = [];
         $tdrs = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+            ->whereHas('component', fn ($query) => $query->whereNull('components.deleted_at'))
             ->with(['component:id,manual_id,ipl_num', 'necessaries:id,name', 'codes:id,name'])
             ->get(['component_id', 'necessaries_id', 'codes_id']);
         foreach ($tdrs as $tdr) {
@@ -507,6 +513,10 @@ class WorkorderStdProcessItemsService
         $byComponent = [];
         $byIpl = [];
         $rows = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+            // Historical TDR relations include archived parts. They must not
+            // subtract work from a current component sharing the same IPL.
+            // Keep active Missing/Order New even when hidden from the repair table.
+            ->whereHas('component', fn ($query) => $query->whereNull('components.deleted_at'))
             ->where(fn ($query) => $query->whereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds))
             ->with('component:id,manual_id,ipl_num')->get(['component_id', 'qty']);
         foreach ($rows as $tdr) {
@@ -543,16 +553,19 @@ class WorkorderStdProcessItemsService
      * A universal multiline row is a fallback for an IPL variant group. When an
      * EFF-specific row from the same manual and process matches the Unit, keep the
      * specific row only so the same physical position is not emitted twice.
+     * Unselected IPL alternatives cannot displace the selected generic row.
      *
      * @param  array<int, array{manual_row: StdProcess, component: Component, row_eff: mixed}>  $rows
+     * @param  array<int, array>  $unselectedIplVariants
      * @return array<int, array{manual_row: StdProcess, component: Component, row_eff: mixed}>
      */
-    protected function preferEffSpecificVariants(array $rows): array
+    protected function preferEffSpecificVariants(array $rows, array $unselectedIplVariants): array
     {
         $specificKeys = [];
 
         foreach ($rows as $row) {
-            if (StdProcess::normalizeEffCodeForStorage($row['row_eff']) === null) {
+            if (isset($unselectedIplVariants[$row['component']->id])
+                || StdProcess::normalizeEffCodeForStorage($row['row_eff']) === null) {
                 continue;
             }
 

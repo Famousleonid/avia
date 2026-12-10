@@ -25,14 +25,14 @@ class ComponentsEffCodeTest extends TestCase
                 'part_number' => 'CPN-100',
                 'name' => 'Component With Eff',
                 'units_assy' => '1',
-                'eff_code' => 'EFF-COMP-A',
+                'eff_code' => 'L',
                 'redirect' => route('components.index'),
             ]);
 
         $createResponse->assertOk();
-        $this->assertStringContainsString('EFF-COMP-A', $createResponse->json('row_html'));
+        $this->assertStringContainsString('data-eff-code="L"', $createResponse->json('row_html'));
         $component = Component::query()->where('manual_id', $manual->id)->where('part_number', 'CPN-100')->firstOrFail();
-        $this->assertSame('EFF-COMP-A', $component->eff_code);
+        $this->assertSame('L', $component->eff_code);
 
         $updateResponse = $this
             ->actingAs($admin)
@@ -42,20 +42,20 @@ class ComponentsEffCodeTest extends TestCase
                 'part_number' => 'CPN-100',
                 'name' => 'Component With Eff',
                 'units_assy' => '1',
-                'eff_code' => 'EFF-COMP-B',
+                'eff_code' => 'R',
                 'redirect' => route('components.index'),
             ]);
 
         $updateResponse->assertOk();
-        $this->assertStringContainsString('EFF-COMP-B', $updateResponse->json('row_html'));
+        $this->assertStringContainsString('data-eff-code="R"', $updateResponse->json('row_html'));
         $component->refresh();
-        $this->assertSame('EFF-COMP-B', $component->eff_code);
+        $this->assertSame('R', $component->eff_code);
 
         $indexResponse = $this->actingAs($admin)->get(route('components.index'));
 
         $indexResponse->assertOk();
         $html = $indexResponse->getContent();
-        $this->assertStringContainsString('EFF-COMP-B', $html);
+        $this->assertStringContainsString('data-eff-code="R"', $html);
         $this->assertMatchesRegularExpression('/<th[^>]*>EFF Code<\/th>\s*<th[^>]*>Image<\/th>/s', $html);
 
         $ajaxRowsResponse = $this
@@ -63,6 +63,6 @@ class ComponentsEffCodeTest extends TestCase
             ->getJson(route('components.index', ['manual_id' => $manual->id]), ['X-Requested-With' => 'XMLHttpRequest']);
 
         $ajaxRowsResponse->assertOk();
-        $this->assertStringContainsString('EFF-COMP-B', $ajaxRowsResponse->json('rows_html'));
+        $this->assertStringContainsString('data-eff-code="R"', $ajaxRowsResponse->json('rows_html'));
     }
 }

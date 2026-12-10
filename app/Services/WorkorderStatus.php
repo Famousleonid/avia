@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{ProcessName, TdrProcess, User, Workorder, WoBushingProcess};
+use App\Models\{EcRegisterEntry, ProcessName, TdrProcess, User, Workorder, WoBushingProcess};
 use Illuminate\Database\Eloquent\Collection as ModelCollection;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
@@ -11,7 +11,11 @@ use Spatie\Activitylog\Models\Activity;
 
 class WorkorderStatus
 {
-    public function __construct(private WorkorderPartsList $partsList, private WorkorderCompletionForecast $forecast) {}
+    public function __construct(
+        private WorkorderPartsList $partsList,
+        private WorkorderCompletionForecast $forecast,
+        private QuantumKitIssues $kitIssues,
+    ) {}
 
     public function forWorkorder(Workorder $wo): array
     {
@@ -76,7 +80,8 @@ class WorkorderStatus
 
     public function processProgress(ModelCollection $workorders): Collection
     {
-        $this->loadTdrRoutes($workorders);
+        $workorders->load('stdProcesses:id,workorder_id,process_name_id,source_tdr_process_id,ignore_row,date_start,date_finish');
+        $this->loadTdrRoutes($workorders, includeLegacyStd: true);
         $bushings = $this->bushingProcesses($workorders->modelKeys(), false)
             ->groupBy(fn (WoBushingProcess $process) => $process->line->workorder_id);
 
@@ -87,17 +92,43 @@ class WorkorderStatus
 
     private function summarizeProcesses(Workorder $workorder, Collection $bushings): array
     {
-        $partCounts = $workorder->tdrs->map(fn ($tdr) => $this->forecast->tdrOperationCounts($tdr->tdrProcesses));
+        $stdLists = $workorder->stdProcesses->toBase()->keyBy('process_name_id');
+        $stdSourceIds = $stdLists->pluck('source_tdr_process_id')->filter()->flip();
+        $legacyStdLists = collect();
+        $hasPartProcesses = false;
+        $partCounts = $workorder->tdrs->map(function ($tdr) use ($stdLists, $stdSourceIds, $legacyStdLists, &$hasPartProcesses) {
+            $partRows = $tdr->tdrProcesses->reject(function (TdrProcess $row) use ($tdr, $stdLists, $stdSourceIds, $legacyStdLists): bool {
+                if ($stdSourceIds->has($row->id) || $stdLists->has($row->process_names_id)) {
+                    return true;
+                }
+                if (! in_array($row->processName?->identityName(), WorkorderStdListProcessesService::NAME_BY_KEY, true)) {
+                    return false;
+                }
+                $legacyStdLists->push((clone $row)->setRelation('tdr', $tdr));
+
+                return true;
+            });
+            $hasPartProcesses = $hasPartProcesses || $partRows->isNotEmpty();
+
+            return $this->forecast->tdrOperationCounts($partRows);
+        });
+        if ($legacyStdLists->isNotEmpty()) {
+            $std = app(WorkorderStdListProcessesService::class);
+            $stdLists = $stdLists->union($legacyStdLists->groupBy('process_names_id')
+                ->map(fn (Collection $rows) => $std->preferredLegacyRow($rows)));
+        }
+        // An assigned list or a promised date alone does not record any work.
+        $trackedStd = $stdLists->filter(fn ($row) => !$row->ignore_row && ($row->date_start || $row->date_finish));
         $trackedBushings = $bushings->filter(fn ($row) => $this->included($row->process?->process_name));
-        $remainingParts = $partCounts->sum('remaining');
+        $remainingParts = $partCounts->sum('remaining') + $trackedStd->whereNull('date_finish')->count();
         $remainingBushings = $trackedBushings->filter(fn ($row) => !$row->batch->date_finish)->count();
 
         return [
             'remaining_parts' => $remainingParts,
             'remaining_bushings' => $remainingBushings,
             'total_remaining' => $remainingParts + $remainingBushings,
-            'has_processes' => $workorder->tdrs->isNotEmpty() || $bushings->isNotEmpty(),
-            'has_tracked_processes' => $partCounts->sum('total') > 0 || $trackedBushings->isNotEmpty(),
+            'has_processes' => $hasPartProcesses || $bushings->isNotEmpty() || $trackedStd->isNotEmpty(),
+            'has_tracked_processes' => $partCounts->sum('total') > 0 || $trackedBushings->isNotEmpty() || $trackedStd->isNotEmpty(),
         ];
     }
 
@@ -117,27 +148,41 @@ class WorkorderStatus
 
     public function processDetails(Workorder $wo): array
     {
+        $tdrs = $this->tdrs($wo);
+        $ec = $this->ecRows($wo);
+        $ecRequired = $ec->isNotEmpty() || $tdrs->contains(fn ($tdr) => $tdr->tdrProcesses
+            ->contains(fn ($process) => $process->ec && !$process->ignore_row));
+
         return ['workorder' => $wo]
-            + $this->processRows($this->tdrs($wo), $this->bushingProcesses([$wo->id], true))
-            + ['ec' => $this->ecRows($wo)];
+            + $this->processRows($tdrs, $this->bushingProcesses([$wo->id], true))
+            + ['ec' => $ec, 'ec_required' => $ecRequired];
     }
 
-    public function replacementParts(Workorder $wo): array
+    public function replacementParts(Workorder $wo, bool $includeQuantum = false): array
     {
         $parts = $this->partsList->rows($wo)->reject(fn ($r) => $r->crossed_out);
-        $pendingParts = $parts->map(function ($r) {
+        $quantum = $includeQuantum ? $this->kitIssues->forParts((string) $wo->number, $parts) : [];
+        $reserves = $quantum['reserves'] ?? [];
+        $rows = $parts->map(function ($r, $key) use ($reserves) {
             $ordered = max(0, (int) $r->qty);
             $received = min($ordered, max(0, (int) $r->received_qty));
             return ['ipl' => $r->component->ipl_num, 'pn' => $r->component->part_number,
                 'name' => $r->component->name, 'kit' => $r->component->kit,
-                'ordered' => $ordered, 'received' => $received, 'missing' => $ordered - $received];
-        })->where('missing', '>', 0)->values();
+                'ordered' => $ordered, 'received' => $received, 'missing' => $ordered - $received,
+                'reserve' => $reserves[$key] ?? null];
+        });
 
         return [
-            'parts' => $pendingParts,
-            'ordered_qty' => $parts->sum(fn ($r) => max(0, (int) $r->qty)),
-            'missing_qty' => $pendingParts->sum('missing'),
-        ];
+            'parts' => ($includeQuantum ? $rows : $rows->where('missing', '>', 0))->values(),
+            'ordered_qty' => $rows->sum('ordered'),
+            'missing_qty' => $rows->sum('missing'),
+            'reserve_exported_at' => $quantum['reserve_exported_at'] ?? null,
+            'purchase_orders' => $quantum['purchase_orders'] ?? null,
+        ] + ($includeQuantum ? [
+            'reserve_progress' => QuantumKitIssues::reserveProgress($parts, $reserves),
+            'kit_reserve_progress' => QuantumKitIssues::reserveProgress($parts->filter(fn ($part) => $part->component->kit), $reserves),
+            'prl_reserve_progress' => QuantumKitIssues::reserveProgress($parts->reject(fn ($part) => $part->component->kit), $reserves),
+        ] : []);
     }
 
     private function loadStdRoutes(ModelCollection $workorders): void
@@ -147,11 +192,17 @@ class WorkorderStatus
         ]);
     }
 
-    private function loadTdrRoutes(ModelCollection $workorders, bool $includeBreakdown = false): void
+    private function loadTdrRoutes(ModelCollection $workorders, bool $includeBreakdown = false, bool $includeLegacyStd = false): void
     {
+        $tdrColumns = ['id', 'workorder_id', 'component_id'];
+        $operationColumns = ['id', 'tdrs_id', 'process_names_id', 'sort_order', 'ignore_row', 'in_traveler', 'traveler_group', 'date_finish'];
+        if ($includeLegacyStd) {
+            $tdrColumns = [...$tdrColumns, 'tdr_type', 'codes_id', 'conditions_id', 'necessaries_id', 'description'];
+            $operationColumns = [...$operationColumns, 'date_start', 'repair_order', 'vendor_id', 'updated_at'];
+        }
         $workorders->load([
-            'tdrs' => fn ($query) => $query->select('id', 'workorder_id', 'component_id')->whereHas('tdrProcesses')->with([
-                'tdrProcesses' => fn ($query) => $query->select('id', 'tdrs_id', 'process_names_id', 'sort_order', 'ignore_row', 'in_traveler', 'traveler_group', 'date_finish')->with('processName'),
+            'tdrs' => fn ($query) => $query->select($tdrColumns)->whereHas('tdrProcesses')->with([
+                'tdrProcesses' => fn ($query) => $query->select($operationColumns)->with('processName'),
             ]),
             ...($includeBreakdown ? ['tdrs.component'] : []),
         ]);
@@ -174,7 +225,8 @@ class WorkorderStatus
 
     private function bushingRoutes(Collection $bushings): Collection
     {
-        return $bushings->groupBy(fn ($p) => $p->wo_bushing_line_id.':'.($p->batch->route_number ?? 'legacy-'.$p->batch_id));
+        return $bushings->groupBy(fn ($p) => $p->wo_bushing_line_id.':'.($p->batch->route_number
+            ?? 'legacy-'.($p->batch->supplements_batch_id ?: $p->batch_id)));
     }
 
     private function completion(Workorder $wo, Collection $std, Collection $tdrs, Collection $bushings, bool $includeBreakdown): array
@@ -260,6 +312,7 @@ class WorkorderStatus
         $pendingProcesses = $routes->filter(fn ($row) => $row['pending']->isNotEmpty());
         $sentProcesses = $pendingProcesses->filter(fn ($r) => $r['pending']->contains('sent', true))->values();
         return ['processes' => $routes, 'process_total_qty' => $routes->sum(fn ($row) => max(0, (int) $row['qty'])),
+            'operation_progress' => ['total' => $routes->sum('total'), 'covered' => $routes->sum('done')],
             'sent_processes' => $sentProcesses,
             'sent_qty' => $sentProcesses->sum('qty'), 'unfinished_qty' => $pendingProcesses->sum('qty'),
             'pending_operations' => $pendingProcesses->sum(fn ($r) => $r['pending']->count())];
@@ -267,10 +320,8 @@ class WorkorderStatus
 
     private function ecRows(Workorder $wo): Collection
     {
-        return TdrProcess::query()
-            ->whereHas('tdr', fn ($q) => $q->where('workorder_id', $wo->id))
-            ->whereHas('processName', fn ($q) => $q->whereIdentityName('EC'))
-            ->with(['tdr.component', 'tdr.orderComponent'])->orderBy('id')->get();
+        return EcRegisterEntry::query()->visible()->where('workorder_id', $wo->id)
+            ->inEntryOrder()->get();
     }
 
     private function bushingOrder(ProcessName $name): int

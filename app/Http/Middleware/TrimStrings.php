@@ -15,6 +15,15 @@ class TrimStrings extends Middleware
         return parent::handle($request, $next);
     }
 
+    protected function transform($key, $value)
+    {
+        if (preg_match('/^draft\.sections\.[^.]+(?:\.findings\.\d+)?\.text$/D', $key)) {
+            return $value;
+        }
+
+        return parent::transform($key, $value);
+    }
+
     /**
      * The names of the attributes that should not be trimmed.
      *

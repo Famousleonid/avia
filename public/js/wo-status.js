@@ -3,6 +3,7 @@
     if (!form) return;
     const scroll = document.querySelector('.ws-scroll');
     const cards = document.getElementById('wsCards');
+    const fullscreen = document.getElementById('wsFullscreen');
     const sentinel = document.getElementById('wsSentinel');
     const retry = document.getElementById('wsRetry');
     const total = document.getElementById('wsTotal');
@@ -22,6 +23,7 @@
     const pendingEcdSaves = new Set();
     let activeEcdPicker = null, pressedEcdPicker = null, dismissingEcd = false;
     let roTrigger = null, roRequest = null, roMatrix = null;
+    let fullscreenView = null;
 
     const initEcdTooltips = () => window.tippy?.delegate?.(cards, {
         target: '.ws-ecd-input',
@@ -209,7 +211,7 @@
         popup.setAttribute('aria-label', button.getAttribute('aria-label'));
         if (template) popup.append(template.content.cloneNode(true));
         else popup.innerHTML = forecastHtml;
-        document.body.append(popup);
+        (fullscreen.contains(button) ? fullscreen : document.body).append(popup);
         remainingPopover = popup; remainingTrigger = button;
         button.setAttribute('aria-expanded', 'true');
         positionRemaining(button, popup);
@@ -282,7 +284,8 @@
     async function loadCardPanels(card, section) {
         const parts = section === 'parts';
         const panels = [...card.querySelectorAll(parts ? '[data-ws-panel="parts"]' : '[data-ws-panel="processes"], [data-ws-panel="ec"]')];
-        if (!panels.length || panels[0].hasAttribute('data-ws-loaded') || panels[0].getAttribute('aria-busy') === 'true') return;
+        if (!panels.length || panels[0].getAttribute('aria-busy') === 'true'
+            || (!parts && panels[0].hasAttribute('data-ws-loaded'))) return;
         panels.forEach(panel => {
             panel.setAttribute('aria-busy', 'true');
             panel.innerHTML = '<div class="ws-empty" role="status">Loading…</div>';
@@ -295,18 +298,19 @@
                 throw new Error('Invalid panel response.');
             }
             panels.forEach(panel => {
-                const {html, counts} = result[panel.dataset.wsPanel];
+                const {html, counts, progress} = result[panel.dataset.wsPanel];
                 panel.innerHTML = html;
                 panel.setAttribute('data-ws-loaded', '');
-                panel.previousElementSibling.querySelectorAll('[data-ws-count]').forEach(counter => {
-                    const count = counts[counter.dataset.wsCount];
-                    counter.textContent = count;
-                    if (counter.hasAttribute('data-ws-highlight')) {
-                        counter.classList.toggle('ws-pending', count > 0);
-                        counter.classList.toggle('ws-clear', count === 0);
-                    }
-                    (counter.hidden ? counter : counter.parentElement).hidden = false;
+                const header = panel.previousElementSibling;
+                header.querySelectorAll('[data-ws-count]').forEach(counter => {
+                    counter.textContent = counts[counter.dataset.wsCount];
+                    counter.hidden = false;
                 });
+                const progressSlot = header.querySelector('[data-ws-panel-progress]');
+                if (progressSlot && typeof progress === 'string') {
+                    progressSlot.innerHTML = progress;
+                    progressSlot.hidden = false;
+                }
                 restoreDetailScroll(panel);
             });
         } catch {
@@ -321,7 +325,7 @@
 
     function restoreDetailScroll(panel) {
         const position = savedDetailScroll[panel.id];
-        if (!position || panel.hidden || panel.closest('.ws-halves[hidden]')) return;
+        if (!position || panel.hidden || panel.closest('.ws-halves[hidden]') || fullscreen.contains(panel)) return;
         delete savedDetailScroll[panel.id];
         panel.scrollTop = position.top || 0;
         panel.scrollLeft = position.left || 0;
@@ -331,6 +335,7 @@
     function setPanelOpen(button, open, animate = true) {
         const detail = document.getElementById(button.dataset.wsDetail);
         if (!detail) return;
+        animate = animate && !fullscreen.contains(detail);
         const from = animate && !detail.hidden ? detail.getBoundingClientRect().height : 0;
         panelAnimations.get(detail)?.cancel();
         panelAnimations.delete(detail);
@@ -374,18 +379,84 @@
         remember();
     }
 
+    function toggleDetail(button) {
+        const detail = document.getElementById(button.dataset.wsDetail);
+        if (!detail) return;
+        const open = button.getAttribute('aria-expanded') !== 'true';
+        closeRemaining();
+        setPanelOpen(button, open);
+        if (open) {
+            loadCardPanels(button.closest('.ws-card'), detail.dataset.wsPanel);
+            if (detail.hasAttribute('data-ws-loaded')) restoreDetailScroll(detail);
+        }
+        remember();
+    }
+
+    function openFullscreen(trigger) {
+        const card = trigger.closest('.ws-card');
+        const details = card.querySelector('.ws-halves');
+        const collapsed = details.hidden;
+        const panelScroll = new Map();
+        const placeholder = document.createElement('div');
+        placeholder.style.height = `${details.getBoundingClientRect().height}px`;
+        fullscreenView = {trigger, details, collapsed, placeholder, panelScroll, top: scroll.scrollTop, left: scroll.scrollLeft};
+
+        closeRemaining();
+        details.querySelectorAll('[data-ws-detail]').forEach(button => {
+            const panel = document.getElementById(button.dataset.wsDetail);
+            panelScroll.set(panel, {top: panel.scrollTop, left: panel.scrollLeft});
+            setPanelOpen(button, collapsed ? button.hasAttribute('data-ws-default-open') : button.getAttribute('aria-expanded') === 'true', false);
+        });
+        details.before(placeholder);
+        details.hidden = false;
+        card.append(fullscreen);
+        fullscreen.append(details);
+        fullscreen.querySelector('h2').textContent = card.querySelector('.ws-number').textContent;
+        fullscreen.showModal();
+        details.scrollTop = 0;
+        loadCardPanels(card, 'processes');
+    }
+
+    function closeFullscreen() {
+        if (!fullscreenView) return;
+        const {trigger, details, collapsed, placeholder, panelScroll, top, left} = fullscreenView;
+        closeRemaining();
+        fullscreen.close();
+        details.hidden = collapsed;
+        placeholder.replaceWith(details);
+        sentinel.before(fullscreen);
+        panelScroll.forEach((position, panel) => {
+            panel.scrollTop = position.top;
+            panel.scrollLeft = position.left;
+            restoreDetailScroll(panel);
+        });
+        scroll.scrollTop = top;
+        scroll.scrollLeft = left;
+        trigger.focus({preventScroll:true});
+        fullscreenView = null;
+        remember();
+    }
+
+    fullscreen.querySelector('[data-ws-fullscreen-close]').addEventListener('click', closeFullscreen);
+    fullscreen.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeFullscreen();
+    });
+
     function snapshot() {
         const detailScroll = {};
         const openPanels = [...cards.querySelectorAll('.ws-card-toggle[aria-expanded="true"], .ws-halves:not([hidden]) [data-ws-detail][aria-expanded="true"]')]
+            .filter(button => !(fullscreenView?.collapsed && fullscreen.contains(button)))
             .map(button => document.getElementById(button.getAttribute('aria-controls'))).filter(Boolean);
         openPanels.forEach(element => {
             if (element.classList.contains('ws-detail')) {
-                detailScroll[element.id] = savedDetailScroll[element.id] ?? {top: element.scrollTop, left: element.scrollLeft};
+                detailScroll[element.id] = savedDetailScroll[element.id] ?? fullscreenView?.panelScroll.get(element) ?? {top: element.scrollTop, left: element.scrollLeft};
             }
         });
         return {
             filters: Object.fromEntries(new FormData(form)),
             open: openPanels.map(element => element.id),
+            ecClosedByDefault: true,
             scroll: {left: scroll.scrollLeft}, detailScroll,
         };
     }
@@ -423,7 +494,7 @@
         return sentinel.getBoundingClientRect().top <= scroll.getBoundingClientRect().bottom + Math.max(240, scroll.clientHeight);
     }
     function maybeLoad() {
-        if (!restoring && next && !loading && !failed && nearEnd()) load(next, false);
+        if (!restoring && !fullscreenView && next && !loading && !failed && nearEnd()) load(next, false);
     }
     async function load(url, replace) {
         if (loading) return;
@@ -443,6 +514,7 @@
             const data = await response.json();
             if (version !== generation) return;
             if (replace) {
+                closeFullscreen();
                 savedDetailScroll = {};
                 activeEcdPicker = pressedEcdPicker = null;
                 cards.querySelectorAll('.ws-ecd-input[data-project-date]').forEach(input => input._projectDatePicker?.destroy());
@@ -529,6 +601,11 @@
         const identity = event.target.closest('.ws-identity');
         if (identity) {
             if (dismissingEcd) return;
+            const fullscreenButton = event.target.closest('[data-ws-fullscreen]');
+            if (fullscreenButton) {
+                openFullscreen(fullscreenButton);
+                return;
+            }
             const toggle = identity.querySelector('.ws-card-toggle');
             if (toggle && (toggle.contains(event.target) || (!event.target.closest('a,button') && !window.getSelection()?.toString()))) {
                 toggleCard(toggle);
@@ -536,17 +613,21 @@
             return;
         }
         const button = event.target.closest('[data-ws-detail]');
-        if (!button || dismissingEcd) return;
-        const detail = document.getElementById(button.dataset.wsDetail);
-        if (!detail) return;
-        const open = button.getAttribute('aria-expanded') !== 'true';
-        closeRemaining();
-        setPanelOpen(button, open);
-        if (open && detail.hasAttribute('data-ws-panel')) {
-            loadCardPanels(button.closest('.ws-card'), detail.dataset.wsPanel);
-            if (detail.hasAttribute('data-ws-loaded')) restoreDetailScroll(detail);
-        }
-        remember();
+        if (button && !dismissingEcd) toggleDetail(button);
+    });
+    cards.addEventListener('input', event => {
+        const search = event.target.closest('[data-ws-prl-search]');
+        if (!search) return;
+
+        const section = search.closest('section');
+        const query = search.value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+        let hasMatches = false;
+        section.querySelectorAll('tbody tr').forEach(row => {
+            row.hidden = !Array.from(row.cells).slice(0, 3).some(cell =>
+                cell.textContent.trim().replace(/\s+/g, ' ').toLocaleLowerCase().includes(query));
+            hasMatches ||= !row.hidden;
+        });
+        section.querySelector('[data-ws-prl-no-matches]').hidden = hasMatches;
     });
     cards.addEventListener('change', event => {
         if (event.target.matches('.ws-ecd-input')) saveCompletionDate(event.target.form);
@@ -568,7 +649,9 @@
         event.preventDefault();
         saveCompletionDate(event.target);
     });
-    cards.addEventListener('scroll', remember, true);
+    cards.addEventListener('scroll', event => {
+        if (!fullscreen.contains(event.target)) remember();
+    }, true);
     // Wait for the latest write before navigating, including an immediately opened WO.
     document.addEventListener('click', async event => {
         const link = event.target.closest('a[href]');

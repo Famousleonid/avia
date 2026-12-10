@@ -227,7 +227,7 @@ class MobileApiController extends Controller
             if ($component && $iplGroup !== '') {
                 $groupKey = $component->manual_id . '|' . $iplGroup;
                 $candidates = $groupComponents->get($groupKey, collect())
-                    ->filter(fn (Component $c) => ($c->units_assy ?? 1) == 1);
+                    ->filter(fn (Component $c) => $c->logCardUnitCount() === 1);
                 if ($candidates->count() > 1) {
                     $variants = $candidates->sortBy('ipl_num')->map(fn (Component $c) => array_merge(
                         $this->mobileLogCardComponentPayload($c),
@@ -381,7 +381,7 @@ class MobileApiController extends Controller
             ->values();
 
         $groups = $regularComponents
-            ->filter(fn (Component $c) => ($c->units_assy ?? 1) == 1)
+            ->filter(fn (Component $c) => $c->logCardUnitCount() === 1)
             ->groupBy(fn (Component $c) => $this->mobileLogCardGroupKey((string) $c->ipl_num))
             ->map(fn ($group, $key) => [
                 'ipl_group' => (string) $key,
@@ -396,7 +396,7 @@ class MobileApiController extends Controller
 
         $separate = collect();
         foreach ($regularComponents as $c) {
-            $units = (int) ($c->units_assy ?? 1);
+            $units = $c->logCardUnitCount();
             if ($units > 1) {
                 for ($i = 1; $i <= $units; $i++) {
                     $separate->push(array_merge($componentPayload($c), [
@@ -545,7 +545,7 @@ class MobileApiController extends Controller
                 $current
                 && (int) $candidate->manual_id === (int) $current->manual_id
                 && (bool) $candidate->log_card
-                && (int) ($candidate->units_assy ?? 1) === 1
+                && $candidate->logCardUnitCount() === 1
                 && $iplGroup !== ''
                 && $this->mobileLogCardGroupKey((string) $candidate->ipl_num) === $iplGroup,
                 422,
@@ -972,7 +972,7 @@ class MobileApiController extends Controller
                     ->map(fn ($id): int => (int) $id)
                     ->filter(fn (int $id): bool => $id > 0
                         && $componentsById->has($id)
-                        && (int) ($componentsById->get($id)->units_assy ?? 1) === 1
+                        && $componentsById->get($id)->logCardUnitCount() === 1
                         && ($id === (int) $option->component_id
                             || collect($assemblyChoices[$id] ?? [])->contains('group_id', (int) $group->id))
                         && ! $assignedComponentIds->contains($id))
@@ -1710,7 +1710,7 @@ class MobileApiController extends Controller
         $data = $request->validate([
             'ipl_num' => ['required', 'string', 'max:255'],
             'part_number' => ['required', 'string', 'max:255'],
-            'eff_code' => ['nullable', 'string', 'max:100'],
+            'eff_code' => ['nullable', 'string', 'in:L,R'],
             'name' => ['required', 'string', 'max:255'],
             'is_bush' => ['nullable', 'boolean'],
             'log_card' => ['nullable', 'boolean'],
@@ -1750,7 +1750,7 @@ class MobileApiController extends Controller
             'name' => ['nullable', 'string', 'max:255'],
             'ipl_num' => ['nullable', 'string', 'max:255'],
             'part_number' => ['nullable', 'string', 'max:255'],
-            'eff_code' => ['nullable', 'string', 'max:255'],
+            'eff_code' => ['nullable', 'string', 'in:L,R'],
             'is_bush' => ['nullable', 'boolean'],
             'log_card' => ['nullable', 'boolean'],
             'bush_ipl_num' => ['nullable', 'string', 'max:255'],

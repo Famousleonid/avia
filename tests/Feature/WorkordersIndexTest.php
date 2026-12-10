@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use App\Models\Component;
+use App\Models\EcRegisterEntry;
 use App\Models\GeneralTask;
 use App\Models\Main;
 use App\Models\ProcessName;
@@ -968,13 +969,16 @@ class WorkordersIndexTest extends TestCase
         }
 
         $this->createEcTdrProcess($finished, $ecName, [
-            'date_start' => '2026-05-01',
-            'date_finish' => '2026-05-02',
-        ]);
-        $this->createEcTdrProcess($started, $ecName, [
-            'date_start' => '2026-05-03',
+            'date_start' => '2026-04-01',
             'date_finish' => null,
         ]);
+        $this->createEcTdrProcess($started, $ecName, [
+            'date_start' => '2026-04-03',
+            'date_finish' => '2026-04-04',
+        ]);
+        EcRegisterEntry::create(['workorder_id' => $finished->id, 'description' => 'Returned',
+            'sent_on' => '2026-05-01', 'issue_date' => '2026-05-02']);
+        EcRegisterEntry::create(['workorder_id' => $started->id, 'description' => 'Sent', 'sent_on' => '2026-05-03']);
 
         $response = $this->actingAs($admin)->getJson(route('workorders.index', [
             'fragment' => 1,
@@ -987,6 +991,9 @@ class WorkordersIndexTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Finished EC workorder');
+        $this->assertStringContainsString('Sent 01/May/2026 · Received 02/May/2026', $response->json('html'));
+        $this->assertStringContainsString('Sent 03/May/2026', $response->json('html'));
+        $this->assertStringNotContainsString('04/Apr/2026', $response->json('html'));
 
         $cursor = $response->json('next_cursor');
         $this->assertNotEmpty($cursor);

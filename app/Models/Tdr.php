@@ -99,6 +99,18 @@ class Tdr extends Model
         return $query->where('workorder_id', $workorderId);
     }
 
+    public function scopeVisibleInActiveTable($query)
+    {
+        // Match tdr-body: archived components remain readable for historical
+        // records, but must not enter the current WO's SP summary.
+        return $query->where('use_tdr', true)
+            ->where('use_process_forms', true)
+            ->where(function ($query) {
+                $query->whereNull('component_id')
+                    ->orWhereHas('component', fn ($component) => $component->whereNull('components.deleted_at'));
+            });
+    }
+
     public function scopeInDisplayOrder($query)
     {
         return $query
@@ -158,6 +170,19 @@ class Tdr extends Model
                     $query->orWhere('codes_id', $missingCodeId);
                 }
             });
+    }
+
+    public function scopeWithActivePrlComponent($query)
+    {
+        return $query->where(function ($query): void {
+            $query->whereHas('orderComponent')
+                ->orWhere(function ($query): void {
+                    $query->whereNull('order_component_id')
+                        ->whereHas('component', fn ($component) => $component->whereNull('components.deleted_at'));
+                });
+        })->where(function ($query): void {
+            $query->whereNull('order_component_assembly_id')->orWhereHas('orderComponentAssembly');
+        });
     }
 
     public function scopeManufactureOrderRows($query)

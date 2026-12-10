@@ -19,17 +19,18 @@ class WoBushingRelationalSync
             'processes.batch' => fn ($q) => $q->withCount('machiningWorkSteps')])->orderBy('id')->get();
         $workorder = $bushing->workorder()->with('unit')->firstOrFail();
         $manualId = (int) $workorder->unit?->manual_id;
+        $manualIds = $workorder->usedManualIds();
         // Catalogue changes do not revoke assignments made under the old CMM.
         // Keep them read-only until an explicit, reviewed migration is made.
         $retained = $lines->filter(fn ($line) => !$line->component
-            || (int) $line->component->manual_id !== $manualId)->pluck('id')->all();
+            || !in_array((int) $line->component->manual_id, $manualIds, true))->pluck('id')->all();
         $protected = array_values(array_unique(array_merge(
             app(BushingRouteBatches::class)->protectedLineIds($lines), $retained
         )));
         $snapshot = $lines->map(fn ($line) => [$line->getAttributes(),
             $line->processes->sortBy('id')->map(fn ($p) => [$p->getAttributes(), $p->batch?->getAttributes()])->values()->all()])->all();
         return ['lines' => $lines, 'protected' => $protected, 'retained' => $retained,
-            'token' => hash('sha256', serialize([$workorder->unit_id, $manualId, $snapshot]))];
+            'token' => hash('sha256', serialize([$workorder->unit_id, $manualId, $manualIds, $snapshot]))];
     }
 
     /** @return list<string> */

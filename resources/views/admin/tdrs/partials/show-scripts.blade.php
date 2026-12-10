@@ -5,7 +5,7 @@
     window.tdrShowFragmentsUrl = '{{ route("tdrs.show.fragments", ["id" => $current_wo->id]) }}';
 </script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
-<script src="{{ asset('js/tdr-processes/sortable-handler.js') }}?v={{ filemtime(public_path('js/tdr-processes/sortable-handler.js')) }}"></script>
+<script src="{{ asset('js/tdr-processes/sortable-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdr-processes/sortable-handler.js')) }}"></script>
 <script src="{{ asset('js/tdr-processes/form-link-handler.js') }}"></script>
 @if(auth()->user()->roleIs(['Admin', 'Manager']))
 <script src="{{ asset('js/process-print-attachments.js') }}?v={{ filemtime(public_path('js/process-print-attachments.js')) }}"></script>
@@ -197,12 +197,12 @@ window.TdrshowConfig1InitTransfers = function () {
 <script src="{{ asset('js/quantum-traveler-rebind.js') }}?v={{ filemtime(public_path('js/quantum-traveler-rebind.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/tabs.js') }}?v={{ filemtime(public_path('js/tdrs/show/tabs.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/workorder-form-handler.js') }}"></script>
-<script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}"></script>
-<script src="{{ asset('js/tdrs/show/pdf-library-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-library-handler.js')) }}"></script>
+<script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-badge-handler.js')) }}"></script>
+<script src="{{ asset('js/tdrs/show/pdf-library-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-library-handler.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/pdf-viewer-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-viewer-handler.js')) }}"></script>
-<script src="{{ asset('js/tdrs/show/pdf-upload-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-upload-handler.js')) }}"></script>
-<script src="{{ asset('js/tdrs/show/pdf-delete-handler.js') }}"></script>
-<script src="{{ asset('js/tdrs/show/show-main.js') }}"></script>
+<script src="{{ asset('js/tdrs/show/pdf-upload-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-upload-handler.js')) }}"></script>
+<script src="{{ asset('js/tdrs/show/pdf-delete-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-delete-handler.js')) }}"></script>
+<script src="{{ asset('js/tdrs/show/show-main.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/show-main.js')) }}"></script>
 <script>
 window.TdrshowConfig2 = {
     value0: @json(e(__("Saving..."))),

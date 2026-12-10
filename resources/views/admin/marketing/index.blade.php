@@ -221,7 +221,11 @@
             overflow: hidden;
         }
 
-        .marketing-page:not(.is-layout-ready) :is(.marketing-shell, .marketing-company-info-viewport, .marketing-customer-controls, .marketing-toolbar-actions) {
+        .marketing-shell[hidden] {
+            display: none;
+        }
+
+        .marketing-page:not(.is-layout-ready) :is(.marketing-shell, .sales-notice, .marketing-company-info-viewport, .marketing-customer-controls, .marketing-toolbar-actions) {
             visibility: hidden;
         }
 
@@ -433,6 +437,7 @@
             padding-inline: 8px;
             font-size: .9375rem;
             font-weight: 600;
+            text-decoration: none;
         }
 
         .marketing-section-tabs .marketing-tab.is-active::before,
@@ -463,7 +468,13 @@
         }
 
         #marketingEstimateEmailSettingsModal .modal-content {
+            height: 43rem;
             transform-origin: top left;
+        }
+
+        #marketingEstimateEmailSettingsModal .modal-body {
+            min-height: 0;
+            scrollbar-gutter: stable;
         }
 
         #marketingEstimateEmailSettingsModal.is-opening .modal-content {
@@ -487,6 +498,13 @@
         }
 
         .marketing-estimate-event {
+            color: var(--bs-body-color);
+            background: transparent;
+            border: 1px solid var(--bs-border-color);
+        }
+
+        .marketing-estimate-event:hover,
+        .marketing-estimate-event[aria-pressed="true"] {
             color: var(--bs-info-text-emphasis);
             background: var(--bs-info-bg-subtle);
             border: 1px solid var(--bs-info-border-subtle);
@@ -781,12 +799,38 @@
             color: rgba(222, 226, 230, .42);
         }
 
-        #marketingWorkorderSalesModal .form-control.is-marketing-empty-date {
-            color: rgba(108, 117, 125, .62);
+        #marketingWorkorderSalesModal > .flatpickr-calendar {
+            /* Flatpickr's opening animation overrides the transform used by Popper. */
+            animation: none;
         }
 
-        html[data-bs-theme="dark"] #marketingWorkorderSalesModal .form-control.is-marketing-empty-date {
-            color: rgba(222, 226, 230, .46);
+        #marketingWorkorderSalesModal > .flatpickr-calendar:not([data-popper-placement]) {
+            visibility: hidden;
+        }
+
+        #marketingWorkorderSalesModal [data-marketing-edit-drag-handle] {
+            cursor: grab;
+            user-select: none;
+        }
+
+        #marketingWorkorderSalesModal [data-marketing-edit-drag-handle].is-dragging {
+            cursor: grabbing;
+        }
+
+        #marketingWorkorderSalesModal .btn-close {
+            cursor: pointer;
+        }
+
+        #marketingWorkorderSalesModal [data-marketing-sales-field] {
+            cursor: text;
+            overflow: hidden;
+            white-space: pre;
+        }
+
+        #marketingWorkorderSalesModal [data-marketing-sales-field]:empty::before {
+            color: var(--bs-secondary-color);
+            content: attr(aria-placeholder);
+            pointer-events: none;
         }
 
         .marketing-field .marketing-country-select + .select2,
@@ -1155,12 +1199,14 @@
 
         .marketing-workorders-table {
             --marketing-approval-color: #347352;
+            --marketing-estimate-overdue-color: #a01927;
             table-layout: fixed;
             margin: 0;
         }
 
         html[data-bs-theme="dark"] .marketing-workorders-table {
             --marketing-approval-color: #a7ceb7;
+            --marketing-estimate-overdue-color: #ff9ca4;
         }
 
         .marketing-workorders-table th {
@@ -1234,6 +1280,10 @@
             font-size: .82rem;
             vertical-align: middle;
             white-space: nowrap;
+        }
+
+        .marketing-estimate-overdue {
+            color: var(--marketing-estimate-overdue-color);
         }
 
         .marketing-workorder-stage {
@@ -1422,7 +1472,7 @@
             font-size: .85em;
         }
 
-        .marketing-workorders-filter-tooltip .tooltip-inner {
+        .marketing-workorders-text-tooltip .tooltip-inner {
             max-width: min(42rem, calc(100vw - 24px));
             overflow-wrap: anywhere;
             text-align: left;
@@ -2498,6 +2548,7 @@
             }
         }
     </style>
+    @include('admin.marketing.partials.notifications-styles')
 @endsection
 
 @section('content')
@@ -2509,6 +2560,7 @@
                     <button id="marketingWorkordersButton" class="marketing-tab" type="button" aria-pressed="false" aria-controls="marketingPaneAllWorkorders">Workorder</button>
                     <button id="marketingCompanyInfoButton" class="marketing-tab is-active" type="button" aria-expanded="true" aria-controls="marketingPaneCompanyInfo">Company Info</button>
                     <button id="marketingCustomersButton" class="marketing-tab" type="button" aria-pressed="false" aria-controls="marketingDetail">Customers</button>
+                    <button id="marketingNotificationsButton" class="marketing-tab" type="button" aria-pressed="false" aria-controls="salesNotifications">Notifications</button>
                 </div>
                 <button id="marketingEstimateEmailSettingsButton" class="btn btn-sm btn-outline-info marketing-estimate-settings-button" type="button"
                         data-bs-toggle="modal" data-bs-target="#marketingEstimateEmailSettingsModal" aria-controls="marketingEstimateEmailSettingsModal"
@@ -2865,6 +2917,7 @@
                                 <th scope="col" style="width: 132px" class="marketing-approval-heading">Approval Date</th>
                                 <th scope="col" style="width: 126px">Invoiced Amount</th>
                                 <th scope="col" style="width: 132px">Invoice Date</th>
+                                <th scope="col" style="width: 132px">Invoice Paid</th>
                                 <th scope="col" style="width: 132px">Ship Date</th>
                                 <th scope="col" style="width: 112px">AWB #</th>
                             </tr>
@@ -2882,12 +2935,13 @@
                                 @include('admin.marketing.partials.workorder-date-filter', ['field' => 'approval_date', 'label' => 'Approval Date'])
                                 <th><input type="search" data-workorder-filter="invoice" placeholder="Amount"></th>
                                 @include('admin.marketing.partials.workorder-date-filter', ['field' => 'invoice_date', 'label' => 'Invoice Date'])
+                                @include('admin.marketing.partials.workorder-date-filter', ['field' => 'invoice_paid', 'label' => 'Invoice Paid'])
                                 @include('admin.marketing.partials.workorder-date-filter', ['field' => 'ship_date', 'label' => 'Ship Date'])
                                 <th><input type="search" data-workorder-filter="awb" placeholder="AWB #"></th>
                             </tr>
                             </thead>
                             <tbody id="marketingWorkordersRows">
-                            <tr><td colspan="15" class="marketing-workorders-empty-cell text-muted"><span class="marketing-workorders-empty-content">Select a company in Customers to view workorders.</span></td></tr>
+                            <tr><td colspan="16" class="marketing-workorders-empty-cell text-muted"><span class="marketing-workorders-empty-content">Select a company in Customers to view workorders.</span></td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -2915,6 +2969,8 @@
                 @endforeach
             </section>
         </div>
+
+        @include('admin.marketing.notifications', ['categories' => $salesNotificationCategories])
 
         <div class="marketing-company-info-viewport" id="marketingCompanyInfoViewport">
             <section id="marketingPaneCompanyInfo" class="marketing-table-panel" aria-labelledby="marketingCompanyInfoButton">
@@ -3128,46 +3184,24 @@
     </div>
 
     <div class="modal fade" id="marketingWorkorderSalesModal" tabindex="-1" aria-labelledby="marketingWorkorderSalesTitle" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <form class="modal-content" id="marketingWorkorderSalesForm" data-no-spinner autocomplete="off">
-                <div class="modal-header">
+                <div class="modal-header" data-marketing-edit-drag-handle>
                     <h5 class="modal-title" id="marketingWorkorderSalesTitle">Edit WO</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="marketing-form-grid">
-                        <div class="marketing-field">
-                            <label>Terms</label>
-                            <input name="wo_terms" class="form-control form-control-sm" type="text" maxlength="120" autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>WO Estimate</label>
-                            <input name="wo_estimate_amount" class="form-control form-control-sm" type="text" maxlength="60" placeholder="$0.00" inputmode="decimal" autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>WO Estimate Date</label>
-                            <input name="estimate_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label for="marketingEditApprovalDate">Approval Date</label>
-                            <input id="marketingEditApprovalDate" name="approve_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>Invoiced Amount</label>
-                            <input name="sales_invoice_amount" class="form-control form-control-sm" type="text" maxlength="60" placeholder="$0.00" inputmode="decimal" autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>Invoice Date</label>
-                            <input name="sales_invoice_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>Ship Date</label>
-                            <input name="shipping_shipment_at" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date data-project-date-capital autocomplete="off">
-                        </div>
-                        <div class="marketing-field">
-                            <label>AWB #</label>
-                            <input name="shipping_awb_no" class="form-control form-control-sm" type="text" maxlength="255" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-                        </div>
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'wo_terms', 'label' => 'Terms', 'maxLength' => 120])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'wo_estimate_amount', 'label' => 'WO Estimate', 'maxLength' => 60, 'inputMode' => 'decimal', 'placeholder' => '$0.00'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'estimate_date', 'label' => 'WO Estimate Date', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'wo_estimate_sent_at', 'label' => 'WO Estimate Sent Date', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'approve_date', 'label' => 'Approval Date', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'sales_invoice_amount', 'label' => 'Invoiced Amount', 'maxLength' => 60, 'inputMode' => 'decimal', 'placeholder' => '$0.00'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'sales_invoice_date', 'label' => 'Invoice Date', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'sales_invoice_paid_at', 'label' => 'Invoice Paid', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'shipping_shipment_at', 'label' => 'Ship Date', 'withCalendar' => true, 'placeholder' => '.... /.... /......'])
+                        @include('admin.marketing.partials.workorder-edit-field', ['field' => 'shipping_awb_no', 'label' => 'AWB #', 'maxLength' => 255])
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -3202,9 +3236,11 @@
 
     @include('admin.marketing.partials.wo-estimate-email-settings')
     @include('admin.marketing.partials.workorder-column-settings')
+    @stack('sales-notifications-dialogs')
 @endsection
 
 @section('scripts')
+    @stack('sales-notifications-scripts')
     <script>
         (function () {
             const routes = {
@@ -3244,6 +3280,7 @@
             const customerTabs = [defaultTab, 'contacts', 'notes', 'workorders', 'sales_report'];
             const allWorkordersTab = 'all_workorders';
             const companyInfoTab = 'company_info';
+            const notificationsTab = 'notifications';
             const initialParams = new URLSearchParams(window.location.search);
             const initialWorkorderSearch = initialParams.get('wo');
             const initialFilesWorkorderNumber = initialParams.get('files') === '1'
@@ -3253,7 +3290,7 @@
             const initialAllWorkorderFilters = @json($initialAllWorkorderFilters);
             let initialAllWorkorders = @json($initialAllWorkorders);
             const workordersPageSize = initialAllWorkorders.pagination.per_page;
-            const allowedTabs = [...customerTabs, allWorkordersTab];
+            const allowedTabs = [...customerTabs, allWorkordersTab, notificationsTab];
             const addressCategoryLabels = @json($addressCategoryLabels);
             const addressCategoryKeys = Object.keys(addressCategoryLabels);
             const contactTypeOptions = ['WO Estimates', 'WO Estimates/ Invoices', 'Invoices', 'Other'];
@@ -3276,6 +3313,8 @@
             const workordersSection = document.getElementById('marketingWorkordersSection');
             const workordersButton = document.getElementById('marketingWorkordersButton');
             const customersButton = document.getElementById('marketingCustomersButton');
+            const notificationsButton = document.getElementById('marketingNotificationsButton');
+            const notificationsPane = document.getElementById('salesNotifications');
             const companyInfoButton = document.getElementById('marketingCompanyInfoButton');
             const companyInfoClose = document.getElementById('marketingCompanyInfoClose');
             const companyInfoViewport = document.getElementById('marketingCompanyInfoViewport');
@@ -3357,6 +3396,8 @@
             const workorderSalesTitle = document.getElementById('marketingWorkorderSalesTitle');
             const workorderSalesSubmit = workorderSalesForm.querySelector('[type="submit"]');
             const workorderSalesApprovalDate = workorderSalesForm.elements.approve_date;
+            const workorderSalesEditors = new Map(Array.from(workorderSalesForm.querySelectorAll('[data-marketing-sales-field]'),
+                editor => [editor.dataset.marketingSalesField, editor]));
             const approvalEditor = document.getElementById('marketingApprovalEditor');
             const approvalForm = document.getElementById('marketingApprovalForm');
             const approvalInput = document.getElementById('marketingApprovalDate');
@@ -3685,13 +3726,15 @@
                 const modal = document.getElementById('marketingEstimateEmailSettingsModal');
                 const form = document.getElementById('marketingEstimateEmailSettingsForm');
                 const settingsButton = document.getElementById('marketingEstimateEmailSettingsButton');
-                const title = document.getElementById('marketingEstimateEmailSettingsTitle');
                 const fields = form.querySelector('fieldset');
                 const recipients = form.elements.marketing_wo_estimate_email_recipients;
                 const sendImmediately = form.elements.send_immediately;
                 const repeatDays = form.elements.repeat_every_days;
                 const repeatEnabled = form.elements.repeat_enabled;
                 const inputs = Array.from(fields.querySelectorAll('[name]'));
+                const eventButtons = Array.from(fields.querySelectorAll('[data-estimate-email-event]'));
+                const dateOnly = fields.querySelectorAll('[data-estimate-date-only]');
+                const openOnly = fields.querySelectorAll('[data-estimate-open-only]');
                 const save = form.querySelector('[type="submit"]');
                 const previewButton = document.getElementById('marketingEstimateEmailPreviewButton');
                 const editor = document.getElementById('marketingEstimateEmailEditor');
@@ -3707,7 +3750,19 @@
                         input.value = state[input.name];
                     }
                 });
-                let saved = values();
+                const openReminder = @json($woEstimateOpenReminder);
+                const saved = {
+                    estimate_date_entered: values(),
+                    estimate_not_sent: {
+                        marketing_wo_estimate_email_recipients: openReminder.emails.join('\n'),
+                        send_immediately: false,
+                        repeat_every_days: String(openReminder.days),
+                        repeat_enabled: false,
+                        subject_template: openReminder.subject_template,
+                        body_template: openReminder.body_template,
+                    },
+                };
+                let activeEvent = 'estimate_date_entered';
                 let saving = false;
                 let confirmingClose = false;
                 let openingAnimation;
@@ -3716,7 +3771,8 @@
                 let templateField = form.elements.body_template;
                 document.body.appendChild(modal);
 
-                const isDirty = () => inputs.some(input => valueOf(input) !== saved[input.name]);
+                const isOpenReminder = () => activeEvent === 'estimate_not_sent';
+                const isDirty = () => inputs.some(input => valueOf(input) !== saved[activeEvent][input.name]);
                 const canAnimate = () => !!form.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                 const gearFrame = (opacity) => {
                     const anchor = settingsButton.getBoundingClientRect();
@@ -3728,16 +3784,13 @@
                     };
                 };
                 const refreshSave = () => {
-                    repeatEnabled.disabled = repeatDays.valueAsNumber === 0;
+                    repeatEnabled.disabled = isOpenReminder() || repeatDays.valueAsNumber === 0;
                     if (repeatEnabled.disabled) repeatEnabled.checked = false;
 
                     const dirty = isDirty();
                     save.classList.toggle('btn-warning', dirty);
                     save.classList.toggle('btn-primary', !dirty);
                     save.disabled = saving || !dirty;
-                    title.textContent = sendImmediately.checked
-                        ? 'Send email immediately when WO Estimate Date is entered'
-                        : 'WO Estimate Date email reminders';
                 };
                 form.addEventListener('input', refreshSave);
                 editor.addEventListener('focusin', (event) => {
@@ -3771,6 +3824,38 @@
                     previewButton.querySelector('i').className = visible ? 'bi bi-pencil' : 'bi bi-file-earmark-text';
                 };
 
+                eventButtons.forEach(button => button.addEventListener('click', async () => {
+                    const selection = button.dataset.estimateEmailEvent;
+                    if (selection === activeEvent || saving || confirmingClose) return;
+                    if (isDirty()) {
+                        confirmingClose = true;
+                        const discard = await confirmMarketingAction({
+                            title: 'Unsaved changes',
+                            message: 'Discard changes before switching email events?',
+                            okText: 'Discard changes',
+                            cancelText: 'Keep editing',
+                            danger: true,
+                        }).finally(() => {
+                            confirmingClose = false;
+                        });
+                        if (discard !== true) return;
+                    }
+
+                    previewRequest?.abort();
+                    showPreview(false);
+                    activeEvent = selection;
+                    setValues(saved[activeEvent]);
+                    saved[activeEvent] = values();
+                    templateField = form.elements.body_template;
+                    dateOnly.forEach(element => element.hidden = isOpenReminder());
+                    openOnly.forEach(element => element.hidden = !isOpenReminder());
+                    repeatDays.min = isOpenReminder() ? '1' : '0';
+                    repeatDays.setAttribute('aria-describedby', isOpenReminder() ? 'marketingEstimateOpenHelp' : 'marketingEstimateRepeatHelp');
+                    eventButtons.forEach(eventButton => eventButton.setAttribute('aria-pressed', String(eventButton === button)));
+                    refreshSave();
+                    button.focus();
+                }));
+
                 previewBody.addEventListener('click', (event) => {
                     if (event.target.closest('a')) event.preventDefault();
                 });
@@ -3789,7 +3874,7 @@
                         const { subject_template, body_template, repeat_every_days } = values();
                         const result = await requestJson(previewButton.dataset.previewUrl, {
                             method: 'POST',
-                            body: JSON.stringify({ subject_template, body_template, repeat_every_days }),
+                            body: JSON.stringify({ event: activeEvent, subject_template, body_template, repeat_every_days }),
                             signal: request.signal,
                         });
                         if (request.signal.aborted) return;
@@ -3860,7 +3945,7 @@
                     confirmingClose = true;
                     const choice = await confirmMarketingAction({
                         title: 'Unsaved changes',
-                        message: 'Save changes to WO Estimate Date email reminders before closing?',
+                        message: 'Save changes to this email event before closing?',
                         okText: 'Save and close',
                         discardText: 'Close without saving',
                         cancelText: 'Keep editing',
@@ -3868,7 +3953,7 @@
                         confirmingClose = false;
                     });
                     if (choice === 'discard') {
-                        setValues(saved);
+                        setValues(saved[activeEvent]);
                         refreshSave();
                         bootstrap.Modal.getInstance(modal).hide();
                     } else if (choice === true) {
@@ -3878,9 +3963,9 @@
 
                 form.addEventListener('submit', async (event) => {
                     event.preventDefault();
-                    if (saving || !isDirty()) return;
+                    if (saving || confirmingClose || !isDirty()) return;
 
-                    const data = values();
+                    const data = { event: activeEvent, ...values() };
                     saving = true;
                     fields.disabled = true;
                     refreshSave();
@@ -3888,8 +3973,8 @@
                     try {
                         const result = await requestJson(form.action, { method: 'PATCH', body: JSON.stringify(data) });
                         setValues(result);
-                        saved = values();
-                        notify('WO Estimate Date email settings saved.');
+                        saved[activeEvent] = values();
+                        notify('Email settings saved.');
                     } catch (error) {
                         notify(error.message || 'Unable to save email settings.', 'error');
                         return;
@@ -4014,6 +4099,14 @@
                 button.setAttribute('aria-label', `${input.getAttribute('aria-label')}: ${comparison.label}`);
             }
 
+            function setWorkorderSalesDateValue(input, value) {
+                if (!input) return;
+
+                input.value = value || '';
+                const picker = input._projectDatePicker || input._flatpickr;
+                picker?.setDate(input.value || null, false);
+            }
+
             function applyWorkorderFilters(filters) {
                 workordersSearch.value = filters.wo_q ?? '';
                 workorderFilterInputs.forEach(input => {
@@ -4043,7 +4136,12 @@
             function normalizeWorkorderColumnOrder(savedOrder) {
                 const saved = Array.isArray(savedOrder) ? savedOrder : [];
                 const movable = saved.filter(key => movableWorkorderColumns.includes(key));
-                return [fixedWorkorderColumn, ...new Set([...movable, ...movableWorkorderColumns])];
+                const order = [fixedWorkorderColumn, ...new Set([...movable, ...movableWorkorderColumns])];
+                if (!movable.includes('invoice_paid')) {
+                    order.splice(order.indexOf('invoice_paid'), 1);
+                    order.splice(order.indexOf('invoice_date') + 1, 0, 'invoice_paid');
+                }
+                return order;
             }
 
             function applyWorkorderColumnSettings(settings) {
@@ -4385,7 +4483,8 @@
             }
 
             async function restoreActiveTab() {
-                const urlTab = initialFilesWorkorderNumber ? allWorkordersTab : initialParams.get('tab');
+                const requestedTab = initialParams.get('tab');
+                const urlTab = initialFilesWorkorderNumber && requestedTab !== notificationsTab ? allWorkordersTab : requestedTab;
                 let savedTab = defaultTab;
                 let savedCompanyInfo = null;
                 try {
@@ -4398,6 +4497,9 @@
 
                 const hasExplicitTab = allowedTabs.includes(urlTab);
                 await switchTab(hasExplicitTab ? urlTab : savedTab, false, { skipUnsavedCheck: true });
+                if (urlTab === notificationsTab && (savedTab !== notificationsTab || savedCompanyInfo !== false)) {
+                    saveSalesTabs({ [tabKey]: notificationsTab, [companyInfoOpenKey]: false });
+                }
                 if (hasExplicitTab) return false;
                 return urlTab === companyInfoTab ? true : savedCompanyInfo;
             }
@@ -5510,14 +5612,18 @@
                 const stageStyle = /^#[a-f0-9]{6}$/i.test(wo.stage_color || '')
                     ? ` style="--work-stage-color: ${wo.stage_color}"`
                     : '';
-                const textCell = (value) => `<td title="${escapeHtml(value || '')}">${escapeHtml(value || '-')}</td>`;
-                const number = `<td><a class="marketing-wo-number" href="${escapeHtml(wo.urls.open)}"><span class="marketing-wo-number-prefix">${wo.is_complete ? '' : 'w'}</span>${escapeHtml(wo.number)}</a></td>`;
-                const stageTitle = [wo.status, 'Double-click for Work Stage history'].filter(Boolean).join(' · ');
-                const stage = `<td data-workorder-stage-history tabindex="0" aria-label="${escapeHtml(wo.status || 'No stage')}. Open Work Stage history" title="${escapeHtml(stageTitle)}"><span class="marketing-workorder-stage work-stage-color"${stageStyle}>${escapeHtml(wo.status ?? '')}</span></td>`;
+                const textCell = value => `<td data-workorder-overflow>${escapeHtml(value || '-')}</td>`;
+                const number = `<td data-workorder-overflow><a class="marketing-wo-number" href="${escapeHtml(wo.urls.open)}"><span class="marketing-wo-number-prefix">${wo.is_complete ? '' : 'w'}</span>${escapeHtml(wo.number)}</a></td>`;
+                const stage = `<td data-workorder-overflow data-workorder-stage-history tabindex="0" aria-label="${escapeHtml(wo.status || 'No stage')}. Open Work Stage history"><span class="marketing-workorder-stage work-stage-color"${stageStyle}>${escapeHtml(wo.status ?? '')}</span></td>`;
                 const estimate = textCell(wo.estimate_amount?.display);
-                const estimateDate = textCell(wo.estimate_date?.display);
+                const estimateDate = wo.estimate_date_overdue
+                    ? `<td data-workorder-overflow="${escapeHtml(wo.estimate_date.display)}"><span class="marketing-estimate-overdue">${escapeHtml(wo.estimate_date.display)}</span><span class="visually-hidden"> · Awaiting approval for at least 5 days</span></td>`
+                    : textCell(wo.estimate_date?.display);
                 const invoice = textCell(wo.sales_invoice_amount?.display);
                 const invoiceDate = textCell(wo.sales_invoice_date?.display);
+                const invoicePaid = wo.invoice_paid_tooltip
+                    ? `<td title="${escapeHtml(wo.invoice_paid_tooltip)}">${escapeHtml(wo.sales_invoice_paid_at?.display || '-')}</td>`
+                    : textCell(wo.sales_invoice_paid_at?.display);
                 const approval = `<td class="marketing-approval-cell"><button type="button" class="marketing-approval-button" aria-label="Edit approval date for ${escapeHtml(wo.number_label)}" aria-haspopup="dialog" aria-controls="marketingApprovalEditor" aria-expanded="false"
                     ${wo.approval_tooltip ? `data-approval-tooltip data-bs-title="${escapeHtml(wo.approval_tooltip)}"` : ''}>${escapeHtml(wo.approval_date?.display || '…')}</button></td>`;
                 const part = textCell(wo.part_number);
@@ -5540,6 +5646,7 @@
                         approval_date: approval,
                         invoice,
                         invoice_date: invoiceDate,
+                        invoice_paid: invoicePaid,
                         ro: textCell(wo.ro_number),
                         stage,
                         stage_date: textCell(wo.stage_date?.display),
@@ -5560,7 +5667,7 @@
                 return `
 ${rowStart}
   ${number}${stage}${textCell(wo.ro_number)}${part}${description}${serial}${textCell(wo.task)}${textCell(wo.terms)}
-  ${estimate}${estimateDate}${approval}${invoice}${invoiceDate}${textCell(wo.shipping_shipment_at?.display)}${textCell(wo.shipping_awb_no)}
+  ${estimate}${estimateDate}${approval}${invoice}${invoiceDate}${invoicePaid}${textCell(wo.shipping_shipment_at?.display)}${textCell(wo.shipping_awb_no)}
 </tr>`;
             }
 
@@ -5571,7 +5678,7 @@ ${rowStart}
 
             function renderWorkorders(items, append = false) {
                 if (!append) {
-                    disposeApprovalTooltips(workordersRows);
+                    disposeWorkorderTooltips(workordersRows);
                     state.workordersById.clear();
                 }
 
@@ -5593,18 +5700,137 @@ ${rowStart}
                 }
             }
 
-            function syncWorkorderSalesDatePlaceholderState() {
-                workorderSalesDateInputs.forEach((input) => {
-                    input.classList.toggle('is-marketing-empty-date', !input.value);
+            function setWorkorderSalesField(field, value) {
+                const text = value ?? '';
+                workorderSalesEditors.get(field).textContent = text;
+                workorderSalesForm.elements[field].value = text;
+            }
+
+            function normalizeWorkorderSalesDate(input) {
+                const picker = input._projectDatePicker;
+                const editor = workorderSalesEditors.get(input.name);
+                const text = editor.textContent;
+                const date = picker?.config.parseDate(text);
+                const value = date ? picker.config.formatDate(date) : text;
+                if (value !== text) editor.textContent = value;
+                input.value = value;
+                return date || null;
+            }
+
+            function initWorkorderSalesCalendars() {
+                workorderSalesDateInputs.forEach(input => {
+                    const button = input.parentElement.querySelector('[data-marketing-sales-calendar]');
+                    const editor = workorderSalesEditors.get(input.name);
+                    const picker = input._projectDatePicker;
+                    if (!button?.hidden || !picker || !window.Popper) return;
+
+                    const calendar = picker.calendarContainer;
+                    calendar.id = button.getAttribute('aria-controls');
+                    workorderSalesModalEl.append(calendar);
+                    let position = null;
+                    picker.set({
+                        clickOpens: false,
+                        allowInput: false,
+                        ignoredFocusElements: [button, editor],
+                        position() {
+                            if (position) {
+                                position.update();
+                                return;
+                            }
+
+                            position = window.Popper.createPopper(editor, calendar, {
+                                strategy: 'fixed',
+                                placement: 'bottom-start',
+                                modifiers: [
+                                    { name: 'offset', options: { offset: [0, 4] } },
+                                    { name: 'flip', options: { padding: 8 } },
+                                    { name: 'preventOverflow', options: { padding: 8 } },
+                                ],
+                            });
+                            position.forceUpdate();
+                            button.setAttribute('aria-expanded', 'true');
+                            const day = calendar.querySelector('.flatpickr-day.selected')
+                                || calendar.querySelector('.flatpickr-day.today')
+                                || calendar.querySelector('.flatpickr-day:not(.flatpickr-disabled):not(.prevMonthDay):not(.nextMonthDay)');
+                            day?.focus({ preventScroll: true });
+                        },
+                    });
+                    picker.config.onChange.push(() => {
+                        editor.textContent = input.value;
+                    });
+                    picker.config.onClose.push(() => {
+                        button.setAttribute('aria-expanded', 'false');
+                        position?.destroy();
+                        position = null;
+                        if (calendar.contains(document.activeElement)) {
+                            button.focus({ preventScroll: true });
+                        }
+                    });
+                    calendar.addEventListener('keydown', event => {
+                        if (event.key !== 'Escape') return;
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        picker.close();
+                    }, true);
+                    button.addEventListener('click', () => {
+                        button.focus({ preventScroll: true });
+                        if (!picker.isOpen) {
+                            const date = normalizeWorkorderSalesDate(input);
+                            const rawDate = input.value;
+                            picker.setDate(date, false);
+                            if (!date) input.value = rawDate;
+                        }
+                        picker.toggle();
+                    });
+                    button.hidden = false;
                 });
             }
 
-            function setWorkorderSalesDateValue(input, value) {
-                if (!input) return;
+            function closeWorkorderSalesCalendars() {
+                workorderSalesDateInputs.forEach(input => {
+                    if (input._projectDatePicker?.isOpen) input._projectDatePicker.close();
+                });
+            }
 
-                input.value = value || '';
-                const picker = input._projectDatePicker || input._flatpickr;
-                picker?.setDate(input.value || null, false);
+            function setupWorkorderSalesDialogDrag() {
+                const handle = workorderSalesForm.querySelector('[data-marketing-edit-drag-handle]');
+                let drag = null;
+                let offsetX = 0;
+                let offsetY = 0;
+
+                const positionDialog = (x, y) => {
+                    const rect = workorderSalesForm.getBoundingClientRect();
+                    offsetX = Math.max(offsetX - rect.left, Math.min(x, offsetX + workorderSalesModalEl.clientWidth - rect.right));
+                    offsetY = Math.max(offsetY - rect.top, Math.min(y, offsetY + workorderSalesModalEl.clientHeight - rect.bottom));
+                    workorderSalesForm.style.translate = `${offsetX}px ${offsetY}px`;
+                };
+
+                handle.addEventListener('pointerdown', event => {
+                    if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')) return;
+
+                    closeWorkorderSalesCalendars();
+                    drag = { id: event.pointerId, x: event.clientX - offsetX, y: event.clientY - offsetY };
+                    handle.setPointerCapture(event.pointerId);
+                    handle.classList.add('is-dragging');
+                    event.preventDefault();
+                });
+                handle.addEventListener('pointermove', event => {
+                    if (drag?.id !== event.pointerId) return;
+                    positionDialog(event.clientX - drag.x, event.clientY - drag.y);
+                });
+                handle.addEventListener('lostpointercapture', () => {
+                    drag = null;
+                    handle.classList.remove('is-dragging');
+                });
+                window.addEventListener('resize', () => {
+                    if (offsetX || offsetY) positionDialog(offsetX, offsetY);
+                });
+                workorderSalesModalEl.addEventListener('hidden.bs.modal', () => {
+                    if (drag && handle.hasPointerCapture(drag.id)) handle.releasePointerCapture(drag.id);
+                    offsetX = 0;
+                    offsetY = 0;
+                    workorderSalesForm.style.removeProperty('translate');
+                });
             }
 
             function openWorkorderSalesModal(id) {
@@ -5613,17 +5839,17 @@ ${rowStart}
 
                 state.editingWorkorder = wo;
                 workorderSalesTitle.textContent = `Edit ${wo.number_label || 'WO'}`;
-                workorderSalesForm.reset();
-                workorderSalesForm.elements.wo_terms.value = wo.terms || '';
-                workorderSalesForm.elements.wo_estimate_amount.value = wo.estimate_amount?.value || '';
-                setWorkorderSalesDateValue(workorderSalesForm.elements.estimate_date, wo.estimate_date?.display || '');
+                setWorkorderSalesField('wo_terms', wo.terms);
+                setWorkorderSalesField('wo_estimate_amount', wo.estimate_amount?.value);
+                setWorkorderSalesField('estimate_date', wo.estimate_date?.display);
+                setWorkorderSalesField('wo_estimate_sent_at', wo.estimate_sent_date?.display);
                 workorderSalesApprovalDate.dataset.originalDate = wo.approval_date?.display || '';
-                setWorkorderSalesDateValue(workorderSalesApprovalDate, wo.approval_date?.display);
-                workorderSalesForm.elements.sales_invoice_amount.value = wo.sales_invoice_amount?.value || '';
-                setWorkorderSalesDateValue(workorderSalesForm.elements.sales_invoice_date, wo.sales_invoice_date?.display || '');
-                setWorkorderSalesDateValue(workorderSalesForm.elements.shipping_shipment_at, wo.shipping_shipment_at?.display || '');
-                workorderSalesForm.elements.shipping_awb_no.value = wo.shipping_awb_no || '';
-                syncWorkorderSalesDatePlaceholderState();
+                setWorkorderSalesField('approve_date', wo.approval_date?.display);
+                setWorkorderSalesField('sales_invoice_amount', wo.sales_invoice_amount?.value);
+                setWorkorderSalesField('sales_invoice_date', wo.sales_invoice_date?.display);
+                setWorkorderSalesField('sales_invoice_paid_at', wo.sales_invoice_paid_at?.display);
+                setWorkorderSalesField('shipping_shipment_at', wo.shipping_shipment_at?.display);
+                setWorkorderSalesField('shipping_awb_no', wo.shipping_awb_no);
                 bootstrap.Modal.getOrCreateInstance(workorderSalesModalEl).show();
             }
 
@@ -5669,14 +5895,15 @@ ${rowStart}
                 state.workordersById.set(Number(wo.id), wo);
                 const row = workordersRows.querySelector(`tr[data-workorder-id="${Number(wo.id)}"]`);
                 if (row) {
-                    disposeApprovalTooltips(row);
+                    disposeWorkorderTooltips(row);
                     row.outerHTML = renderWorkorderRow(wo);
                 }
             }
 
-            function disposeApprovalTooltips(root) {
+            function disposeWorkorderTooltips(root) {
                 if (approvalTrigger && root.contains(approvalTrigger)) closeWorkorderApproval();
-                root.querySelectorAll('[data-approval-tooltip]').forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
+                root.querySelectorAll('[data-approval-tooltip], [data-workorder-overflow]')
+                    .forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
             }
 
             function refreshEditedWorkorder(wo, editedScope) {
@@ -5684,7 +5911,7 @@ ${rowStart}
                 if (!wo || (editedScope !== state.workordersScope && !state.workordersById.has(Number(wo.id)))) return;
 
                 const filters = currentWorkorderFilters();
-                const mutableFilters = ['q', 'stages', 'terms', 'estimate', 'estimate_date', 'approval_date', 'invoice', 'invoice_date', 'ship_date', 'awb'];
+                const mutableFilters = ['q', 'stages', 'terms', 'estimate', 'estimate_date', 'approval_date', 'invoice', 'invoice_date', 'invoice_paid', 'ship_date', 'awb'];
                 if (state.workordersLoading || mutableFilters.some(key => filters[`wo_${key}`])) {
                     reloadWorkordersForFilterChange();
                 } else if (state.workordersById.has(Number(wo.id))) {
@@ -5797,7 +6024,11 @@ ${rowStart}
                 if (!wo || workorderSalesSubmit.disabled) return;
                 const editedScope = state.workordersScope;
 
+                workorderSalesDateInputs.forEach(normalizeWorkorderSalesDate);
                 const payload = formDataObject(workorderSalesForm);
+                if ((payload.sales_invoice_paid_at || '') === (wo.sales_invoice_paid_at?.display || '')) {
+                    delete payload.sales_invoice_paid_at;
+                }
                 const approvalDate = payload.approve_date?.trim() || '';
                 const originalApprovalDate = workorderSalesApprovalDate.dataset.originalDate;
                 if (approvalDate === originalApprovalDate) {
@@ -6789,7 +7020,7 @@ ${rowStart}
                     ? { wo_q: initialWorkorderSearch }
                     : savedWorkorderFilters[workorderFilterView(scope)];
 
-                disposeApprovalTooltips(workordersRows);
+                disposeWorkorderTooltips(workordersRows);
                 state.workordersRequestController?.abort();
                 state.workordersRequestController = null;
                 state.workordersScope = scope;
@@ -6801,7 +7032,10 @@ ${rowStart}
                 workorderTable.removeAttribute('aria-busy');
 
                 const head = allCompanies ? allWorkordersHead : customerWorkordersHead;
-                if (workorderTable.tHead !== head) workorderTable.tHead.replaceWith(head);
+                if (workorderTable.tHead !== head) {
+                    disposeWorkorderTooltips(workorderTable.tHead);
+                    workorderTable.tHead.replaceWith(head);
+                }
                 const pane = allCompanies ? allWorkordersPane : workordersPane;
                 if (workordersSection.parentElement !== pane) pane.prepend(workordersSection);
                 workordersRows.innerHTML = workorderStatusRow(loadingHtml('Loading'));
@@ -6832,12 +7066,19 @@ ${rowStart}
             }
 
             function renderSalesNavigation() {
-                const activeButton = state.activeTab === allWorkordersTab ? workordersButton : customersButton;
-                [workordersButton, customersButton].forEach((button) => {
+                const showNotifications = state.activeTab === notificationsTab;
+                const activeButton = showNotifications ? notificationsButton
+                    : state.activeTab === allWorkordersTab ? workordersButton : customersButton;
+                [workordersButton, customersButton, notificationsButton].forEach((button) => {
                     const active = button === activeButton && !companyInfoOpen;
                     button.classList.toggle('is-active', active);
                     button.setAttribute('aria-pressed', String(active));
                 });
+                shell.hidden = showNotifications;
+                notificationsPane.hidden = !showNotifications;
+                const activateNotifications = showNotifications && !companyInfoOpen && notificationsPane.inert;
+                notificationsPane.inert = !showNotifications || companyInfoOpen;
+                if (activateNotifications) notificationsPane.dispatchEvent(new Event('sales-notifications-shown'));
             }
 
             function renderCustomerDetails() {
@@ -6879,10 +7120,11 @@ ${rowStart}
             function syncSalesTabUrl(tab = state.activeTab) {
                 const url = new URL(window.location.href);
                 url.searchParams.set('tab', tab);
-                if (tab === companyInfoTab) {
+                if (tab === notificationsTab || tab === companyInfoTab) {
                     url.searchParams.delete('files');
                     url.searchParams.delete('file_category');
                 }
+                if (tab === notificationsTab) url.searchParams.delete('wo');
                 window.history.replaceState({}, '', url.toString());
             }
 
@@ -6941,6 +7183,7 @@ ${rowStart}
             setupEstimateEmailSettings();
             workordersButton.addEventListener('click', () => openSalesSection(allWorkordersTab));
             customersButton.addEventListener('click', () => openSalesSection(state.customerTab));
+            notificationsButton.addEventListener('click', () => openSalesSection(notificationsTab));
             companyInfoClose.addEventListener('click', closeCompanyInfo);
             companyInfoViewport.addEventListener('click', (event) => {
                 if (event.target === companyInfoViewport && closeCompanyInfo()) {
@@ -7083,7 +7326,24 @@ ${rowStart}
                     : '',
                 container: 'body',
                 placement: 'bottom',
-                customClass: 'marketing-workorders-filter-tooltip',
+                customClass: 'marketing-workorders-text-tooltip',
+            });
+
+            workorderHeads.forEach(head => {
+                [...head.rows[0].cells].filter(cell => !cell.firstElementChild && !cell.title).forEach(cell => {
+                    cell.setAttribute('data-workorder-overflow', '');
+                });
+            });
+            new bootstrap.Tooltip(workorderTable, {
+                selector: '[data-workorder-overflow]',
+                trigger: 'hover',
+                title: cell => cell.scrollWidth > cell.clientWidth && getComputedStyle(cell).textOverflow === 'ellipsis'
+                    ? cell.dataset.workorderOverflow || cell.textContent.trim()
+                    : '',
+                container: 'body',
+                boundary: 'viewport',
+                delay: { show: 400, hide: 0 },
+                customClass: 'marketing-workorders-text-tooltip',
             });
 
             new bootstrap.Tooltip(workordersRows, {
@@ -7282,11 +7542,12 @@ ${rowStart}
             });
 
             workorderSalesModalEl?.addEventListener('shown.bs.modal', (event) => {
-                disableAutocomplete(event.currentTarget);
                 window.initProjectDatePickers?.(event.currentTarget);
-                syncWorkorderSalesDatePlaceholderState();
-                workorderSalesForm?.elements?.sales_invoice_amount?.focus();
+                initWorkorderSalesCalendars();
             });
+
+            setupWorkorderSalesDialogDrag();
+            workorderSalesModalEl?.addEventListener('hide.bs.modal', closeWorkorderSalesCalendars);
 
             workorderSalesModalEl?.addEventListener('hidden.bs.modal', () => {
                 state.editingWorkorder = null;
@@ -7321,6 +7582,31 @@ ${rowStart}
             noteForm.addEventListener('submit', addNote);
             createForm.addEventListener('submit', addCompany);
             workorderSalesForm?.addEventListener('submit', saveWorkorderSalesFields);
+            workorderSalesEditors.forEach((editor, field) => {
+                const input = workorderSalesForm.elements[field];
+                const label = document.getElementById(editor.getAttribute('aria-labelledby'));
+                label.addEventListener('click', () => editor.focus());
+                editor.addEventListener('input', () => {
+                    const text = editor.innerText;
+                    const value = text.replace(/[\r\n]/g, '').slice(0, Number(editor.dataset.maxLength));
+                    if (text !== value || editor.firstElementChild) {
+                        editor.textContent = value;
+                        window.getSelection()?.collapse(editor, editor.childNodes.length);
+                    }
+                    input.value = value;
+                });
+                if (input.hasAttribute('data-project-date')) {
+                    editor.addEventListener('blur', () => normalizeWorkorderSalesDate(input));
+                }
+                editor.addEventListener('beforeinput', event => {
+                    if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') event.preventDefault();
+                });
+                editor.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter' || event.isComposing) return;
+                    event.preventDefault();
+                    if (!event.repeat) workorderSalesForm.requestSubmit();
+                });
+            });
             marketingFileUploadForm.addEventListener('submit', event => event.preventDefault());
             marketingFileNotifyForm.addEventListener('submit', notifyMarketingFileRecipients);
             marketingFileCategory.addEventListener('change', () => {
@@ -7375,8 +7661,6 @@ ${rowStart}
                 clearMarketingFileDragState();
                 stageMarketingFiles(event.dataTransfer.files);
             });
-            workorderSalesForm?.addEventListener('input', syncWorkorderSalesDatePlaceholderState);
-            workorderSalesForm?.addEventListener('change', syncWorkorderSalesDatePlaceholderState);
 
             contactsList.addEventListener('input', handleDirtyFieldChange);
             contactsList.addEventListener('change', handleDirtyFieldChange);
@@ -7486,19 +7770,22 @@ ${rowStart}
                 } catch (_) {}
                 const keepCompanyInfo = restoreCompanyInfo === true;
                 const startWithAllWorkorders = state.activeTab === allWorkordersTab && !keepCompanyInfo;
-                const firstWorkorders = startWithAllWorkorders ? showActiveSection({ persist: false }) : Promise.resolve();
-                if (startWithAllWorkorders) {
+                const startWithNotifications = state.activeTab === notificationsTab && !keepCompanyInfo;
+                const startWithSection = startWithAllWorkorders || startWithNotifications;
+                const firstSection = startWithSection ? showActiveSection({ persist: false }) : Promise.resolve();
+                if (startWithSection) {
+                    if (startWithNotifications) syncSalesTabUrl();
                     marketingPage.classList.add('is-layout-ready');
                 }
 
-                const loadingCompanies = firstWorkorders.then(loadCustomers);
+                const loadingCompanies = firstSection.then(loadCustomers);
                 initCustomerPicker(loadingCompanies);
 
-                await firstWorkorders;
+                await firstSection;
                 const initialCustomerId = await restoreSelectedCustomerId();
                 if (initialCustomerId) {
-                    await openCustomer(initialCustomerId, { keepCompanyInfo: keepCompanyInfo || startWithAllWorkorders, persist: false });
-                } else if (!startWithAllWorkorders) {
+                    await openCustomer(initialCustomerId, { keepCompanyInfo: keepCompanyInfo || startWithSection, persist: false });
+                } else if (!startWithSection) {
                     renderCustomerDetails();
                     if (restoreCompanyInfo === false) {
                         await showActiveSection({ persist: false });

@@ -16,7 +16,9 @@ class WorkorderBushingSelection
         $parts = app(WorkorderPartScopeResolver::class)->filterTdrComponents(
             Component::whereIn('manual_id', $wo->usedManualIds())->bushingCandidates()->get(), $wo
         )->filter(fn ($part) => $iplRules->allowsComponentForUnit(
-            $wo->unit, (string) $part->ipl_num, (int) $part->manual_id));
+            $wo->unit, (string) $part->ipl_num, (int) $part->manual_id))
+            ->filter(fn ($part) => \App\Models\StdProcess::stdRowEffMatchesUnit(
+                (string) $part->eff_code, (string) $wo->unit->eff_code));
         return BushingPrlGrouping::groups($parts, $grouping);
     }
 

@@ -142,6 +142,28 @@
             margin: 0;
         }
 
+        .access-role-grants {
+            flex: 0 0 auto;
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--bs-border-color);
+        }
+
+        .access-role-grants legend {
+            font-size: .9rem;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+
+        .access-role-grants-options {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 14px;
+        }
+
+        .access-role-grants-options .form-check {
+            margin-bottom: 0;
+        }
+
         .access-panel-body {
             display: grid;
             flex: 1 1 auto;
@@ -379,6 +401,7 @@
                                         @foreach($groupFeatures as $featureKey => $feature)
                                             @php
                                                 $records = $accessRecords->get($featureKey, collect());
+                                                $roleCount = count($allowedRoleIdsByFeature->get($featureKey, []));
                                             @endphp
                                             <button type="button"
                                                     class="access-feature-button {{ $featureKey === $firstFeatureKey ? 'active' : '' }}"
@@ -387,7 +410,7 @@
                                                 <span class="access-feature-label">
                                                     <i class="bi bi-person-lock me-1"></i>{{ $feature['label'] }}
                                                 </span>
-                                                <span class="badge text-bg-secondary access-feature-count">{{ $records->count() }}</span>
+                                                <span class="badge text-bg-secondary access-feature-count" @if(isset($feature['roles_setting'])) title="{{ $roleCount }} roles, {{ $records->count() }} individual grants" @endif>{{ $records->count() + $roleCount }}</span>
                                             </button>
                                         @endforeach
                                     </div>
@@ -400,9 +423,10 @@
                         @foreach($features as $featureKey => $feature)
                             @php
                                 $records = $accessRecords->get($featureKey, collect());
+                                $allowedRoleIds = $allowedRoleIdsByFeature->get($featureKey, []);
                                 $assignedUserIds = $assignedUserIdsByFeature[$featureKey] ?? [];
                                 $availableUsers = $users->reject(fn ($user) => in_array((int) $user->id, $assignedUserIds, true)
-                                    || (empty($feature['user_flag']) && $user->isSystemAdmin()));
+                                    || (empty($feature['user_flag']) && empty($feature['roles_setting']) && $user->isSystemAdmin()));
                             @endphp
 
                             <section id="{{ $feature['dom_id'] }}"
@@ -413,8 +437,31 @@
                                         <h2>{{ $feature['label'] }}</h2>
                                         <div class="text-muted small">{{ $feature['group'] }}</div>
                                     </div>
-                                    <span class="badge text-bg-secondary">{{ $records->count() }}</span>
+                                    <span class="badge text-bg-secondary" @if(isset($feature['roles_setting'])) title="{{ count($allowedRoleIds) }} roles, {{ $records->count() }} individual grants" @endif>{{ $records->count() + count($allowedRoleIds) }}</span>
                                 </div>
+
+                                @if(!empty($feature['roles_setting']))
+                                    <form method="POST" action="{{ route('admin.access.roles.update', $featureKey) }}"
+                                          class="access-role-grants" data-access-roles-form data-no-spinner>
+                                        @csrf
+                                        @method('PUT')
+                                        <input type="hidden" name="save_roles" value="1">
+                                        <fieldset>
+                                            <legend>Allowed roles</legend>
+                                            <div class="access-role-grants-options">
+                                                @foreach($roles as $role)
+                                                    <label class="form-check">
+                                                        <input type="checkbox" class="form-check-input" name="role_ids[]" value="{{ $role->id }}"
+                                                            @checked(in_array((int) $role->id, $allowedRoleIds, true))>
+                                                        <span class="form-check-label">{{ $role->name }}</span>
+                                                    </label>
+                                                @endforeach
+                                            </div>
+                                        </fieldset>
+                                        <button type="submit" class="btn btn-primary btn-sm mt-2">Save roles</button>
+                                        <span class="text-muted small ms-2">Workorder access is also required.</span>
+                                    </form>
+                                @endif
 
                                 <div class="access-panel-body">
                                     <section class="access-column">
@@ -575,11 +622,13 @@
                     submit.disabled = !hasCheckedUser;
                 }
             }
-            document.querySelectorAll('[data-access-form], .access-remove-form').forEach(form => {
+            document.querySelectorAll('[data-access-form], [data-access-roles-form], .access-remove-form').forEach(form => {
                 form.addEventListener('submit', async event => {
                     event.preventDefault();
                     if (!window.confirmDialog) { window.showNotification?.('Confirmation dialog is unavailable.', 'error'); return; }
-                    if (await window.confirmDialog({title: 'Change access', message: form.classList.contains('access-remove-form') ? 'Remove this access?' : 'Grant access to selected users?', okText: 'Save', cancelText: 'Cancel'})) {
+                    const message = form.hasAttribute('data-access-roles-form') ? 'Apply the selected roles to this page?'
+                        : (form.classList.contains('access-remove-form') ? 'Remove this access?' : 'Grant access to selected users?');
+                    if (await window.confirmDialog({title: 'Change access', message, okText: 'Save', cancelText: 'Cancel'})) {
                         HTMLFormElement.prototype.submit.call(form);
                     }
                 });

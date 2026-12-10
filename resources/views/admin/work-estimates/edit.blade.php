@@ -6,6 +6,7 @@
 
 @section('content')
     <div class="card m-2 work-estimate-card">
+        @include('admin.workorders.partials.status-tabs')
         <form id="workEstimate" class="work-estimate-form" novalidate data-no-spinner
               data-save-url="{{ route('tdrs.work-estimate.update', $workorder) }}"
               data-preview-url="{{ route('tdrs.work-estimate.preview', $workorder) }}"
@@ -13,8 +14,8 @@
               data-print-url="{{ route('tdrs.work-estimate.print', $workorder) }}"
               data-revision="{{ $draft['revision'] }}" data-max-lines="{{ \App\Services\WorkEstimate::MAX_LINES }}">
             <div class="card-header d-flex flex-wrap align-items-center gap-2 work-estimate-toolbar">
-                <a class="btn btn-sm btn-outline-info" href="{{ route('mains.show', $workorder) }}">
-                    <i class="bi bi-arrow-left" aria-hidden="true"></i> {{ __('Main') }}
+                <a class="btn btn-sm btn-outline-info" href="{{ route('workorders.status.estimates', ['number' => $workorder->number]) }}">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i> {{ __('WO Status') }}
                 </a>
                 <h1 class="h5 mb-0 me-auto">{{ __('Work Estimate') }} <span class="text-body-secondary">· WO {{ $workorder->number }}</span></h1>
                 <button type="submit" class="btn btn-sm btn-primary" value="save">{{ __('Save Draft') }}</button>

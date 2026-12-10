@@ -1856,7 +1856,7 @@ class TdrController extends Controller
             ->get();
 
         $hasProcessFormTdrs = Tdr::where('workorder_id', $current_wo->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->exists();
 
         $inspectsUnit = WorkorderUnitInspection::where('workorder_id', $current_wo->id)
@@ -2053,14 +2053,7 @@ class TdrController extends Controller
 
         $visibleIds = Tdr::query()
             ->where('workorder_id', $workorder->id)
-            ->where('use_tdr', true)
-            ->where('use_process_forms', true)
-            // Match the active table: component() includes archived parts for
-            // historical forms, but those rows are not sent by the drag handler.
-            ->where(function ($query) {
-                $query->whereNull('component_id')
-                    ->orWhereHas('component', fn ($component) => $component->whereNull('components.deleted_at'));
-            })
+            ->visibleInActiveTable()
             ->pluck('id')
             ->map(fn ($id): int => (int) $id)
             ->values();
@@ -2821,7 +2814,7 @@ class TdrController extends Controller
         $quarantineProcessNameId = ProcessName::whereIdentityName('Quarantine')->value('id');
 
         return Tdr::where('workorder_id', $workorder->id)
-            ->where('use_process_forms', true)
+            ->visibleInActiveTable()
             ->with('tdrProcesses:id,tdrs_id,process_names_id')
             ->get()
             ->sum(function (Tdr $tdr) use ($quarantineProcessNameId): int {

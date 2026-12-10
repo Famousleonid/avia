@@ -15,6 +15,7 @@ use App\Models\Manual;
 use App\Models\WoBushingBatch;
 use App\Models\WoBushingLine;
 use App\Models\WoBushingProcess;
+use App\Services\BushingRouteBatches;
 use App\Services\WoBushingRelationalSync;
 use App\Services\WorkorderPartScopeResolver;
 use App\Support\WoBushingProcessColumnKey;
@@ -354,7 +355,8 @@ class WoBushingController extends Controller
 
     private function bushingGroupsForManual(int $manualId, ?Workorder $workorder = null)
     {
-        $bushings = Component::where('manual_id', $manualId)
+        $manualIds = $workorder ? $workorder->usedManualIds() : [$manualId];
+        $bushings = Component::whereIn('manual_id', $manualIds)
             ->bushingCandidates()
             ->get()
             ->sort(function (Component $left, Component $right): int {
@@ -387,11 +389,13 @@ class WoBushingController extends Controller
         if ($workorder) {
             $bushings = app(WorkorderPartScopeResolver::class)
                 ->filterTdrComponents($bushings, $workorder);
+            $allowed = app(\App\Services\WorkorderBushingSelection::class)->families($workorder)->flatten(1)->pluck('id');
+            $bushings = $bushings->whereIn('id', $allowed);
         }
 
         return BushingPrlGrouping::groups($bushings)
             ->mapWithKeys(fn ($family, string $key): array => [str_starts_with($key, 'part-group|')
-                ? $key : $this->bushingGroupIpl($family->first()) => $family])
+                || count($manualIds) > 1 ? $key : $this->bushingGroupIpl($family->first()) => $family])
             ->sort(function ($leftGroup, $rightGroup): int {
                 $left = $leftGroup->first();
                 $right = $rightGroup->first();
@@ -522,8 +526,7 @@ class WoBushingController extends Controller
         $outside = $componentIds->first(fn (int $id): bool =>
             ! app(WorkorderPartScopeResolver::class)->allowsTdrComponent($workorder, $id)
         );
-        $eligible = Component::query()->whereKey($componentIds)
-            ->where('manual_id', $workorder->unit->manual_id)->bushingCandidates()->pluck('id');
+        $eligible = app(\App\Services\WorkorderBushingSelection::class)->families($workorder)->flatten(1)->pluck('id');
         if ($componentIds->diff($eligible)->isNotEmpty()) {
             throw ValidationException::withMessages([
                 'group_bushings' => __('A selected part is not a bushing or a member of a Bushing group.'),
@@ -561,6 +564,7 @@ class WoBushingController extends Controller
     {
         $current_wo = Workorder::findOrFail($id);
         $manual_id = $current_wo->unit->manual_id;
+        $manualIds = $current_wo->usedManualIds();
 
         $bushings = $this->bushingGroupsForWorkorder($current_wo);
 
@@ -568,8 +572,8 @@ class WoBushingController extends Controller
         $machiningProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(ProcessName::BUSHING_MACHINING_NAMES);
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -577,8 +581,8 @@ class WoBushingController extends Controller
         $stressReliefProcesses = Process::whereHas('process_name', function ($query) {
                 $query->whereIdentityNames(self::stressReliefProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -586,8 +590,8 @@ class WoBushingController extends Controller
         $ndtProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(self::bushingNdtProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -595,8 +599,8 @@ class WoBushingController extends Controller
         $passivationProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Passivation');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -604,8 +608,8 @@ class WoBushingController extends Controller
         $cadProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Cad plate');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -613,8 +617,8 @@ class WoBushingController extends Controller
         $anodizingProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Anodizing');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -622,8 +626,8 @@ class WoBushingController extends Controller
         $xylanProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Xylan coating');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -631,7 +635,7 @@ class WoBushingController extends Controller
         // Get all manuals for dropdown
         $manuals = Manual::all();
 
-        $bushingProcessComments = \App\Models\ManualProcess::where('manual_id', $manual_id)
+        $bushingProcessComments = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
             ->pluck('process_comment', 'processes_id');
 
         return view('admin.wo_bushings.create', compact(
@@ -784,6 +788,7 @@ class WoBushingController extends Controller
     {
         $current_wo = Workorder::findOrFail($id);
         $manual_id = $current_wo->unit->manual_id;
+        $manualIds = $current_wo->usedManualIds();
 
         $bushings = $this->bushingGroupsForWorkorder($current_wo);
 
@@ -791,8 +796,8 @@ class WoBushingController extends Controller
         $machiningProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(ProcessName::BUSHING_MACHINING_NAMES);
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -800,8 +805,8 @@ class WoBushingController extends Controller
         $stressReliefProcesses = Process::whereHas('process_name', function ($query) {
                 $query->whereIdentityNames(self::stressReliefProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -809,8 +814,8 @@ class WoBushingController extends Controller
         $ndtProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(self::bushingNdtProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -818,8 +823,8 @@ class WoBushingController extends Controller
         $passivationProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Passivation');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -827,8 +832,8 @@ class WoBushingController extends Controller
         $cadProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Cad plate');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -836,8 +841,8 @@ class WoBushingController extends Controller
         $anodizingProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Anodizing');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -845,8 +850,8 @@ class WoBushingController extends Controller
         $xylanProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Xylan coating');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -860,7 +865,7 @@ class WoBushingController extends Controller
         // Get all vendors
         $vendors = Vendor::all();
 
-        $bushingProcessComments = \App\Models\ManualProcess::where('manual_id', $manual_id)
+        $bushingProcessComments = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
             ->pluck('process_comment', 'processes_id');
 
         return view('admin.wo_bushings.show', compact(
@@ -893,36 +898,37 @@ class WoBushingController extends Controller
     {
         $current_wo = Workorder::findOrFail($workorder_id);
         $manual_id = $current_wo->unit->manual_id;
+        $manualIds = $current_wo->usedManualIds();
         $bushingProcessNameIdsByField = $this->bushingProcessNameIdsByField();
 
         $bushings = $this->bushingGroupsForWorkorder($current_wo);
 
         $machiningProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityNames(ProcessName::BUSHING_MACHINING_NAMES))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $stressReliefProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityNames(self::stressReliefProcessNames()))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $ndtProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityNames(self::bushingNdtProcessNames()))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $passivationProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityName('Passivation'))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $cadProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityName('Cad plate'))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $anodizingProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityName('Anodizing'))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $xylanProcesses = Process::whereHas('process_name', fn($q) => $q->whereIdentityName('Xylan coating'))
-            ->whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
+            ->whereHas('manuals', fn($q) => $q->whereIn('manual_id', $manualIds))
             ->with('process_name')->get();
 
         $woBushing = WoBushing::where('workorder_id', $current_wo->id)->with('lines')->first();
@@ -936,7 +942,7 @@ class WoBushingController extends Controller
 
         $returnTo = route('tdrs.show', ['id' => $current_wo->id]);
 
-        $bushingProcessComments = \App\Models\ManualProcess::where('manual_id', $manual_id)
+        $bushingProcessComments = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
             ->pluck('process_comment', 'processes_id');
 
         return view('admin.wo_bushings.partial', compact(
@@ -973,6 +979,7 @@ class WoBushingController extends Controller
         $woBushing = WoBushing::findOrFail($id);
         $current_wo = $woBushing->workorder;
         $manual_id = $current_wo->unit->manual_id;
+        $manualIds = $current_wo->usedManualIds();
 
         $bushingProcessNameIdsByField = $this->bushingProcessNameIdsByField();
 
@@ -982,8 +989,8 @@ class WoBushingController extends Controller
         $machiningProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(ProcessName::BUSHING_MACHINING_NAMES);
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -991,8 +998,8 @@ class WoBushingController extends Controller
         $stressReliefProcesses = Process::whereHas('process_name', function ($query) {
                 $query->whereIdentityNames(self::stressReliefProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1000,8 +1007,8 @@ class WoBushingController extends Controller
         $ndtProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityNames(self::bushingNdtProcessNames());
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1009,8 +1016,8 @@ class WoBushingController extends Controller
         $passivationProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Passivation');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1018,8 +1025,8 @@ class WoBushingController extends Controller
         $cadProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Cad plate');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1027,8 +1034,8 @@ class WoBushingController extends Controller
         $anodizingProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Anodizing');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1036,8 +1043,8 @@ class WoBushingController extends Controller
         $xylanProcesses = Process::whereHas('process_name', function($query) {
                 $query->whereIdentityName('Xylan coating');
             })
-            ->whereHas('manuals', function($query) use ($manual_id) {
-                $query->where('manual_id', $manual_id);
+            ->whereHas('manuals', function($query) use ($manualIds) {
+                $query->whereIn('manual_id', $manualIds);
             })
             ->with('process_name')
             ->get();
@@ -1048,15 +1055,21 @@ class WoBushingController extends Controller
         $editState = $this->woBushingSync->editState($woBushing);
         $retainedManualLines = $editState['lines']->whereIn('id', $editState['retained']);
         $historyLines = $editState['lines']->whereIn('id', $editState['protected']);
+        $appendSourcesByLine = collect();
+        if (request()->user()?->isSystemAdmin()) {
+            $routes = app(BushingRouteBatches::class);
+            $appendSourcesByLine = $historyLines->whereNotIn('id', $editState['retained'])
+                ->mapWithKeys(fn (WoBushingLine $line) => [$line->id => $routes->supplementSources($line)]);
+        }
         $draftToken = $editState['token'];
         $bushData = array_values(array_filter($bushData,
             fn ($row) => !in_array($row['line_id'] ?? 0, $editState['protected'])));
 
-        $bushingProcessComments = \App\Models\ManualProcess::where('manual_id', $manual_id)
+        $bushingProcessComments = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
             ->pluck('process_comment', 'processes_id');
 
         return view('admin.wo_bushings.edit', compact(
-            'historyLines', 'draftToken', 'retainedManualLines',
+            'historyLines', 'draftToken', 'retainedManualLines', 'appendSourcesByLine',
             'bushingProcessComments',
             'current_wo',
             'woBushing',
@@ -1239,8 +1252,9 @@ class WoBushingController extends Controller
         }
 
         $manual_id = $current_wo->unit->manual_id;
-        $components = Component::where('manual_id', $manual_id)->get();
-        $manualProcesses = \App\Models\ManualProcess::where('manual_id', $manual_id)
+        $manualIds = $current_wo->usedManualIds();
+        $components = Component::whereIn('manual_id', $manualIds)->get();
+        $manualProcesses = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
             ->pluck('processes_id');
 
         $viewData = [
@@ -1706,6 +1720,67 @@ class WoBushingController extends Controller
         ]);
         $label = app(\App\Services\BushingRouteBatches::class)->split($woBushing, $data['wo_bushing_process_ids']);
         return response()->json(['success' => true, 'label' => $label]);
+    }
+
+    public function appendBatchProcess(Request $request, WoBushing $woBushing, BushingRouteBatches $routes)
+    {
+        abort_unless($request->user()?->isSystemAdmin(), 403);
+        $data = $request->validate([
+            'draft_token' => 'required|string|size:64',
+            'line_id' => 'required|integer|min:1',
+            'source_process_id' => 'required|integer|min:1',
+            'process_id' => 'required|integer|min:1',
+        ]);
+
+        return DB::transaction(function () use ($request, $woBushing, $routes, $data) {
+            WoBushing::whereKey($woBushing->id)->lockForUpdate()->firstOrFail();
+            $lineIds = $woBushing->lines()->orderBy('id')->lockForUpdate()->pluck('id');
+            WoBushingProcess::whereIn('wo_bushing_line_id', $lineIds)->orderBy('id')->lockForUpdate()->get();
+            WoBushingBatch::where('workorder_id', $woBushing->workorder_id)->orderBy('id')->lockForUpdate()->get();
+
+            $state = $this->woBushingSync->editState($woBushing);
+            abort_unless(hash_equals($state['token'], $data['draft_token']), 422,
+                __('Bushing data changed. Reopen the list before saving.'));
+            $line = $state['lines']->find($data['line_id']);
+            abort_unless($line && !in_array($line->id, $state['retained'], true), 422,
+                __('Select a bushing from the current CMM.'));
+            $source = $routes->supplementSources($line)->firstWhere('id', (int) $data['source_process_id']);
+            abort_unless($source, 422, __('Select an existing batch with an assigned RO.'));
+
+            $process = Process::with('process_name')->whereHas('manuals', fn ($query) =>
+                $query->where('manual_id', $line->component->manual_id))->find($data['process_id']);
+            $column = WoBushingProcessColumnKey::fromProcess($process);
+            abort_unless($process && in_array((int) $process->process_names_id, $this->bushingProcessNameIdsByField()[$column] ?? [], true),
+                422, __('Select a bushing process specification from the current CMM.'));
+            abort_if($line->processes->contains(fn ($row) => WoBushingProcessColumnKey::fromProcess($row->process) === $column),
+                422, __('This bushing already has an operation in that process column.'));
+
+            $sourceBatch = $source->batch;
+            $sourceColumn = $this->resolveBatchProcessKey($sourceBatch);
+            $batch = WoBushingBatch::create([
+                'workorder_id' => $woBushing->workorder_id,
+                'process_id' => $process->id,
+                'process_column_key' => $column,
+                'route_number' => $sourceBatch->route_number,
+                'route_label' => $routes->labels((int) $woBushing->workorder_id)[$sourceColumn][$sourceBatch->id] ?? $sourceBatch->route_label,
+                'manual_partition' => $sourceBatch->manual_partition,
+                'supplements_batch_id' => $sourceBatch->supplements_batch_id ?: $sourceBatch->id,
+            ]);
+            $operation = $line->processes()->create(['process_id' => $process->id, 'batch_id' => $batch->id, 'qty' => $source->qty]);
+            activity()->performedOn($woBushing->workorder)->causedBy($request->user())
+                ->withProperties([
+                    'source' => 'wo_bushings', 'line_id' => $line->id, 'component_id' => $line->component_id,
+                    'source_batch_id' => $sourceBatch->id, 'batch_id' => $batch->id,
+                    'wo_bushing_process_id' => $operation->id, 'process_id' => $process->id, 'qty' => $operation->qty,
+                ])->log('Process added to an existing bushing batch');
+
+            return response()->json([
+                'message' => __('Process added to the bushing batch.'),
+                'process_name' => $process->process_name->name,
+                'column' => $column,
+                'draft_token' => $this->woBushingSync->editState($woBushing)['token'],
+            ]);
+        });
     }
 
     public function createBatch(Request $request, WoBushing $woBushing)

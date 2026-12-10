@@ -14,9 +14,9 @@
 <div class="p-2 part-process-editor">
     <div class="card bg-gradient">
         <div class="card-header">
-            <div class="d-flex justify-content-between">
-                <h5 class="text-primary mb-0">{{ __('Edit Part Processes') }} — {{ $current_tdr_processes->processName?->name }}</h5>
-                <span class="pe-3">{{ __('W') }}{{ $current_tdr->workorder->number }}</span>
+            <div class="d-flex flex-wrap gap-2 justify-content-between">
+                <h5 class="text-primary mb-0" data-edit-process-heading>{{ __('Edit Part Processes') }} — {{ $current_tdr_processes->processName?->name }}</h5>
+                <span class="pe-3 text-nowrap">{{ __('W') }}{{ $current_tdr->workorder->number }}</span>
             </div>
             <small class="text-muted">{{ $current_tdr->component->name ?? 'N/A' }} | PN: {{ $current_tdr->component->part_number ?? 'N/A' }} | SN: {{ $current_tdr->serial_number ?? 'N/A' }}</small>
         </div>
@@ -37,7 +37,7 @@
                 <div id="processes-container" data-manual-id="{{ $current_tdr->workorder->unit->manual_id ?? '' }}">
                     <div class="process-row mb-3">
                         <div class="row g-3">
-                            <input type="hidden" name="processes[0][process_names_id]" data-edit-process-name data-process-name="{{ $current_tdr_processes->processName?->name }}" value="{{ $current_tdr_processes->process_names_id }}">
+                            @include('admin.tdr-processes.partials.machining-variant-selector')
                             <div class="col-12 process-specification-column">
                                 <label for="process">Processes (Specification):</label>
                                 <button type="button" class="btn btn-link mb-1" data-bs-toggle="modal" data-bs-target="#addProcessModal">
@@ -51,7 +51,7 @@
                                             $firstProcessId = $currentProcesses[0] ?? null;
                                         @endphp
                                         @foreach ($processes as $process)
-                                            @if($process->process_names_id == $currentProcessNameId)
+                                            @if($process->process_names_id == $currentProcessNameId || in_array($process->id, $currentProcesses))
                                                 @php
                                                     $multipleMachining = \App\Models\ProcessName::isMachiningPrintedForm($current_tdr_processes->processName);
                                                     $isChecked = $multipleMachining ? in_array($process->id, $currentProcesses) : $process->id == $firstProcessId;
@@ -96,7 +96,7 @@
                 </div>
                 <div class="process-description-field">
                     <label for="description" class="form-label">{{ __('Description') }}</label>
-                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="500" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
+                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="10000" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
                 </div>
                 <div class="text-end mb-2 mt-3">
                     <button type="submit" class="btn btn-outline-primary" id="updateButton">{{ __('Update') }}</button>
@@ -133,6 +133,7 @@
 (function() {
     var config = {
         getProcessesUrl: '{{ route('processes.getProcesses') }}',
+        tdrProcessId: {{ (int) $current_tdr_processes->id }},
         processesStoreUrl: '{{ route('processes.store') }}',
         csrfToken: '{{ csrf_token() }}',
         ndtProcessNames: @json($ndtProcessNames->pluck('id')->toArray()),

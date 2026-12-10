@@ -30,7 +30,11 @@
         </td>
         <td class="text-center">{{ $ecProcess->date_start?->format('d/M/Y') ?: '' }}</td>
         <td class="text-center">{{ $ecProcess->date_finish?->format('d/M/Y') ?: '' }}</td>
-        <td class="text-center">{{ $workorderNumber }}</td>
+        <td class="text-center">
+            @if($workorder)
+                <a href="{{ route('mains.show', $workorder) }}">{{ $workorderNumber }}</a>
+            @endif
+        </td>
         <td>{{ $ecProcess->notes ?: '' }}</td>
     </tr>
 @empty

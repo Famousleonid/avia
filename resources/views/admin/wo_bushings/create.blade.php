@@ -329,7 +329,12 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach($bushings as $bushIplNum => $bushingGroup)
+                                @foreach($bushings->groupBy(fn ($family) => $family->first()->manual_id, true) as $manualFamilies)
+                                    @include('admin.wo_bushings.partials.manual-heading', [
+                                        'headingManual' => $manualFamilies->first()->first()->manual,
+                                        'headingColumns' => 10,
+                                    ])
+                                @foreach($manualFamilies as $bushIplNum => $bushingGroup)
                                     {{-- Group row with all bushings in first column and group controls --}}
                                     <tr>
                                         <td class="ps-2">
@@ -444,6 +449,7 @@
                                         </td>
                                     </tr>
                                 @endforeach
+                            @endforeach
                             </tbody>
                         </table>
                 </div>

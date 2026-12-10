@@ -169,13 +169,12 @@ class WorkorderStdListProcessesService
     public function findPreferredStdListProcessForWorkorder(Workorder $workorder, int $processNameId): ?TdrProcess
     {
         // TODO(tdr-refactor): Delete this legacy ranking once STD list tdr_process rows are no longer kept as a fallback source.
-        /** @var EloquentCollection<int, TdrProcess> $rows */
-        $rows = $this->stdListProcessRowsForWorkorder($workorder, $processNameId);
+        return $this->preferredLegacyRow($this->stdListProcessRowsForWorkorder($workorder, $processNameId));
+    }
 
-        if ($rows->isEmpty()) {
-            return null;
-        }
-
+    /** @param Collection<int, TdrProcess> $rows */
+    public function preferredLegacyRow(Collection $rows): ?TdrProcess
+    {
         return $rows
             ->sortByDesc(function (TdrProcess $row): array {
                 $isCarrier = $this->isStdListCarrierTdr($row->tdr);

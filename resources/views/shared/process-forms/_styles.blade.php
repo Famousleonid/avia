@@ -108,7 +108,43 @@ body { margin: 0; padding: 0; font-family: "Times New Roman", serif; }
     min-width: 0;
     white-space: normal;
 }
-/* Narrow paper must retain the two-column header used by the printed form. */
+@media print {
+    .process-sheet-title-row--machining {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(6mm, auto) auto;
+        margin-top: 0 !important;
+        padding-right: 25mm;
+        row-gap: 0 !important;
+    }
+    .process-sheet-title-row--machining > h4 {
+        grid-row: 2;
+    }
+    .process-sheet-title-row--machining > .machining-sheet-header-meta {
+        grid-row: 1;
+        justify-self: end;
+        max-width: 100%;
+        position: static;
+        text-align: right !important;
+    }
+    .system-print-qr.system-print-qr--machining {
+        /* The 29-module symbol takes 10 mm. The SVG and outer padding give it a 2 mm margin. */
+        --machining-qr-artwork: calc(10mm * 37 / 29);
+        box-sizing: border-box;
+        height: 14mm;
+        justify-content: center;
+        width: 14mm;
+    }
+    .system-print-qr--machining .system-print-qr__code {
+        flex: 0 0 var(--machining-qr-artwork);
+        height: var(--machining-qr-artwork);
+        width: var(--machining-qr-artwork);
+    }
+    .system-print-qr--machining .system-print-qr__code svg,
+    .system-print-qr--machining .system-print-qr__code img {
+        height: var(--machining-qr-artwork);
+        width: var(--machining-qr-artwork);
+    }
+}
 @media screen and (max-width: 767.98px) {
     .process-sheet-title-row--machining {
         grid-template-columns: minmax(0, 1fr);

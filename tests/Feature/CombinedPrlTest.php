@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Http\Controllers\Admin\TdrPrintFormController;
 use App\Models\Code;
 use App\Models\Component;
+use App\Models\ComponentAssembly;
+use App\Models\ManualPartGroup;
 use App\Models\Necessary;
 use App\Models\Tdr;
 use App\Models\WoBushing;
@@ -18,6 +20,74 @@ class CombinedPrlTest extends TestCase
 {
     use BuildsDomainData;
     use DatabaseTransactions;
+
+    public function test_prl_deducts_members_of_ordered_assemblies_and_preserves_tdr_history(): void
+    {
+        $wo = $this->createWorkorder(['instruction_id' => $this->createOverhaulInstruction()->id]);
+        [$parent, $terminal, $spring, $pin, $archived] = collect([
+            ['1-10', '170-70300-405'], ['1-60', '170-70310-401'], ['1-80', '170-70302-005'],
+            ['1-90', 'PIN'], ['1-100', 'ARCHIVED'],
+        ])->map(fn ($part) => $this->createComponent($wo->unit->manuals, [
+            'ipl_num' => $part[0], 'part_number' => $part[1], 'kit' => false, 'kit_e' => false,
+        ]))->all();
+        $parentLink = ComponentAssembly::create([
+            'component_id' => $spring->id, 'assy_ipl_num' => $parent->ipl_num, 'assy_part_number' => $parent->part_number,
+        ]);
+        $makeOption = function (Component $head) {
+            return ManualPartGroup::create([
+                'manual_id' => $head->manual_id, 'code' => 'ASSY-'.$head->id, 'name' => $head->part_number,
+                'type' => 'assy', 'behavior' => 'bundle', 'applies_to' => ['prl'],
+            ])->options()->create(['component_id' => $head->id, 'part_number' => $head->part_number]);
+        };
+        $parentOption = $makeOption($parent);
+        $childOption = $makeOption($terminal);
+        $parentOption->coverages()->createMany([
+            ['component_id' => $parent->id, 'qty' => 1],
+            ['component_id' => $spring->id, 'qty' => 1],
+            ['covered_manual_part_group_option_id' => $childOption->id, 'qty' => 2],
+        ]);
+        $childOption->coverages()->createMany([
+            ['component_id' => $terminal->id, 'qty' => 1],
+            ['component_id' => $pin->id, 'qty' => 1],
+        ]);
+        $order = function (Component $component, int $qty, ?ComponentAssembly $assembly = null) use ($wo): Tdr {
+            return Tdr::create([
+                'workorder_id' => $wo->id, 'component_id' => $component->id, 'order_component_id' => $component->id,
+                'order_component_assembly_id' => $assembly?->id, 'qty' => $qty,
+                'necessaries_id' => Necessary::firstOrCreate(['name' => 'Order New'])->id,
+                'codes_id' => Code::firstOrCreate(['name' => 'Corroded'])->id,
+                'use_tdr' => true, 'use_process_forms' => false,
+            ]);
+        };
+        // Start with child orders so coverage cannot depend on TDR creation order.
+        $terminalOrder = $order($terminal, 4);
+        $parentOrder = $order($spring, 2, $parentLink);
+        $pinOrder = $order($pin, 6);
+        $archivedOrder = $order($archived, 9);
+        $archived->delete();
+        $controller = app(TdrPrintFormController::class);
+        $this->assertSame([$parentOrder->id => 2, $pinOrder->id => 2],
+            $controller->prlRows($wo)->mapWithKeys(fn (Tdr $row): array => [$row->id => (int) $row->qty])->all());
+        $status = app(\App\Services\WorkorderStatus::class);
+        $this->assertSame(['1-10' => 2, '1-90' => 2], $status->replacementParts($wo)['parts']->pluck('ordered', 'ipl')->all());
+
+        // With split demand, four covered terminals may be deducted only once.
+        $terminalOrder->update(['qty' => 3]);
+        $extraTerminalOrder = $order($terminal, 2);
+        $this->assertSame([$parentOrder->id => 2, $extraTerminalOrder->id => 1, $pinOrder->id => 1],
+            $controller->prlRows($wo)->mapWithKeys(fn (Tdr $row): array => [$row->id => (int) $row->qty])->all());
+        $this->assertSame(['1-10' => 2, '1-60' => 1, '1-90' => 1],
+            $status->replacementParts($wo)['parts']->pluck('ordered', 'ipl')->all());
+        $this->assertSame(2, (int) $extraTerminalOrder->fresh()->qty);
+        $this->assertSame(6, (int) $pinOrder->fresh()->qty);
+        $this->assertSame($archived->id, $archivedOrder->fresh()->component->id);
+        $this->assertTrue($archivedOrder->fresh()->component->trashed());
+
+        $spring->delete();
+        $this->assertSame(['1-60' => 5, '1-90' => 1],
+            $status->replacementParts($wo)['parts']->groupBy('ipl')->map(fn ($rows) => $rows->sum('ordered'))->all());
+        $this->assertTrue($parentOrder->fresh()->component->trashed());
+    }
 
     public function test_receipt_rows_keep_active_bushing_alternatives_while_printed_prl_omits_them(): void
     {

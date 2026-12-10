@@ -346,7 +346,7 @@ class LogCardController extends Controller
             return $component->ipl_num;
         })->map(function ($group, $baseIplKey) use ($tdrs, $code, $necessary) {
             $filteredGroup = $group->filter(function ($component) {
-                return ($component->units_assy ?? 1) == 1;
+                return $component->logCardUnitCount() === 1;
             });
 
             return [
@@ -395,7 +395,7 @@ class LogCardController extends Controller
         $separateComponents = collect();
 
         foreach ($regularComponents as $component) {
-            $units_assy = $component->units_assy ?? 1;
+            $units_assy = $component->logCardUnitCount();
 
             if ($units_assy > 1) {
                 $tdr = $tdrs->where('component_id', $component->id)->first();
@@ -561,7 +561,7 @@ class LogCardController extends Controller
                 ->map(fn ($id): int => (int) $id)
                 ->filter(fn (int $id): bool => $id > 0
                     && $componentsById->has($id)
-                    && (int) ($componentsById->get($id)->units_assy ?? 1) === 1
+                    && $componentsById->get($id)->logCardUnitCount() === 1
                     && ($id === (int) $option->component_id
                         || collect($assemblyChoices[$id] ?? [])->contains('group_id', (int) $group->id))
                     && ! $assignedComponentIds->contains($id))
@@ -987,7 +987,7 @@ class LogCardController extends Controller
         })->map(function ($group, $baseIplKey) use ($tdrs, $componentData) {
             // Фильтруем компоненты - оставляем только те, у которых units_assy = 1
             $filteredGroup = $group->filter(function ($component) {
-                return ($component->units_assy ?? 1) == 1;
+                return $component->logCardUnitCount() === 1;
             });
 
             return [
@@ -1033,7 +1033,7 @@ class LogCardController extends Controller
 
         // Сначала проверим все компоненты, включая те, что были исключены из группировки
         foreach ($components as $component) {
-            $units_assy = $component->units_assy ?? 1;
+            $units_assy = $component->logCardUnitCount();
 
             if ($units_assy > 1) {
                 // Ищем все существующие данные для компонента

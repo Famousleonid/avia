@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\ProjectSetting;
 use App\Models\User;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
 use Illuminate\Support\Facades\Gate;
@@ -42,6 +43,10 @@ class AuthServiceProvider extends ServiceProvider
 
         foreach (config('features', []) as $featureKey => $definition) {
             Gate::define("feature.{$featureKey}", function (User $user) use ($featureKey, $definition) {
+                if (isset($definition['roles_setting'])) {
+                    return in_array((int) $user->role_id, ProjectSetting::featureRoleIds($definition['roles_setting']), true)
+                        || $user->hasExplicitFeatureAccess($featureKey);
+                }
                 if ($user->isSystemAdmin()) {
                     return true;
                 }

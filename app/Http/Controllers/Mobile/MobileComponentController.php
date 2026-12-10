@@ -85,7 +85,7 @@ class MobileComponentController extends Controller
             'workorder_id' => 'required|exists:workorders,id',
             'ipl_num' => 'required|string|max:255',
             'part_number' => 'required|string|max:255',
-            'eff_code' => 'nullable|string|max:100',
+            'eff_code' => 'nullable|string|in:L,R',
             'photo' => 'image|max:15360',
             'name' => 'required|string|max:255',
             'is_bush'      => 'nullable|boolean',
@@ -108,7 +108,7 @@ class MobileComponentController extends Controller
         $component->manual_id = $manualId;
         $component->ipl_num = $validated['ipl_num'];
         $component->part_number = $validated['part_number'];
-        $component->eff_code = $validated['eff_code'];
+        $component->eff_code = $validated['eff_code'] ?? null;
         $component->name = $validated['name'];
         $component->is_bush  = $request->boolean('is_bush');
         $component->log_card = $request->boolean('log_card');
@@ -130,7 +130,7 @@ class MobileComponentController extends Controller
             'workorder_id' => ['required', 'exists:workorders,id'],
             'ipl_num' => ['required', 'string', 'max:255'],
             'part_number' => ['required', 'string', 'max:255'],
-            'eff_code' => ['nullable', 'string', 'max:100'],
+            'eff_code' => ['nullable', 'string', 'in:L,R'],
             'name' => ['required', 'string', 'max:255'],
             'is_bush' => ['nullable'],
             'log_card' => ['nullable'],
@@ -300,7 +300,7 @@ class MobileComponentController extends Controller
             'name'         => ['nullable', 'string', 'max:255'],
             'ipl_num'      => ['nullable', 'string', 'max:255'],
             'part_number'  => ['nullable', 'string', 'max:255'],
-            'eff_code'     => ['nullable', 'string', 'max:255'],
+            'eff_code'     => ['nullable', 'string', 'in:L,R'],
             'is_bush'      => ['nullable', 'boolean'],
             'bush_ipl_num' => ['nullable', 'string', 'max:255'],
         ]);

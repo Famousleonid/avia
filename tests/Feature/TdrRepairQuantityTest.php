@@ -40,6 +40,7 @@ class TdrRepairQuantityTest extends TestCase
         }
         $this->get(route('tdr-processes.show', ['tdr_process' => $row->id, 'process_id' => $process->id]))
             ->assertOk()->assertSee('>10</div>', false)->assertSee('QA-DOWEL');
-        $this->get(route('tdr-processes.travelForm', $tdr->id))->assertOk()->assertSee('QTY: 10', false);
+        $this->get(route('tdr-processes.travelForm', $tdr->id))->assertOk()->assertDontSee('QTY:', false);
+        $this->assertSame(10, (int) $tdr->fresh()->qty);
     }
 }

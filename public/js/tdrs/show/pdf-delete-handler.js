@@ -60,27 +60,16 @@ const PdfDeleteHandler = {
                 throw new Error('Failed to delete PDF');
             }
 
-            // Анимация удаления карточки
             const { pdfCard } = window.pendingPdfDelete || {};
             if (pdfCard) {
                 pdfCard.style.transition = 'opacity 0.3s ease';
                 pdfCard.style.opacity = '0';
-                setTimeout(() => {
-                    pdfCard.remove();
-
-                    // Перезагружаем список, если он пуст
-                    const container = document.getElementById('pdfListContainer');
-                    if (container && container.querySelectorAll('.pdf-card').length === 0) {
-                        if (typeof PdfLibraryHandler !== 'undefined' && window.currentPdfWorkorderId) {
-                            PdfLibraryHandler.loadPdfLibrary(window.currentPdfWorkorderId);
-                        }
-                    }
-                }, 300);
+                await new Promise(resolve => setTimeout(resolve, 300));
+                pdfCard.remove();
             }
 
-            // Обновляем бейдж количества PDF после удаления
-            if (window.currentPdfWorkorderId && typeof PdfBadgeHandler !== 'undefined') {
-                PdfBadgeHandler.updatePdfCountBadge(window.currentPdfWorkorderId);
+            if (window.currentPdfWorkorderId && typeof PdfLibraryHandler !== 'undefined') {
+                await PdfLibraryHandler.loadPdfLibrary(window.currentPdfWorkorderId);
             }
 
             // Показываем уведомление об успехе

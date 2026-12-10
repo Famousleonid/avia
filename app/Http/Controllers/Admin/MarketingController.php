@@ -14,6 +14,7 @@ use App\Models\Instruction;
 use App\Models\MarketingCompanyType;
 use App\Models\MarketingSegment;
 use App\Models\MarketingWoEstimateNotification;
+use App\Models\MarketingWoEstimateOpenReminder;
 use App\Models\MarketingWoFile;
 use App\Models\Manual;
 use App\Models\Plane;
@@ -25,6 +26,7 @@ use App\Models\UserUiSetting;
 use App\Models\Workorder;
 use App\Models\WorkStage;
 use App\Services\MarketingWoEstimateNotificationService;
+use App\Services\SalesNotificationFeed;
 use App\Services\SalesReportService;
 use App\Services\Workorders\WorkStageHistory;
 use App\Services\Workorders\WorkStageService;
@@ -54,6 +56,7 @@ class MarketingController extends Controller
     ];
 
     private const ESTIMATE_EMAIL_DAYS_RULES = ['sometimes', 'required', 'integer', 'min:0', 'max:365'];
+    private const ESTIMATE_EMAIL_EVENTS = ['estimate_date_entered', 'estimate_not_sent'];
 
     private const ADDRESS_CATEGORY_LABELS = [
         'logistics' => 'Logistics',
@@ -114,6 +117,7 @@ class MarketingController extends Controller
         }
 
         return view('admin.marketing.index', [
+            'salesNotificationCategories' => SalesNotificationFeed::CATEGORIES,
             'userUiSettingsInitial' => ['marketing.index' => (object) $uiSettings->all()],
             'initialWorkordersOnlyActive' => $initialWorkordersOnlyActive,
             'savedWorkorderFilters' => $savedWorkorderFilters,
@@ -145,6 +149,8 @@ class MarketingController extends Controller
             'woEstimateEmailTemplates' => ProjectSetting::marketingWoEstimateEmailTemplates(),
             'woEstimateEmailVariables' => MarketingWoEstimateDateMail::VARIABLES,
             'woEstimateEmailDelivery' => ProjectSetting::marketingWoEstimateEmailDelivery(),
+            'woEstimateOpenReminder' => ProjectSetting::marketingWoEstimateOpenReminderSettings(),
+            'woEstimateOpenReminderVariables' => MarketingWoEstimateDateMail::OPEN_REMINDER_VARIABLES,
         ]);
     }
 
@@ -152,11 +158,13 @@ class MarketingController extends Controller
         Request $request,
         MarketingWoEstimateNotificationService $estimateNotifications,
     ): JsonResponse {
+        $openReminder = $request->input('event') === 'estimate_not_sent';
         $data = $request->validate([
+            'event' => ['sometimes', Rule::in(self::ESTIMATE_EMAIL_EVENTS)],
             'marketing_wo_estimate_email_recipients' => ['present', 'nullable', 'string', 'max:4000'],
             ...self::ESTIMATE_EMAIL_TEMPLATE_RULES,
             'send_immediately' => ['sometimes', 'required', 'boolean'],
-            'repeat_every_days' => self::ESTIMATE_EMAIL_DAYS_RULES,
+            'repeat_every_days' => $openReminder ? ['required', 'integer', 'min:1', 'max:365'] : self::ESTIMATE_EMAIL_DAYS_RULES,
             'repeat_enabled' => ['sometimes', 'required', 'boolean'],
         ]);
 
@@ -169,6 +177,27 @@ class MarketingController extends Controller
                     'marketing_wo_estimate_email_recipients' => "Invalid email: {$email}",
                 ]);
             }
+        }
+
+        if ($openReminder) {
+            $settings = ProjectSetting::query()->updateOrCreate(
+                ['key' => ProjectSetting::MARKETING_WO_ESTIMATE_OPEN_REMINDER],
+                ['value' => [
+                    'emails' => $emails,
+                    'days' => (int) $data['repeat_every_days'],
+                    'subject_template' => $data['subject_template'],
+                    'body_template' => ProjectSetting::expandMarketingWoEstimateEmailBody($data['body_template']),
+                ]],
+            );
+
+            return response()->json([
+                'marketing_wo_estimate_email_recipients' => implode("\n", $emails),
+                'subject_template' => $settings->value['subject_template'],
+                'body_template' => $settings->value['body_template'],
+                'send_immediately' => false,
+                'repeat_every_days' => $settings->value['days'],
+                'repeat_enabled' => false,
+            ]);
         }
 
         $delivery = ProjectSetting::marketingWoEstimateEmailDelivery();
@@ -204,13 +233,17 @@ class MarketingController extends Controller
 
     public function previewWoEstimateEmail(Request $request): JsonResponse
     {
+        $openReminder = $request->input('event') === 'estimate_not_sent';
         $templates = $request->validate([
+            'event' => ['sometimes', Rule::in(self::ESTIMATE_EMAIL_EVENTS)],
             ...self::ESTIMATE_EMAIL_TEMPLATE_RULES,
-            'repeat_every_days' => self::ESTIMATE_EMAIL_DAYS_RULES,
+            'repeat_every_days' => $openReminder ? ['required', 'integer', 'min:1', 'max:365'] : self::ESTIMATE_EMAIL_DAYS_RULES,
         ]);
+        $days = isset($templates['repeat_every_days']) ? (int) $templates['repeat_every_days'] : null;
         $workorder = new Workorder([
             'number' => 100001,
-            'wo_estimate_amount' => '4200.00',
+            'wo_estimate_amount' => $openReminder ? null : '4200.00',
+            'open_at' => today()->subDays($days ?? 10),
             'customer_po' => 'RO-100001',
             'description' => 'Main landing gear',
             'serial_number' => '00123',
@@ -218,16 +251,17 @@ class MarketingController extends Controller
         ]);
         $workorder->setRelation('unit', new Unit(['part_number' => '2801A0000-04']));
         $workorder->setRelation('instruction', new Instruction(['name' => 'Overhaul']));
+        $workorder->setRelation('customer', new Customer(['name' => 'Example Customer']));
 
-        $notification = new MarketingWoEstimateNotification(['estimate_date' => now()->toDateString()]);
+        $notification = $openReminder ? new MarketingWoEstimateOpenReminder()
+            : new MarketingWoEstimateNotification(['estimate_date' => now()->toDateString()]);
         $notification->setRelation('workorder', $workorder);
-        $notification->setRelation('customer', new Customer(['name' => 'Example Customer']));
 
         $mail = (new MarketingWoEstimateDateMail(
             $notification,
             $templates,
             preview: true,
-            repeatDays: isset($templates['repeat_every_days']) ? (int) $templates['repeat_every_days'] : null,
+            repeatDays: $days,
         ))->build();
 
         return response()->json([
@@ -722,6 +756,8 @@ class MarketingController extends Controller
             'wo_invoice' => ['nullable', 'string', 'max:60'],
             'wo_invoice_date' => ['nullable', 'string', 'max:60'],
             'wo_invoice_date_op' => $dateComparison,
+            'wo_invoice_paid' => ['nullable', 'string', 'max:60'],
+            'wo_invoice_paid_op' => $dateComparison,
             'wo_ship_date' => ['nullable', 'string', 'max:60'],
             'wo_ship_date_op' => $dateComparison,
             'wo_awb' => ['nullable', 'string', 'max:120'],
@@ -821,9 +857,11 @@ class MarketingController extends Controller
             'wo_terms' => ['nullable', 'string', 'max:120'],
             'wo_estimate_amount' => ['nullable', 'string', 'max:60'],
             'estimate_date' => ['nullable', 'string', 'max:32'],
+            'wo_estimate_sent_at' => ['sometimes', 'nullable', 'string', 'max:32'],
             'approve_date' => ['sometimes', 'nullable', 'date_format:Y-m-d,d/M/Y'],
             'sales_invoice_amount' => ['nullable', 'string', 'max:60'],
             'sales_invoice_date' => ['nullable', 'string', 'max:32'],
+            'sales_invoice_paid_at' => ['sometimes', 'nullable', 'date_format:Y-m-d,d/M/Y'],
             'shipping_shipment_at' => ['nullable', 'string', 'max:32'],
             'shipping_awb_no' => ['nullable', 'string', 'max:255'],
         ]);
@@ -841,9 +879,26 @@ class MarketingController extends Controller
             $updates['wo_estimate_date'] = $this->parseDateInput($data['estimate_date'] ?? null, 'estimate_date');
         }
 
+        if (array_key_exists('sales_invoice_paid_at', $data)) {
+            $updates['sales_invoice_paid_at'] = parse_project_date($data['sales_invoice_paid_at']);
+        }
+
+        if (array_key_exists('wo_estimate_sent_at', $data)) {
+            $sentDate = $this->parseDateInput($data['wo_estimate_sent_at'], 'wo_estimate_sent_at');
+            if ($sentDate !== null && $sentDate > today()->toDateString()) {
+                throw ValidationException::withMessages(['wo_estimate_sent_at' => 'The estimate sent date cannot be in the future.']);
+            }
+            $updates['wo_estimate_sent_at'] = $sentDate;
+        }
+
         [$workorder, $estimateNotification] = DB::transaction(function () use ($workorder, $updates, $data, $request, $estimateNotifications): array {
             $workorder = Workorder::whereKey($workorder->id)->whereHas('customer')->lockForUpdate()->firstOrFail();
             $oldEstimateDate = $workorder->wo_estimate_date?->toDateString();
+            if (array_key_exists('sales_invoice_paid_at', $updates)
+                && $updates['sales_invoice_paid_at'] !== $workorder->sales_invoice_paid_at?->toDateString()) {
+                $updates['invoice_paid_changed_by'] = $request->user()->name;
+                $updates['invoice_paid_changed_at'] = now();
+            }
             $workorder->forceFill($updates)->save();
 
             if (array_key_exists('approve_date', $data)) {
@@ -1392,6 +1447,9 @@ class MarketingController extends Controller
             return ! $file->reads->contains(fn ($read) => (int) $read->user_id === $currentUserId);
         })->count();
 
+        $estimateAmount = $this->moneyPayload($workorder->wo_estimate_amount);
+        $estimateDate = $workorder->wo_estimate_date;
+
         return [
             'id' => $workorder->id,
             'number' => $workorder->number,
@@ -1411,12 +1469,18 @@ class MarketingController extends Controller
             'status' => $stage?->name,
             'stage_color' => $stage?->text_color,
             'is_complete' => $workorder->isDone(),
-            'estimate_amount' => $this->moneyPayload($workorder->wo_estimate_amount),
-            'estimate_date' => $this->datePayload($workorder->wo_estimate_date),
+            'estimate_amount' => $estimateAmount,
+            'estimate_date' => $this->datePayload($estimateDate),
+            'estimate_sent_date' => $this->datePayload($workorder->wo_estimate_sent_at),
+            'estimate_date_overdue' => $estimateAmount['value'] !== null
+                && $workorder->approve_at === null
+                && ($estimateDate?->lte(today()->subDays(5)) ?? false),
             'approval_date' => $this->datePayload($workorder->approve_at),
             'approval_tooltip' => $workorder->approvalTooltip(),
             'sales_invoice_amount' => $this->moneyPayload($workorder->sales_invoice_amount),
             'sales_invoice_date' => $this->datePayload($workorder->sales_invoice_date),
+            'sales_invoice_paid_at' => $this->datePayload($workorder->sales_invoice_paid_at),
+            'invoice_paid_tooltip' => $workorder->invoicePaidTooltip(),
             'shipping_shipment_at' => $this->datePayload($workorder->shipping_shipment_at),
             'shipping_awb_no' => (string) ($workorder->shipping_awb_no ?? ''),
             'pdf_count' => $pdfCount,
@@ -1452,6 +1516,7 @@ class MarketingController extends Controller
             'wo_estimate_date' => 'wo_estimate_date',
             'wo_approval_date' => 'approve_at',
             'wo_invoice_date' => 'sales_invoice_date',
+            'wo_invoice_paid' => 'sales_invoice_paid_at',
             'wo_ship_date' => 'shipping_shipment_at',
         ] as $filter => $column) {
             $this->applyMarketingWorkorderDateFilter($query, $column, (string) ($filters[$filter] ?? ''), $filters[$filter.'_op'] ?? null);
@@ -1474,6 +1539,7 @@ class MarketingController extends Controller
                 ->orWhere('wo_estimate_date', 'like', $like)
                 ->orWhere('approve_at', 'like', $like)
                 ->orWhere('sales_invoice_date', 'like', $like)
+                ->orWhere('sales_invoice_paid_at', 'like', $like)
                 ->orWhere('shipping_shipment_at', 'like', $like)
                 ->orWhere('shipping_awb_no', 'like', $like)
                 ->orWhereHas('unit', function ($unit) use ($like): void {
@@ -1495,6 +1561,7 @@ class MarketingController extends Controller
                 $inner->orWhereDate('wo_estimate_date', $date)
                     ->orWhereDate('approve_at', $date)
                     ->orWhereDate('sales_invoice_date', $date)
+                    ->orWhereDate('sales_invoice_paid_at', $date)
                     ->orWhereDate('shipping_shipment_at', $date);
             }
 

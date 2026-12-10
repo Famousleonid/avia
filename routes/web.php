@@ -63,6 +63,7 @@ use App\Http\Controllers\Admin\ManualInspectionComponentController;
 use App\Http\Controllers\Admin\ManualRepairProcedureController;
 use App\Http\Controllers\Admin\MarketingController;
 use App\Http\Controllers\Admin\MarketingWoFileController;
+use App\Http\Controllers\Admin\SalesNotificationController;
 use App\Http\Controllers\Admin\WoMeasurementController;
 use App\Http\Controllers\Admin\MachiningController;
 use App\Http\Controllers\Admin\PaintController;
@@ -282,6 +283,9 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/wo-status', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'index'])->name('workorders.status');
     Route::get('/wo-status/efficiency', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'efficiency'])->middleware('can:feature.wo_status.efficiency')->name('workorders.status.efficiency');
     Route::get('/wo-status/unit-history', [\App\Http\Controllers\Admin\QuantumUnitHistoryController::class, 'index'])->name('workorders.status.unit-history');
+    Route::get('/wo-status/reports', [\App\Http\Controllers\Admin\WorkorderReportsController::class, 'index'])->name('workorders.status.reports');
+    Route::get('/wo-status/estimates', [\App\Http\Controllers\Admin\WorkorderReportsController::class, 'index'])->defaults('kind', 'estimate')->name('workorders.status.estimates');
+    Route::get('/wo-status/disposition', [\App\Http\Controllers\Admin\WorkorderReportsController::class, 'index'])->defaults('kind', 'disposition')->name('workorders.status.disposition');
     Route::get('/wo-status/{workorder}/{section}', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'panel'])
         ->whereIn('section', ['processes', 'parts', 'forecast'])->name('workorders.status.panel');
     Route::patch('/wo-status/{workorder}/completion-date', [\App\Http\Controllers\Admin\WorkorderStatusController::class, 'updateCompletionDate'])->name('workorders.status.completion-date');
@@ -322,6 +326,13 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::post('/tools/save', [ToolController::class, 'save'])->name('tools.save');
     Route::middleware('can:feature.marketing')->group(function () {
         Route::get('/marketing', [MarketingController::class, 'index'])->name('marketing.index');
+        Route::get('/marketing/notifications', [SalesNotificationController::class, 'index'])->name('marketing.notifications.index');
+        Route::post('/marketing/notifications/urgent', [SalesNotificationController::class, 'storeUrgent'])->name('marketing.notifications.urgent');
+        Route::patch('/marketing/notifications/{notice}/read', [SalesNotificationController::class, 'markRead'])
+            ->whereNumber('notice')->name('marketing.notifications.read');
+        Route::delete('/marketing/notifications/{notice}', [SalesNotificationController::class, 'destroy'])
+            ->whereNumber('notice')->name('marketing.notifications.destroy');
+        Route::delete('/marketing/notifications', [SalesNotificationController::class, 'clearCategory'])->name('marketing.notifications.clear');
         Route::patch('/marketing/settings/wo-estimate-email', [MarketingController::class, 'updateWoEstimateEmailSettings'])
             ->name('marketing.settings.wo-estimate-email.update');
         Route::post('/marketing/settings/wo-estimate-email/preview', [MarketingController::class, 'previewWoEstimateEmail'])
@@ -364,6 +375,16 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/mains/{workorder}/task-history/{task}', [MainController::class, 'taskHistory'])
         ->whereNumber('task')->name('mains.task-history');
     Route::get('/mains/{workorder}/photos', [MainController::class, 'photos'])->name('mains.photos');
+    Route::prefix('/mains/{workorder}/disposition-report')->name('disposition-report.')
+        ->middleware(['can:feature.disposition_report', 'can:workorders.view,workorder'])
+        ->controller(\App\Http\Controllers\Admin\DispositionReportController::class)->group(function () {
+            Route::get('/', 'show')->name('show');
+            Route::put('/', 'save')->name('save');
+            Route::post('/layout', 'layout')->name('layout');
+            Route::post('/preview', 'preview')->name('preview');
+            Route::post('/pdf', 'exportPdf')->name('pdf');
+            Route::post('/xls', 'exportXls')->name('xls');
+        });
     Route::get('/mains/{workorder}/bushing-guide', [\App\Http\Controllers\Admin\ManualBushingGuideController::class, 'show'])->name('bushing-guide.show');
     Route::put('/mains/{workorder}/bushing-guide', [\App\Http\Controllers\Admin\ManualBushingGuideController::class, 'update'])->name('bushing-guide.update');
     Route::get('/mains/{workorder}/bushing-guide/history', [\App\Http\Controllers\Admin\ManualBushingGuideController::class, 'history'])->name('bushing-guide.history');
@@ -392,6 +413,9 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::post('/workorders/pdf/{id}', [MediaController::class, 'store_pdf_workorders'])->name('workorders.pdf.store');
         Route::get('/workorders/{workorderId}/pdf/{mediaId}/show', [MediaController::class, 'showPdf'])->name('workorders.pdf.show');
         Route::get('/workorders/{workorderId}/pdf/{mediaId}/download', [MediaController::class, 'downloadPdf'])->name('workorders.pdf.download');
+        Route::get('/workorders/{workorder}/scans/{mediaId}', [MediaController::class, 'showWorkorderScan'])
+            ->whereNumber('mediaId')->middleware('can:workorders.view,workorder')
+            ->withoutMiddleware('desktop')->name('workorders.scans.show');
         Route::delete('/workorders/pdf/delete/{id}', [MediaController::class, 'delete_pdf'])->name('workorders.pdf.delete');
         Route::patch('/workorders/pdf/{id}/rename', [MediaController::class, 'rename_pdf'])->name('workorders.pdf.rename');
 
@@ -427,6 +451,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('log_card/{workorder}/manual-components/{manual}', [LogCardController::class, 'manualComponentsPartial'])->name('log_card.manual-components');
         Route::get('tdrs/woProcessForm/{id}', [TdrPrintFormController::class, 'wo_Process_Form'])->name('tdrs.woProcessForm');
         Route::get('tdrs/in-process-check-sheet/{workorder}', [\App\Http\Controllers\Admin\InProcessCheckSheetController::class, 'show'])->name('tdrs.inProcessCheckSheet');
+        Route::get('tdrs/{workorder}/manual-print-form/{kind}', [\App\Http\Controllers\Admin\ManualPrintFormController::class, 'show'])
+            ->where('kind', 'disassembly|assembly')->name('tdrs.manualPrintForm');
         Route::get('tdrs/woBoxTitle/{id}', [TdrPrintFormController::class, 'wo_BoxTitle'])->name('tdrs.wo_BoxTitle');
 
         Route::get('tdrs/log-card-partial/{workorder_id}', [LogCardController::class, 'partial'])->name('log_card.partial');
@@ -617,6 +643,24 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/ec', [EcController::class, 'index'])
         ->middleware('can:ec.access')
         ->name('ec.index');
+    Route::prefix('ec/register')->name('ec.register.')->middleware('can:ec.access')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'index'])->name('index');
+        Route::get('/create', [\App\Http\Controllers\Admin\EcRegisterController::class, 'create'])->name('create');
+        Route::get('/workorders', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorders'])->name('workorders');
+        Route::get('/workorder-preview', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorderPreview'])->name('workorder-preview');
+        Route::get('/column-values', [\App\Http\Controllers\Admin\EcRegisterController::class, 'columnValues'])->name('column-values');
+        Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
+        Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
+        Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
+        Route::patch('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'update'])->whereNumber('entry')->name('update');
+        Route::delete('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroy'])->whereNumber('entry')->name('destroy');
+        Route::post('/{entry}/documents', [\App\Http\Controllers\Admin\EcRegisterController::class, 'upload'])
+            ->whereNumber('entry')->name('upload');
+        Route::patch('/{entry}/documents/{document}/category', [\App\Http\Controllers\Admin\EcRegisterController::class, 'categorizeDocument'])
+            ->whereNumber(['entry', 'document'])->name('documents.category');
+        Route::delete('/{entry}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroyDocument'])
+            ->whereNumber(['entry', 'document'])->name('documents.destroy');
+    });
     Route::patch('/ec/{tdrProcess}/concession', [EcController::class, 'updateConcession'])
         ->middleware('can:ec.access')
         ->name('ec.concession.update');
@@ -660,6 +704,7 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/components/{component}/bushing-documents/{media}', [\App\Http\Controllers\Admin\BushingAttachmentController::class, 'show'])->name('components.bushing-documents.show');
     Route::get('/components/{component}/json', [ComponentController::class, 'showJson'])->name('components.showJson');
     Route::patch('/components/{component}/flags', [ComponentController::class, 'updateFlags'])->name('components.updateFlags');
+    Route::patch('/components/{component}/eff-code', [ComponentController::class, 'updateEffCode'])->name('components.updateEffCode');
     Route::patch('/manuals/{manual}/part-flag-locks', [\App\Http\Controllers\Admin\ManualPartFlagLockController::class, 'update'])->name('manuals.part-flag-locks.update');
     Route::delete('/components/{component}/image/{media}', [ComponentController::class, 'destroyImage'])->name('components.image.destroy');
     Route::patch('/manuals/{manual}/components/kit-prl-choice-group', [ComponentController::class, 'updateKitPrlChoiceGroup'])->name('manuals.components.kit-prl-choice-group');
@@ -737,6 +782,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::post('/wo_bushings/{woBushing}/batches', [WoBushingController::class, 'createBatch'])->name('wo_bushings.batches.create');
     Route::post('/wo_bushings/{woBushing}/batches/ungroup', [WoBushingController::class, 'ungroupBatch'])->name('wo_bushings.batches.ungroup');
     Route::post('/wo_bushings/{woBushing}/batches/split', [WoBushingController::class, 'splitBatch'])->name('wo_bushings.batches.split');
+    Route::post('/wo_bushings/{woBushing}/batches/append-process', [WoBushingController::class, 'appendBatchProcess'])
+        ->name('wo_bushings.batches.append-process');
 
     Route::get('processes/create/{manual_id}', [ProcessController::class, 'create'])->name('processes.create');
     Route::get('/get-processes', [ProcessController::class, 'getProcesses'])->name('processes.getProcesses');
@@ -904,8 +951,17 @@ Route::middleware(['auth', 'verified', 'desktop'])->prefix('admin')->group(funct
         ->name('admin.project-settings.user-background.show');
 
     Route::middleware('systemAdmin')->group(function () {
+        Route::get('/scan-reviews', [\App\Http\Controllers\Admin\ScanReviewController::class, 'index'])
+            ->name('admin.scan-reviews.index');
+        Route::get('/scan-reviews/status', [\App\Http\Controllers\Admin\ScanReviewController::class, 'status'])
+            ->name('admin.scan-reviews.status');
+        Route::get('/scan-reviews/{review}/pdf', [\App\Http\Controllers\Admin\ScanReviewController::class, 'show'])
+            ->whereUuid('review')->name('admin.scan-reviews.show');
+        Route::post('/scan-reviews/{review}/assign', [\App\Http\Controllers\Admin\ScanReviewController::class, 'assign'])
+            ->whereUuid('review')->name('admin.scan-reviews.assign');
         Route::get('/access', [AccessController::class, 'index'])->name('admin.access.index');
         Route::post('/access', [AccessController::class, 'store'])->name('admin.access.store');
+        Route::put('/access/{feature}/roles', [AccessController::class, 'updateRoles'])->name('admin.access.roles.update');
         Route::delete('/access/training-flag/{feature}/{user}', [AccessController::class, 'destroyTrainingFlag'])->name('admin.access.training-flag.destroy');
         Route::delete('/access/{access}', [AccessController::class, 'destroy'])->name('admin.access.destroy');
         Route::get('/project-settings', [ProjectSettingController::class, 'index'])->name('admin.project-settings.index');

@@ -14,6 +14,33 @@ class LogCardAssemblyIdentityTest extends TestCase
 {
     use BuildsDomainData, DatabaseTransactions;
 
+    public function test_log_card_treats_letter_and_missing_quantities_as_one_instance(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $parts = [];
+        foreach (['1-10' => 'RF', '1-10A' => 'AR', '1-20' => null, '1-30' => '2', '1-40' => '2 PCS'] as $ipl => $quantity) {
+            $parts[$ipl] = $this->createComponent($wo->unit->manual, [
+                'ipl_num' => $ipl, 'part_number' => 'LOG-QTY-'.$ipl, 'log_card' => true, 'units_assy' => $quantity,
+            ]);
+        }
+        $this->actingAs($admin);
+
+        $draft = $this->get(route('log_card.partial', $wo))->assertOk();
+        foreach (array_keys($parts) as $ipl) {
+            $draft->assertSee('LOG-QTY-'.$ipl);
+        }
+        $group = $draft->viewData('assyChoiceGroups')->firstWhere('group_key', 'part_choices_'.$parts['1-10']->id);
+        $this->assertSame(['1-10', '1-10A'], $group['choices']->pluck('ipl_num')->all());
+        $this->assertSame([1, 2], $draft->viewData('separateComponents')->pluck('unit_index')->all());
+
+        $mobile = $this->getJson(route('mobile.log-card.template', $wo))->assertOk()->json('data');
+        $variants = collect($mobile['groups'])->flatMap(fn ($group) => $group['variants'])->pluck('component_id')->all();
+        $this->assertEqualsCanonicalizing(array_map(fn ($ipl) => $parts[$ipl]->id, ['1-10', '1-10A', '1-20', '1-40']), $variants);
+        $this->assertSame([1, 2], array_column($mobile['separate'], 'unit_index'));
+        $this->assertSame('RF', $parts['1-10']->fresh()->units_assy);
+    }
+
     /** @dataProvider springParentCounts */
     public function test_each_spring_instance_keeps_its_own_assy_on_save_reopen_and_print(int $parentCount): void
     {

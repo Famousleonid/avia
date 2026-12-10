@@ -5,9 +5,11 @@ namespace App\Providers;
 use App\Models\Component;
 use App\Models\Workorder;
 use App\Models\Tdr;
+use App\Models\TdrProcess;
 use App\Models\User;
 use App\Observers\ComponentObserver;
 use App\Observers\TdrObserver;
+use App\Observers\TdrProcessObserver;
 use App\Observers\WorkorderObserver;
 use App\Observers\WorkStagePhotoObserver;
 use Illuminate\Support\Facades\Blade;
@@ -94,6 +96,7 @@ class AppServiceProvider extends ServiceProvider
         Workorder::observe(WorkorderObserver::class);
         Media::observe(WorkStagePhotoObserver::class);
         Tdr::observe(TdrObserver::class);
+        TdrProcess::observe(TdrProcessObserver::class);
         Component::observe(ComponentObserver::class);
         foreach ([\App\Models\TdrProcess::class, \App\Models\WorkorderStdProcess::class] as $processModel) {
             $processModel::saved(fn ($process) => app(\App\Services\ProcessReminderCloser::class)->afterSave($process));

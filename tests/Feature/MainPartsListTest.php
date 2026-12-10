@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{Component, Necessary, Tdr};
+use App\Services\{QuantumKitIssues, WorkorderPartsList};
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\{BuildsDomainData, TestCase};
 
@@ -14,7 +15,8 @@ class MainPartsListTest extends TestCase
     {
         $admin = $this->createUserWithRole('Admin');
         $wo = $this->createWorkorder(['user_id' => $admin->id]);
-        $this->mock(\App\Services\WorkorderPartsList::class)->shouldNotReceive('rows');
+        $this->mock(WorkorderPartsList::class)->shouldNotReceive('rows');
+        $this->mock(QuantumKitIssues::class)->shouldNotReceive('forParts');
         $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version,
             'password_hash_web' => $admin->getAuthPassword()])
             ->get(route('mains.show', $wo))->assertOk()
@@ -22,7 +24,68 @@ class MainPartsListTest extends TestCase
             ->assertDontSee('id="logModal"', false)
             ->assertDontSee('js-open-log', false)
             ->assertSee('main-parts-summary-paint')
+            ->assertSee('Loading coverage…', false)
+            ->assertSee('data-main-parts-reserve="kit" hidden', false)
+            ->assertSee('data-main-parts-reserve="prl" hidden', false)
             ->assertSee('Loading parts');
+    }
+
+    public function test_parts_returns_separate_kit_and_prl_reserve_percentages(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $rows = collect([[true, 20, false], [false, 8, false], [false, 10, true], [false, 2, false]])
+            ->map(fn ($row, $key) => (object) [
+                'id' => 'tdr:'.$key, 'tdr_id' => $key, 'transfer_id' => null,
+                'qty' => $row[1], 'crossed_out' => $row[2], 'options' => collect(),
+                'received_qty' => null, 'received' => null, 'po_num' => null,
+                'orderComponent' => null, 'component' => (object) [
+                    'ipl_num' => '1-'.$key, 'part_number' => 'PART-'.$key, 'name' => 'Part', 'kit' => $row[0],
+                ],
+            ]);
+        $this->mock(WorkorderPartsList::class)->shouldReceive('rows')->once()->andReturn($rows);
+        $this->mock(QuantumKitIssues::class)->shouldReceive('forParts')->once()
+            ->withArgs(fn ($number, $active) => $number === (string) $wo->number && $active->keys()->all() === [0, 1, 3])
+            ->andReturn(['reserves' => [0 => ['pn' => 'PART-0', 'qty' => 19], 1 => ['pn' => 'PART-1', 'qty' => 12]]]);
+
+        $response = $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version,
+            'password_hash_web' => $admin->getAuthPassword()])->getJson(route('mains.parts', $wo))->assertOk()
+            ->assertJsonPath('reservePercentages', ['kit' => 95, 'prl' => 80])
+            ->assertJsonPath('reserveRequired', ['kit' => true, 'prl' => true]);
+        $this->assertStringContainsString('title="Received quantity" hidden', $response->json('html'));
+        $this->assertStringContainsString('width: 150px;" hidden', $response->json('html'));
+    }
+
+    public function test_parts_summary_skips_receipts_and_identifies_when_no_kit_is_required(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $part = $this->createComponent($wo->unit->manual, ['part_number' => 'PRL-ONLY']);
+        Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'order_component_id' => $part->id,
+            'necessaries_id' => Necessary::firstOrCreate(['name' => 'Order New'])->id, 'qty' => 2]);
+        $this->partialMock(WorkorderPartsList::class)->shouldNotReceive('rows');
+        $this->mock(QuantumKitIssues::class)->shouldReceive('forParts')->once()
+            ->withArgs(fn ($number, $rows) => $number === (string) $wo->number && $rows->count() === 1
+                && $rows->first()->component->part_number === 'PRL-ONLY')
+            ->andReturn(['reserves' => [['pn' => 'PRL-ONLY', 'qty' => 2]]]);
+
+        $db = \Illuminate\Support\Facades\DB::connection();
+        $db->enableQueryLog();
+        try {
+            $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version,
+                'password_hash_web' => $admin->getAuthPassword()])
+                ->getJson(route('mains.parts', ['workorder' => $wo, 'summary' => 1]))->assertOk()
+                ->assertExactJson([
+                    'reservePercentages' => ['kit' => null, 'prl' => 100],
+                    'reserveRequired' => ['kit' => false, 'prl' => true],
+                ]);
+            foreach ($db->getQueryLog() as $query) {
+                $this->assertDoesNotMatchRegularExpression('/\b(workorder_part_receipts|transfers)\b/i', $query['query']);
+            }
+        } finally {
+            $db->disableQueryLog();
+            $db->flushQueryLog();
+        }
     }
 
     public function test_main_embeds_only_current_users_state_and_validates_tab(): void

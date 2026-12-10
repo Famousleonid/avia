@@ -422,14 +422,6 @@
                                                     </a>
                                                 @endadmin
 
-                                                @role('Admin')
-                                                <a class="btn btn-outline-warning dir-top-square-btn open-log-modal ms-2"
-                                                   data-main-action="logs"
-                                                   data-tippy-content="{{ __('Logs') }}"
-                                                   data-url="{{ route('workorders.logs-json', $current_workorder->id) }}">
-                                                    <i class="bi bi-clock-history"></i>
-                                                </a>
-                                                @endrole
                                                 @endunless
                                                 @if($bushingGuide ?? null)
                                                 <a href="{{ route('bushing-guide.show', $current_workorder) }}"
@@ -447,15 +439,6 @@
                                                     <span id="manualDrawingsCountBadge" class="dir-top-count-badge bg-info {{ $manualDrawingCount ? '' : 'd-none' }}" aria-live="polite">{{ $manualDrawingCount ?: '' }}</span>
                                                 </button>
                                                 @endif
-                                                @unless($isDraftMain)
-                                                    @can('workorders.estimate', $current_workorder)
-                                                        <x-paper-button text="Estimate" aria-label="{{ __('Work Estimate') }}"
-                                                                        :href="route('tdrs.work-estimate.edit', $current_workorder)"
-                                                                        size="landscape-compact" font-size="bold 42px" color="outline-info"
-                                                                        class="d-inline-flex flex-shrink-0 w-auto h-auto ms-1" target="_blank" rel="noopener"
-                                                                        data-main-action="estimate" data-tippy-content="{{ __('Work Estimate') }}"/>
-                                                    @endcan
-                                                @endunless
                                             </div>
 
                                             <span class="dir-top-desc ms-5 text-white font-bold " style="font-size: 1.3rem"
@@ -529,8 +512,12 @@
                                                             data-bs-target="#partsModal{{ $current_workorder->number }}">
                                                         Parts
                                                     </button>
+                                                    <span class="main-parts-reserve" id="mainPartsReserve{{ $current_workorder->number }}" aria-live="polite" title="Quantum Qty Res coverage">
+                                                        <span data-main-parts-coverage-status>Loading coverage…</span>
+                                                        <span data-main-parts-reserve="kit" hidden><span>KIT</span> <strong></strong></span>
+                                                        <span data-main-parts-reserve="prl" hidden><span>PRL</span> <strong></strong></span>
+                                                    </span>
                                                     @endunless
-                                                    <span class="dir-top-v main-parts-count d-none" title="Total IPL rows / fully received rows">(<span class="main-parts-ordered" id="orderedRows{{ $current_workorder->number }}"></span>/<span class="main-parts-received" id="receivedQty{{ $current_workorder->number }}"></span>)</span>
                                                 </div>
                                                 <div class="dir-top-line main-parts-summary-opened">
                                                     <span class="dir-top-k">Opened:</span>
@@ -1231,12 +1218,35 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                     <span class="text-info">({{ $components->count() }})</span>
                                 </div>
                             </div>
+                            <div class="list-group list-group-flush main-parts-scroll">
+                                @if($mainEcEntries->isNotEmpty())
+                                    <div class="list-group-item bg-transparent p-2">
+                                        <table class="table table-sm dir-table mb-0">
+                                            <caption class="caption-top py-1">
+                                                @can('ec.access')
+                                                    <a href="{{ route('ec.register.index', ['q' => $current_workorder->number]) }}">EC</a>
+                                                @else
+                                                    EC
+                                                @endcan
+                                            </caption>
+                                            <thead><tr><th>Part No.</th><th>Approval No.</th><th class="main-date-cell">Sent</th><th class="main-date-cell">Received</th></tr></thead>
+                                            <tbody>
+                                            @foreach($mainEcEntries as $entry)
+                                                <tr data-main-ec-entry="{{ $entry->id }}">
+                                                    <td title="{{ $entry->description }}">{{ $entry->affected_part_number ?: $entry->assembly_part_number ?: '—' }}</td>
+                                                    <td>{{ $entry->approval_number ?: '—' }}</td>
+                                                    @include('admin.mains.partials.ec-date-cells', ['entry' => $entry])
+                                                </tr>
+                                            @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                @endif
                             @if($components->isEmpty())
                                 <div class="text-muted small">
                                     No components with processes.
                                 </div>
                             @else
-                                <div class="list-group list-group-flush main-parts-scroll">
                                     @foreach($components as $cmp)
                                     <div class="list-group-item bg-transparent text-light border-secondary p-0">
                                         @forelse($cmp->tdrs as $tdr)
@@ -1244,7 +1254,8 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                 $prs = $tdr->tdrProcesses->filter(function ($p) {
                                                     return $p->processName
                                                         && \App\Models\ProcessName::normalizedNameKey($p->processName->identityName()) !== 'inspect'
-                                                        && optional($p->processName)->show_in_process_picker !== false
+                                                        && ($p->processName->show_in_process_picker !== false
+                                                            || \App\Models\ProcessName::isExactEcName($p->processName->identityName()))
                                                         && !((bool) ($p->ignore_row ?? false));
                                                 });
                                                 $travelerProcesses = $prs->filter(function ($p) {
@@ -1254,7 +1265,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                     return (int) (($p->traveler_group ?? null) ?: 1);
                                                 })->sortKeys();
                                                 $nonTravelerProcesses = $prs->filter(function ($p) {
-                                                    return ! (bool) ($p->in_traveler ?? false);
+                                                    return !$p->in_traveler || \App\Models\ProcessName::isExactEcName($p->processName?->identityName());
                                                 })->values();
                                                 $mainProcessRows = collect();
                                                 foreach ($travelerGroups as $travelerGroup => $travelerGroupProcesses) {
@@ -1278,14 +1289,8 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                     ['sort_order', 'asc'],
                                                     ['id', 'asc'],
                                                 ])->values();
-                                                $mainCurrentUser = auth()->user();
-                                                $mainCanEditExactEcProcessDates = auth()->check()
-                                                    && (
-                                                        (bool) ($mainCurrentUser?->isSystemAdmin() ?? false)
-                                                        || (bool) ($mainCurrentUser?->hasAnyRole('Admin|Manager') ?? false)
-                                                    );
                                             @endphp
-                                            @if($prs->isNotEmpty())
+                                            @if($mainProcessRows->isNotEmpty())
                                                 <div class="mt-2 ps-2">
                                                     <table
                                                         class="table table-sm table-dark table-bordered table-hover mb-2 align-middle dir-table">
@@ -1326,23 +1331,23 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                         ['sort_order', 'asc'],
                                                                         ['id', 'asc'],
                                                                     ])->first();
-                                                                    $travelerUpdatedByRow = $travelerGroupProcesses->sortByDesc(function ($p) {
-                                                                        return $p->updated_at?->timestamp ?? 0;
-                                                                    })->first();
-                                                                    $trClosed = $travelerGroupProcesses->every(function ($p) {
+                                                                    $datedTravelerProcesses = $travelerGroupProcesses->reject(
+                                                                        fn ($p) => \App\Models\ProcessName::isExactEcName($p->processName?->identityName())
+                                                                    );
+                                                                    $dateLeader = $datedTravelerProcesses->sortBy([['sort_order', 'asc'], ['id', 'asc']])->first();
+                                                                    $trClosed = $datedTravelerProcesses->isNotEmpty() && $datedTravelerProcesses->every(function ($p) {
                                                                         return ! empty($p->date_finish);
                                                                     });
-                                                                    $trUserRow = $travelerUpdatedByRow ?? $travelerLeader;
-                                                                    $trStartEditedBy = $travelerLeader->dateStartUpdatedBy?->selection_name ?: $travelerLeader->date_start_user;
-                                                                    $trFinishEditedBy = $travelerLeader->dateFinishUpdatedBy?->selection_name ?: $travelerLeader->date_finish_user;
-                                                                    $trDateUserName = ! empty($travelerLeader->date_finish)
+                                                                    $trStartEditedBy = $dateLeader?->dateStartUpdatedBy?->selection_name ?: $dateLeader?->date_start_user;
+                                                                    $trFinishEditedBy = $dateLeader?->dateFinishUpdatedBy?->selection_name ?: $dateLeader?->date_finish_user;
+                                                                    $trDateUserName = ! empty($dateLeader?->date_finish)
                                                                         ? ($trFinishEditedBy ?: '—')
-                                                                        : (! empty($travelerLeader->date_start) ? ($trStartEditedBy ?: '—') : '—');
+                                                                        : (! empty($dateLeader?->date_start) ? ($trStartEditedBy ?: '—') : '—');
                                                                     $trStartDateTitle = $trStartEditedBy ? ('Start date last edited by ' . $trStartEditedBy) : 'Start date editor: not recorded';
                                                                     $trFinishDateTitle = $trFinishEditedBy ? ('Finish date last edited by ' . $trFinishEditedBy) : 'Finish date editor: not recorded';
                                                                     $trRoDisplay = $mainReadonlyText($travelerLeader->repair_order ?? '');
-                                                                    $trStartDisplay = $mainReadonlyDate($travelerLeader->date_start);
-                                                                    $trFinishDisplay = $mainReadonlyDate($travelerLeader->date_finish);
+                                                                    $trStartDisplay = $mainReadonlyDate($dateLeader?->date_start);
+                                                                    $trFinishDisplay = $mainReadonlyDate($dateLeader?->date_finish);
                                                                 @endphp
                                                             <tr data-closed="{{ $trClosed ? 1 : 0 }}"
                                                                 data-traveler-row="1"
@@ -1399,6 +1404,26 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     </div>
                                                                 </td>
                                                             </tr>
+                                                            @elseif(\App\Models\ProcessName::isExactEcName($mainProcessRow['process']->processName?->identityName()))
+                                                                @php
+                                                                    $pr = $mainProcessRow['process'];
+                                                                    $ecEntry = $mainEcByProcess[$pr->id] ?? null;
+                                                                @endphp
+                                                                <tr data-main-ec-process="{{ $pr->id }}" data-qa-process-id="{{ $pr->id }}">
+                                                                    <td class="text-center">—</td>
+                                                                    <td>
+                                                                        @can('ec.access')
+                                                                            <a href="{{ route('ec.register.index', ['q' => $current_workorder->number]) }}">EC</a>
+                                                                        @else
+                                                                            EC
+                                                                        @endcan
+                                                                        @if(filled($ecEntry?->approval_number))
+                                                                            <span class="text-muted small ms-1">{{ $ecEntry->approval_number }}</span>
+                                                                        @endif
+                                                                    </td>
+                                                                    <td><span class="main-readonly-ro">{{ $mainReadonlyText($pr->repair_order ?? '') }}</span></td>
+                                                                    @include('admin.mains.partials.ec-date-cells', ['entry' => $ecEntry])
+                                                                </tr>
                                                             @else
                                                                 @php
                                                                     $pr = $mainProcessRow['process'];
@@ -1413,11 +1438,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     $processRoDisplay = $mainReadonlyText($pr->repair_order ?? '');
                                                                     $processStartDisplay = $mainReadonlyDate($pr->date_start);
                                                                     $processFinishDisplay = $mainReadonlyDate($pr->date_finish);
-                                                                    $processCanEditDates = (bool) ($pr->processName?->allowsManualDateEditing() ?? false)
-                                                                        || (
-                                                                            \App\Models\ProcessName::isExactEcName($pr->processName?->identityName())
-                                                                            && $mainCanEditExactEcProcessDates
-                                                                        );
+                                                                    $processCanEditDates = (bool) ($pr->processName?->allowsManualDateEditing() ?? false);
                                                                     $processCanEditFinishDate = $processCanEditDates
                                                                         && (
                                                                             \App\Models\ProcessName::normalizedNameKey($pr->processName?->identityName()) !== 'paint'
@@ -1501,8 +1522,8 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                         @endforelse
                                     </div>
                                     @endforeach
-                                </div>
                             @endif
+                            </div>
                         </div>
                     </div>
 
@@ -1705,12 +1726,12 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     </script>
 
     @unless($isDraftMain)
-    <script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-badge-handler.js')) }}"></script>
-    <script src="{{ asset('js/tdrs/show/pdf-library-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-library-handler.js')) }}"></script>
+    <script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-badge-handler.js')) }}"></script>
+    <script src="{{ asset('js/tdrs/show/pdf-library-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-library-handler.js')) }}"></script>
     <script src="{{ asset('js/tdrs/show/pdf-viewer-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-viewer-handler.js')) }}"></script>
-    <script src="{{ asset('js/tdrs/show/pdf-upload-handler.js') }}?v={{ filemtime(public_path('js/tdrs/show/pdf-upload-handler.js')) }}"></script>
-    <script src="{{ asset('js/tdrs/show/pdf-delete-handler.js') }}"></script>
-    <script src="{{ asset('js/tdrs/show/show-main.js') }}"></script>
+    <script src="{{ asset('js/tdrs/show/pdf-upload-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-upload-handler.js')) }}"></script>
+    <script src="{{ asset('js/tdrs/show/pdf-delete-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-delete-handler.js')) }}"></script>
+    <script src="{{ asset('js/tdrs/show/show-main.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/show-main.js')) }}"></script>
     @if(\Illuminate\Support\Facades\Route::has('workorders.notes.appearance') && is_file(public_path('js/mains/notes-appearance.js')))
         <script src="{{ asset('js/mains/notes-appearance.js') }}?v={{ filemtime(public_path('js/mains/notes-appearance.js')) }}"></script>
     @endif

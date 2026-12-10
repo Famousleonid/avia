@@ -13,6 +13,7 @@ use App\Models\MarketingCompanyType;
 use App\Models\MarketingSegment;
 use App\Models\MarketingWoFile;
 use App\Models\MarketingWoEstimateNotification;
+use App\Models\MarketingWoEstimateOpenReminder;
 use App\Models\ProjectSetting;
 use App\Models\Task;
 use App\Models\User;
@@ -37,6 +38,119 @@ class MarketingTest extends TestCase
 {
     use BuildsDomainData;
     use DatabaseTransactions;
+
+    public function test_open_estimate_reminder_waits_ten_calendar_days_and_sends_once_per_order(): void
+    {
+        Mail::fake();
+        $this->travelTo(Carbon::parse('2026-12-03 07:20', config('app.timezone')));
+        ProjectSetting::query()->updateOrCreate(['key' => ProjectSetting::MARKETING_WO_ESTIMATE_OPEN_REMINDER], [
+            'value' => ['emails' => ['sales@example.test', 'management@example.test']],
+        ]);
+
+        $due = $this->createWorkorder(['open_at' => '2026-11-23 23:59:59']);
+        $prepared = [
+            'open_at' => '2026-11-23 08:00:00',
+            'wo_estimate_date' => '2026-11-25',
+            'wo_estimate_amount' => '0',
+        ];
+        $unsent = $this->createWorkorder($prepared);
+        $incomplete = $this->createWorkorder(['open_at' => $prepared['open_at']]);
+        $incomplete->forceFill(['wo_estimate_sent_at' => '2026-11-26'])->save();
+        $sent = $this->createWorkorder($prepared);
+        $sent->forceFill(['wo_estimate_sent_at' => '2026-11-26'])->save();
+        $this->createWorkorder(['open_at' => '2026-11-24 00:00:00']);
+        $this->createWorkorder(['open_at' => $prepared['open_at'], 'is_draft' => true]);
+        $this->createWorkorder(['open_at' => $prepared['open_at'], 'approve_at' => '2026-11-26']);
+        $this->createWorkorder(['open_at' => $prepared['open_at']])->forceFill(['done_at' => '2026-11-26'])->save();
+
+        $this->artisan('marketing:send-wo-estimate-open-reminders', ['--dry-run' => true])
+            ->expectsOutput('Open WO estimate reminders due: 3.')->assertSuccessful();
+        Mail::assertNothingSent();
+        $this->assertSame(0, MarketingWoEstimateOpenReminder::query()->count());
+        $this->artisan('marketing:send-wo-estimate-open-reminders')
+            ->expectsOutput('Open WO estimate reminders sent: 3.')->assertSuccessful();
+        $this->artisan('marketing:send-wo-estimate-open-reminders')
+            ->expectsOutput('Open WO estimate reminders sent: 0.')->assertSuccessful();
+
+        Mail::assertSent(MarketingWoEstimateDateMail::class, 6);
+        foreach ([$due, $unsent, $incomplete] as $workorder) {
+            $record = $workorder->estimateOpenReminder()->firstOrFail();
+            $this->assertNotNull($record->sent_at);
+            $this->assertSame(['sales@example.test', 'management@example.test'], $record->recipients);
+            foreach ($record->recipients as $recipient) {
+                Mail::assertSent(MarketingWoEstimateDateMail::class, fn ($mail) =>
+                    $mail->notification->workorder_id === $workorder->id && $mail->hasTo($recipient));
+            }
+        }
+    }
+
+    public function test_sales_configures_and_previews_open_estimate_reminders_separately(): void
+    {
+        Mail::fake();
+        $this->travelTo(Carbon::parse('2026-12-03 07:20', config('app.timezone')));
+        $salesUser = $this->createUserWithRole('Manager');
+        $this->grantMarketingAccess($salesUser);
+        $this->actingAs($salesUser);
+        ProjectSetting::setMarketingWoEstimateEmailSettings(['approval@example.test'], sendImmediately: false, repeatEveryDays: 5);
+        $settingsUrl = route('marketing.settings.wo-estimate-email.update');
+        $settings = [
+            'event' => 'estimate_not_sent',
+            'marketing_wo_estimate_email_recipients' => "Sales@example.test\nmanagement@example.test",
+            'repeat_every_days' => 10,
+            'subject_template' => 'Estimate due after {days} days',
+            'body_template' => '| Opened | {open_date}',
+        ];
+
+        $this->get(route('marketing.index'))->assertOk()->assertSee('WO Estimate preparation or sending overdue');
+        $this->patchJson($settingsUrl, array_replace($settings, ['repeat_every_days' => 0]))
+            ->assertUnprocessable()->assertJsonValidationErrors('repeat_every_days');
+        $this->patchJson($settingsUrl, $settings)->assertOk()->assertJsonPath('repeat_enabled', false);
+        $this->assertSame(5, ProjectSetting::marketingWoEstimateEmailDelivery()['repeat_every_days']);
+        $this->assertSame(['approval@example.test'], ProjectSetting::marketingWoEstimateEmailRecipients());
+        $this->assertSame(['sales@example.test', 'management@example.test'], ProjectSetting::marketingWoEstimateOpenReminderSettings()['emails']);
+        $preview = $this->postJson(route('marketing.settings.wo-estimate-email.preview'), $settings)->assertOk()
+            ->assertJsonPath('subject', 'Estimate due after 10 days');
+        $this->assertStringContainsString('23/Nov/2026', $preview->json('html'));
+
+        $order = $this->createWorkorder();
+        $editUrl = route('marketing.workorders.sales-fields.update', $order);
+        $this->patchJson($editUrl, ['wo_estimate_sent_at' => '04/Dec/2026'])
+            ->assertUnprocessable()->assertJsonValidationErrors('wo_estimate_sent_at');
+        $this->patchJson($editUrl, ['wo_estimate_sent_at' => '02/Dec/2026'])->assertOk()
+            ->assertJsonPath('workorder.estimate_sent_date.display', '02/Dec/2026');
+        $this->patchJson($editUrl, ['wo_terms' => 'NET 30'])->assertOk();
+        $this->assertSame('2026-12-02', $order->fresh()->wo_estimate_sent_at->toDateString());
+        $this->patchJson($editUrl, ['wo_estimate_sent_at' => null])->assertOk();
+        $this->assertNull($order->fresh()->wo_estimate_sent_at);
+        Mail::assertNothingSent();
+    }
+
+    public function test_open_estimate_reminder_retries_only_the_failed_address(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-03 07:20', config('app.timezone')));
+        $order = $this->createWorkorder(['open_at' => '2026-11-23']);
+        ProjectSetting::query()->updateOrCreate(['key' => ProjectSetting::MARKETING_WO_ESTIMATE_OPEN_REMINDER], [
+            'value' => ['emails' => ['sales@example.test', 'management@example.test']],
+        ]);
+
+        $success = \Mockery::mock(\Illuminate\Mail\PendingMail::class);
+        $success->shouldReceive('send')->twice()->with(\Mockery::type(MarketingWoEstimateDateMail::class));
+        $failure = \Mockery::mock(\Illuminate\Mail\PendingMail::class);
+        $failure->shouldReceive('send')->once()->andThrow(new \RuntimeException('Transport unavailable'));
+        Mail::shouldReceive('to')->once()->with('sales@example.test')->andReturn($success);
+        Mail::shouldReceive('to')->twice()->with('management@example.test')->andReturn($failure, $success);
+
+        $this->artisan('marketing:send-wo-estimate-open-reminders')->assertSuccessful();
+        $reminder = $order->estimateOpenReminder()->firstOrFail();
+        $this->assertNull($reminder->sent_at);
+        $this->assertSame(['sales@example.test'], $reminder->recipients);
+        $this->assertSame('Transport unavailable', $reminder->mail_error);
+
+        $this->artisan('marketing:send-wo-estimate-open-reminders')->assertSuccessful();
+        $this->assertNotNull($reminder->refresh()->sent_at);
+        $this->assertNull($reminder->mail_error);
+        $this->assertSame(['sales@example.test', 'management@example.test'], $reminder->recipients);
+    }
 
     public function test_marketing_access_is_limited_to_assigned_users(): void
     {
@@ -136,7 +250,7 @@ class MarketingTest extends TestCase
             ->assertJsonPath('repeat_every_days', 7)
             ->assertJsonPath('repeat_enabled', true);
         $this->get(route('marketing.index'))->assertOk()->assertSee($data['subject_template'])
-            ->assertSee('WO Estimate Date email reminders');
+            ->assertSee('WO Estimate email reminders');
         $this->assertSame(['sales@example.test', 'manager@example.test'], ProjectSetting::marketingWoEstimateEmailRecipients());
         $this->assertDatabaseHas('marketing_wo_estimate_notifications', [
             'id' => $reminder->id,
@@ -286,6 +400,45 @@ class MarketingTest extends TestCase
         $this->assertSame('Approve date', $clearedDate['label']);
         $this->assertSame('2026-11-12', Carbon::parse($clearedDate['old'])->toDateString());
         $this->assertNull($clearedDate['new']);
+        $this->travelBack();
+    }
+
+    public function test_sales_estimate_date_is_overdue_after_five_calendar_days_until_approval(): void
+    {
+        $seller = $this->createUserWithRole('Manager');
+        $this->grantMarketingAccess($seller);
+        $customer = $this->createCustomer();
+        $this->travelTo(Carbon::parse('2026-12-03 00:01', config('app.timezone')));
+
+        $orders = collect([
+            'fifth_day' => ['wo_estimate_amount' => '100.00', 'wo_estimate_date' => '2026-11-28'],
+            'fourth_day' => ['wo_estimate_amount' => '100.00', 'wo_estimate_date' => '2026-11-29'],
+            'no_amount' => ['wo_estimate_amount' => null, 'wo_estimate_date' => '2026-11-27'],
+            'zero_amount' => ['wo_estimate_amount' => '0.00', 'wo_estimate_date' => '2026-11-27'],
+            'no_date' => ['wo_estimate_amount' => '100.00', 'wo_estimate_date' => null],
+            'approved' => ['wo_estimate_amount' => '100.00', 'wo_estimate_date' => '2026-11-27', 'approve_at' => '2026-11-30'],
+        ])->map(fn (array $fields) => $this->createWorkorder($fields + ['customer_id' => $customer->id, 'user_id' => $seller->id]));
+
+        $this->actingAs($seller);
+        $this->get(route('marketing.index', ['tab' => 'all_workorders']))->assertOk()
+            ->assertViewHas('initialAllWorkorders', fn ($page) =>
+                collect($page['items'])->firstWhere('id', $orders['fifth_day']->id)['estimate_date_overdue'] === true)
+            ->assertSee('aria-label="Open Invoice Date calendar"', false);
+
+        $rows = collect($this->getJson(route('marketing.customers.workorders', $customer))
+            ->assertOk()->json('items'))->keyBy('id');
+        foreach ($orders as $name => $order) {
+            $this->assertSame(in_array($name, ['fifth_day', 'zero_amount'], true), $rows[$order->id]['estimate_date_overdue'], $name);
+        }
+
+        $url = route('marketing.workorders.approval.update', $orders['fifth_day']);
+        $this->patchJson($url, ['approve_date' => '03/Dec/2026'])
+            ->assertOk()->assertJsonPath('workorder.estimate_date_overdue', false);
+        $this->patchJson($url, ['approve_date' => null])
+            ->assertOk()->assertJsonPath('workorder.estimate_date_overdue', true);
+
+        $this->patchJson(route('marketing.workorders.sales-fields.update', $orders['fifth_day']), ['wo_estimate_amount' => null])
+            ->assertOk()->assertJsonPath('workorder.estimate_date_overdue', false);
         $this->travelBack();
     }
 
@@ -516,11 +669,11 @@ class MarketingTest extends TestCase
             ->assertDontSee('>Item No.<', false)
             ->assertSee('aria-label="Close Company Info"', false)
             ->assertSee('placeholder="Company, contact, country, city, A/C"', false)
-            ->assertSee('placeholder="$0.00"', false)
+            ->assertSee('aria-placeholder="$0.00"', false)
             ->assertSee('.marketing-page input::placeholder', false)
             ->assertSee('.select2-selection__placeholder', false)
-            ->assertSee('is-marketing-empty-date', false)
-            ->assertSee('syncWorkorderSalesDatePlaceholderState', false)
+            ->assertSee('data-marketing-sales-field="wo_estimate_amount"', false)
+            ->assertSee('contenteditable="plaintext-only"', false)
             ->assertSee('id="marketingCountry"', false)
             ->assertSee('id="detailCountryId"', false)
             ->assertSee('id="detailCity"', false)
@@ -624,9 +777,12 @@ class MarketingTest extends TestCase
             ->assertSee('js-marketing-files', false)
             ->assertDontSee('js-marketing-media', false)
             ->assertSee('id="marketingProfileForm" data-no-spinner', false)
-            ->assertSee('name="estimate_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date', false)
-            ->assertSee('name="sales_invoice_date" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date', false)
-            ->assertSee('name="shipping_shipment_at" class="form-control form-control-sm" type="text" maxlength="11" placeholder=".... /.... /......" data-project-date', false)
+            ->assertSee('type="hidden" name="estimate_date"', false)
+            ->assertSee('aria-label="Open WO Estimate Date calendar"', false)
+            ->assertSee('type="hidden" name="wo_estimate_sent_at"', false)
+            ->assertSee('aria-label="Open WO Estimate Sent Date calendar"', false)
+            ->assertSee('type="hidden" name="sales_invoice_date"', false)
+            ->assertSee('type="hidden" name="shipping_shipment_at"', false)
             ->assertSee("workorderSalesForm.querySelectorAll('input[data-project-date]')", false)
             ->assertSee("input.addEventListener('change', queueWorkorderFilterChange);", false)
             ->assertDontSee("workorderSalesForm.querySelectorAll('input[type=\"date\"]')", false)
@@ -1294,6 +1450,57 @@ class MarketingTest extends TestCase
                     'filters' => ['q' => 'Company'],
                     'workorders_column_order' => $columnOrder,
                 ]);
+    }
+
+    public function test_sales_invoice_paid_date_is_audited_and_filterable(): void
+    {
+        $accounting = $this->createUserWithRole('Manager', ['name' => 'Accounting QA']);
+        $otherEditor = $this->createUserWithRole('Manager', ['name' => 'Sales QA']);
+        $this->grantMarketingAccess($accounting);
+        $workorder = $this->createWorkorder(['sales_invoice_date' => '2026-12-01']);
+        $url = route('marketing.workorders.sales-fields.update', $workorder);
+        $paid = ['sales_invoice_paid_at' => '02/Dec/2026', 'sales_invoice_date' => '01/Dec/2026'];
+        $this->actingAs($otherEditor)->patchJson($url, $paid)->assertForbidden();
+        $this->grantMarketingAccess($otherEditor);
+
+        $this->flushSession();
+        $this->travelTo(Carbon::parse('2026-12-04 10:15', config('app.timezone')));
+        $this->actingAs($accounting)->patchJson($url, $paid)
+            ->assertOk()
+            ->assertJsonPath('workorder.sales_invoice_date.iso', '2026-12-01')
+            ->assertJsonPath('workorder.sales_invoice_paid_at.display', '02/Dec/2026')
+            ->assertJsonPath('workorder.invoice_paid_tooltip', 'Accounting QA · 04/Dec/2026 10:15');
+
+        foreach ([route('marketing.workorders.index'), route('marketing.customers.workorders', $workorder->customer_id)] as $list) {
+            $this->getJson($list.'?wo_invoice_paid=02%2FDec%2F2026&wo_invoice_paid_op=eq')
+                ->assertOk()->assertJsonCount(1, 'items')
+                ->assertJsonPath('items.0.invoice_paid_tooltip', 'Accounting QA · 04/Dec/2026 10:15');
+        }
+
+        $this->flushSession();
+        $this->travelTo(Carbon::parse('2026-12-04 11:00', config('app.timezone')));
+        $this->actingAs($otherEditor)->patchJson($url, $paid)
+            ->assertOk()->assertJsonPath('workorder.invoice_paid_tooltip', 'Accounting QA · 04/Dec/2026 10:15');
+        $this->patchJson($url, ['sales_invoice_date' => '01/Dec/2026'])
+            ->assertOk()->assertJsonPath('workorder.sales_invoice_paid_at.iso', '2026-12-02');
+        $this->patchJson($url, array_replace($paid, ['sales_invoice_paid_at' => '2026-02-31']))
+            ->assertUnprocessable()->assertJsonValidationErrors('sales_invoice_paid_at');
+        $this->patchJson($url, array_replace($paid, ['sales_invoice_paid_at' => '2026-12-03']))
+            ->assertOk()->assertJsonPath('workorder.sales_invoice_paid_at.iso', '2026-12-03')
+            ->assertJsonPath('workorder.invoice_paid_tooltip', 'Sales QA · 04/Dec/2026 11:00');
+
+        $this->travelTo(Carbon::parse('2026-12-04 11:30', config('app.timezone')));
+        $this->patchJson($url, array_replace($paid, ['sales_invoice_paid_at' => null]))
+            ->assertOk()->assertJsonPath('workorder.sales_invoice_paid_at.iso', null)
+            ->assertJsonPath('workorder.invoice_paid_tooltip', 'Sales QA · 04/Dec/2026 11:30');
+
+        $changes = Activity::forSubject($workorder)->where('event', 'updated')
+            ->whereJsonContainsKey('properties->attributes->sales_invoice_paid_at')->orderBy('id')->get();
+        $this->assertCount(3, $changes);
+        $this->assertSame([$accounting->id, $otherEditor->id, $otherEditor->id], $changes->pluck('causer_id')->all());
+        $this->assertSame('2026-12-02', Carbon::parse($changes[1]->getExtraProperty('old.sales_invoice_paid_at'))->toDateString());
+        $this->assertSame('2026-12-03', Carbon::parse($changes[1]->getExtraProperty('attributes.sales_invoice_paid_at'))->toDateString());
+        $this->assertNull($changes[2]->getExtraProperty('attributes.sales_invoice_paid_at'));
     }
 
     public function test_marketing_workorder_sales_fields_can_be_updated(): void

@@ -58,7 +58,7 @@ class TdrProcessMultilineDescriptionTest extends TestCase
 
             $this->get(route('tdr-processes.editForm', ['id' => $row->id, 'modal' => 1]))
                 ->assertOk()->assertSee('<textarea', false)
-                ->assertSee('rows="6" maxlength="255"', false)->assertSee($description);
+                ->assertSee('rows="6" maxlength="10000"', false)->assertSee($description);
             $this->get(route('tdr-processes.show', [
                 'tdr_process' => $row->id, 'process_id' => $process->id, 'omit_form_header_date' => 1,
             ]))->assertOk()->assertSee('class="process-description">'.e($description), false)

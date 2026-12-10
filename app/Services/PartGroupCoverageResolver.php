@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Component;
 use App\Models\ManualPartGroup;
 use App\Models\ManualPartGroupOption;
 use App\Models\Tdr;
@@ -44,13 +45,63 @@ class PartGroupCoverageResolver
             fn () => $this->calculateCoverage($workorder, $scope, $excludeSelectedHead, $includeBushingChoices));
     }
 
-    private function calculateCoverage(Workorder $workorder, string $scope, bool $excludeSelectedHead, bool $includeBushingChoices): array
+    /** Excluded IPL alternatives when a TDR replacement or Log Card variant is selected. */
+    public function unselectedIplVariants(Workorder $workorder): array
     {
-        if (! in_array($scope, ManualPartGroup::validScopes(), true)) {
-            throw new \InvalidArgumentException("Invalid part group scope: {$scope}");
+        return $this->snapshotValue($workorder, 'automatic', fn () => $this->automaticIplCoverage($workorder));
+    }
+
+    /** @return array<int, ManualPartGroupOption> Assembly links keyed by their saved ID. */
+    public function prlAssemblyOptions(Workorder $workorder, Collection $orders): array
+    {
+        $assemblyOrders = $orders->filter(fn (Tdr $order): bool => $order->orderComponentAssembly !== null);
+        if ($assemblyOrders->isEmpty()) {
+            return [];
         }
 
-        $allGroups = $this->snapshotValue($workorder, 'groups', fn () => ManualPartGroup::query()
+        $groups = $this->groups($workorder)->filter(fn (ManualPartGroup $group): bool =>
+            $group->type === ManualPartGroup::TYPE_ASSY && $group->appliesTo(ManualPartGroup::SCOPE_PRL)
+        );
+        $options = $groups->flatMap(fn (ManualPartGroup $group) => $group->options);
+        $heads = Component::whereKey($options->pluck('component_id')->filter()->unique()->all())
+            ->get(['id', 'manual_id', 'ipl_num', 'part_number'])->keyBy('id');
+        $options = $options->filter(fn ($option): bool =>
+            $option->component_id === null || $heads->has($option->component_id)
+        );
+        $matches = [];
+        foreach ($assemblyOrders->unique('order_component_assembly_id') as $order) {
+            $assembly = $order->orderComponentAssembly;
+            $manualId = ($order->orderComponent ?? $order->component)?->manual_id;
+            $candidates = $options->filter(fn ($option): bool =>
+                (int) $groups->get($option->manual_part_group_id)->manual_id === (int) $manualId
+            );
+            $linked = $candidates->filter(fn ($option): bool =>
+                $option->coverages->contains('legacy_component_assembly_id', $assembly->id)
+            );
+            $matched = $linked->isNotEmpty() ? $linked : $candidates->filter(function ($option) use ($heads, $assembly, $manualId): bool {
+                $head = $heads->get($option->component_id);
+
+                return $head && (int) $head->manual_id === (int) $manualId
+                    && filled($assembly->assy_part_number) && filled($assembly->assy_ipl_num)
+                    && strcasecmp(trim($head->part_number), trim($assembly->assy_part_number)) === 0
+                    && Component::normalizeIpl($head->ipl_num) === Component::normalizeIpl($assembly->assy_ipl_num);
+            });
+            if ($matched->count() === 1) {
+                $matches[$assembly->id] = $matched->first();
+            }
+        }
+
+        return $matches;
+    }
+
+    public function coverageForPrlOrders(Workorder $workorder, Collection $orders, array $assemblyOptions): array
+    {
+        return $this->calculateCoverage($workorder, ManualPartGroup::SCOPE_PRL, false, $workorder->isOverhaul(), $orders, $assemblyOptions);
+    }
+
+    private function groups(Workorder $workorder): Collection
+    {
+        return $this->snapshotValue($workorder, 'groups', fn () => ManualPartGroup::query()
             ->whereIn('manual_id', $workorder->usedManualIds())
             ->with([
                 'options.coverages',
@@ -58,9 +109,30 @@ class PartGroupCoverageResolver
             ])
             ->get()
             ->keyBy('id'));
-        $groups = $allGroups->filter(fn (ManualPartGroup $group): bool => $group->appliesTo($scope));
+    }
 
-        $automaticCoverage = $this->snapshotValue($workorder, 'automatic', fn () => $this->automaticIplCoverage($workorder));
+    private function calculateCoverage(
+        Workorder $workorder, string $scope, bool $excludeSelectedHead, bool $includeBushingChoices,
+        ?Collection $prlOrders = null, array $assemblyOptions = []
+    ): array
+    {
+        if (! in_array($scope, ManualPartGroup::validScopes(), true)) {
+            throw new \InvalidArgumentException("Invalid part group scope: {$scope}");
+        }
+
+        $allGroups = $this->groups($workorder);
+        $groups = $allGroups->filter(fn (ManualPartGroup $group): bool => $group->appliesTo($scope));
+        $assyOnly = $prlOrders !== null && ! $workorder->isOverhaul();
+        if ($assyOnly) {
+            $groups = $groups->where('type', ManualPartGroup::TYPE_ASSY);
+        }
+
+        $prlOrderedIds = $prlOrders?->map(fn (Tdr $order): int => (int) ($order->order_component_assembly_id
+            ? ($assemblyOptions[$order->order_component_assembly_id]->component_id ?? 0)
+            : ($order->order_component_id ?? $order->component_id)))->filter()->unique()->all();
+        $automaticCoverage = $assyOnly ? [] : ($prlOrderedIds === null
+            ? $this->unselectedIplVariants($workorder)
+            : $this->automaticIplCoverage($workorder, $prlOrderedIds));
         if ($groups->isEmpty()) {
             return $automaticCoverage;
         }
@@ -69,8 +141,10 @@ class PartGroupCoverageResolver
             ->flatMap(fn (ManualPartGroup $group) => $group->options)
             ->keyBy('id');
 
-        $selected = $this->explicitSelections($workorder, $groups);
-        $selected = $this->inferSelectionsFromTdrs($workorder, $groups, $selected);
+        $selected = $this->explicitSelections($workorder, $groups, $prlOrders !== null);
+        $selected = $prlOrders === null
+            ? $this->inferSelectionsFromTdrs($workorder, $groups, $selected)
+            : $this->inferPrlSelections($prlOrders, $assemblyOptions, $groups, $selected);
         $coverage = ($includeBushingChoices ? $this->bushingCoverageFromLines($workorder, $groups) : []) + $automaticCoverage;
         $iplFamilies = $this->snapshotValue($workorder, 'families', fn () => $this->bundleIplFamilies($workorder, $allGroups));
         $configuredMembers = $this->snapshotValue($workorder, 'configuration', fn () => app(WorkorderAssyConfiguration::class)->selectedCoverageIds($workorder));
@@ -82,6 +156,7 @@ class PartGroupCoverageResolver
                 ->map(fn ($lines): int => $lines->sum(fn ($line): int => max(1, (int) $line->qty)))->all()
             : [];
 
+        $orderedAssemblies = [];
         foreach ($selected as $groupId => $selection) {
             /** @var ManualPartGroup|null $group */
             $group = $groups->get((int) $groupId);
@@ -117,11 +192,17 @@ class PartGroupCoverageResolver
                 continue;
             }
 
+            $reconcileAssy = $prlOrders !== null && $group->type === ManualPartGroup::TYPE_ASSY && $option->component_id;
+            $unitSupply = [];
+            $bundleCoverage =& $coverage;
+            if ($reconcileAssy) {
+                $bundleCoverage =& $unitSupply;
+            }
             foreach ($this->bundleMembers($option, $scope, $iplFamilies, $configuredMembers) as $member) {
                 $this->expandBundleMember(
-                    $coverage,
+                    $bundleCoverage,
                     $member,
-                    $selectionQty,
+                    $reconcileAssy ? 1 : $selectionQty,
                     $scope,
                     $reason,
                     $group,
@@ -131,13 +212,78 @@ class PartGroupCoverageResolver
                     [(int) $option->id => true],
                     $iplFamilies,
                     $configuredMembers,
-                    $excludeSelectedHead,
+                    $excludeSelectedHead || $reconcileAssy,
                     $selectedBushingQuantities
                 );
             }
+            unset($bundleCoverage);
+            if ($reconcileAssy) {
+                $orderedAssemblies[] = ['group' => $group, 'option' => $option, 'qty' => $selectionQty, 'supplied' => $unitSupply];
+            }
+        }
+        $this->addPrlAssemblySupply($coverage, $orderedAssemblies);
+
+        return $assyOnly
+            ? $coverage
+            : $this->excludeBundleIplAlternatives($workorder, $groups, $coverage, $prlOrderedIds);
+    }
+
+    private function inferPrlSelections(Collection $orders, array $assemblyOptions, Collection $groups, array $explicit): array
+    {
+        $optionsByComponent = $groups->reject(fn ($group) => $group->type === ManualPartGroup::TYPE_OVERSIZE)
+            ->flatMap(fn ($group) => $group->options)->whereNotNull('component_id')->groupBy('component_id');
+        $selected = $explicit;
+        foreach ($orders as $order) {
+            $assemblyId = $order->order_component_assembly_id;
+            $options = $assemblyId
+                ? collect([$assemblyOptions[$assemblyId] ?? null])->filter()
+                : $optionsByComponent->get($order->order_component_id ?? $order->component_id, []);
+            foreach ($options as $option) {
+                $groupId = $option->manual_part_group_id;
+                if (isset($explicit[$groupId]) || (isset($selected[$groupId]) && $selected[$groupId]['option_id'] !== $option->id)) {
+                    continue;
+                }
+                $selected[$groupId] = [
+                    'option_id' => $option->id,
+                    'qty' => ($selected[$groupId]['qty'] ?? 0) + max(1, (int) $order->qty),
+                ];
+            }
         }
 
-        return $this->excludeBundleIplAlternatives($workorder, $groups, $coverage);
+        return $selected;
+    }
+
+    private function addPrlAssemblySupply(array &$coverage, array $assemblies): void
+    {
+        while ($assemblies !== []) {
+            $processed = false;
+            foreach ($assemblies as $index => $assembly) {
+                ['group' => $group, 'option' => $option, 'qty' => $qty, 'supplied' => $supplied] = $assembly;
+                $head = $option->component_id;
+                // Apply parent supply first, then expand only the still-needed child assemblies.
+                $hasPendingParent = collect($assemblies)->except($index)->contains(fn (array $other): bool =>
+                    isset($other['supplied'][$head]) && $other['supplied'][$head]['covered_qty'] < PHP_INT_MAX
+                );
+                if ($hasPendingParent) {
+                    continue;
+                }
+                $covered = $coverage[$head]['covered_qty'] ?? 0;
+                $needed = max(0, $qty - ($covered === PHP_INT_MAX ? 0 : $covered));
+                if ($needed > 0) {
+                    foreach ($supplied as $componentId => $entry) {
+                        $perAssembly = $entry['covered_qty'];
+                        $suppliedQty = $perAssembly === PHP_INT_MAX ? PHP_INT_MAX : $perAssembly * $needed;
+                        $this->addCoverage($coverage, $componentId, $suppliedQty, $entry['reason'], $group, $option);
+                    }
+                }
+                unset($assemblies[$index]);
+                $processed = true;
+            }
+            if (! $processed) {
+                // Cyclic catalogue data is insufficient to deduct any of these pending orders.
+                return;
+            }
+        }
     }
 
     /**
@@ -145,7 +291,7 @@ class PartGroupCoverageResolver
      * position. Exact composition flags restrict supplied P/Ns, not exclusion
      * of unselected letter variants in the work lists.
      */
-    private function excludeBundleIplAlternatives(Workorder $workorder, Collection $groups, array $coverage): array
+    private function excludeBundleIplAlternatives(Workorder $workorder, Collection $groups, array $coverage, ?array $orderedIds = null): array
     {
         $supplied = collect($coverage)->filter(fn (array $entry): bool =>
             $entry['covered_qty'] > 0 && $entry['covered_qty'] < PHP_INT_MAX
@@ -162,7 +308,7 @@ class PartGroupCoverageResolver
             ->whereNotIn('id', \App\Models\Component::query()->bushingCandidates()->select('components.id'))
             ->whereNotIn('id', $bushingIds)
             ->get(['id', 'manual_id', 'ipl_num']);
-        $orderedIds = Tdr::where('workorder_id', $workorder->id)->whereNotNull('order_component_id')
+        $orderedIds ??= Tdr::where('workorder_id', $workorder->id)->whereNotNull('order_component_id')
             ->pluck('order_component_id')->map(fn ($id) => (int) $id)->all();
 
         foreach ($parts->groupBy(function ($part): string {
@@ -189,9 +335,9 @@ class PartGroupCoverageResolver
     }
 
     /** Letter suffixes are variants of one IPL position, without a manual group. */
-    private function automaticIplCoverage(Workorder $workorder): array
+    private function automaticIplCoverage(Workorder $workorder, ?array $orderedIds = null): array
     {
-        $orderedIds = Tdr::where('workorder_id', $workorder->id)->whereNotNull('order_component_id')
+        $orderedIds ??= Tdr::where('workorder_id', $workorder->id)->whereNotNull('order_component_id')
             ->pluck('order_component_id')->map(fn ($id) => (int) $id)->all();
         $logCardData = \App\Models\LogCard::where('workorder_id', $workorder->id)->value('component_data');
         $logCardRows = is_string($logCardData) ? json_decode($logCardData, true) : $logCardData;
@@ -226,11 +372,14 @@ class PartGroupCoverageResolver
     }
 
     /** @param Collection<int, ManualPartGroup> $groups */
-    private function explicitSelections(Workorder $workorder, Collection $groups): array
+    private function explicitSelections(Workorder $workorder, Collection $groups, bool $activeComponentsOnly = false): array
     {
         return WorkorderPartGroupSelection::query()
             ->where('workorder_id', $workorder->id)
             ->whereIn('manual_part_group_id', $groups->keys()->all())
+            ->when($activeComponentsOnly, fn ($query) => $query->whereHas('option', fn ($option) =>
+                $option->where(fn ($part) => $part->whereNull('component_id')->orWhereHas('component'))
+            ))
             ->get()
             ->mapWithKeys(fn (WorkorderPartGroupSelection $selection): array => [
                 (int) $selection->manual_part_group_id => [

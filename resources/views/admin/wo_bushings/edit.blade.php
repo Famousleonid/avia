@@ -77,6 +77,11 @@
         .bushing-readonly-qty { color: var(--bs-secondary-color); }
         .bushing-edit-actions { gap: .5rem; }
         .bushing-process-toolbar { min-height: 34px; }
+        .bushing-batch-process { width: min(100%, 52rem, calc(100vw - 2rem)); }
+        .bushing-batch-process-spec { flex: 1 1 14rem; min-width: 0; }
+        @media (max-width: 575px) {
+            .bushing-batch-process { position: sticky; left: .25rem; }
+        }
         .bushing-edit-shell[data-embedded="1"] .bushing-edit-card {
             background: transparent;
             border: 0;
@@ -116,9 +121,18 @@
             'anodizing' => ['label' => 'Anodizing', 'options' => $anodizingProcesses],
             'xylan' => ['label' => 'Xylan', 'options' => $xylanProcesses],
         ];
+        $appendColumnLabels = array_merge(
+            array_map(fn ($column) => $column['label'], $processColumnsBeforeNdt),
+            ['ndt' => 'NDT'],
+            array_map(fn ($column) => $column['label'], $processColumnsAfterNdt),
+        );
+        $appendColumnLabels = array_map('__', $appendColumnLabels);
     @endphp
 
-    <div class="bushing-edit-shell" id="editBushingFormRoot" data-embedded="{{ $embedded ? '1' : '0' }}">
+    <div class="bushing-edit-shell" id="editBushingFormRoot" data-embedded="{{ $embedded ? '1' : '0' }}"
+         @if($appendSourcesByLine->isNotEmpty())
+         data-append-process-url="{{ route('wo_bushings.batches.append-process', $woBushing) }}"
+         @endif>
         <div class="card bushing-edit-card">
             @if($bushings->flatten()->count() > 0)
                 <form id="bushings-form" method="POST" action="{{ route('wo_bushings.update', $woBushing->id) }}">
@@ -196,7 +210,12 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach($bushings as $bushIplNum => $bushingGroup)
+                                @foreach($bushings->groupBy(fn ($family) => $family->first()->manual_id, true) as $manualFamilies)
+                                @include('admin.wo_bushings.partials.manual-heading', [
+                                    'headingManual' => $manualFamilies->first()->first()->manual,
+                                    'headingColumns' => 14,
+                                ])
+                                @foreach($manualFamilies as $bushIplNum => $bushingGroup)
                                     @php
                                         $groupKey = (string) ($bushIplNum ?: 'no_ipl');
                                         $capacityOptions = \App\Support\BushingPrlGrouping::capacityOptions($bushingGroup);
@@ -213,10 +232,17 @@
                                             <td colspan="3">{{ __('History — locked') }}</td>
                                             <td class="text-center">{{ $historyLine->qty }}</td>
                                             <td colspan="9">
-                                                @foreach($historyLine->processes as $historyProcess)
-                                                    <span class="d-inline-block me-3">{{ $historyProcess->process?->process_name?->name }}
-                                                        {{ $historyProcess->batch?->repair_order ?: $historyProcess->repair_order }}</span>
-                                                @endforeach
+                                                <span data-history-processes>
+                                                    @foreach($historyLine->processes as $historyProcess)
+                                                        <span class="d-inline-block me-3">{{ $historyProcess->process?->process_name?->name }}
+                                                            {{ $historyProcess->batch?->repair_order ?: $historyProcess->repair_order }}</span>
+                                                    @endforeach
+                                                </span>
+                                                @if($appendSourcesByLine->get($historyLine->id)?->isNotEmpty())
+                                                    @include('admin.wo_bushings.partials.append-batch-process', [
+                                                        'sources' => $appendSourcesByLine[$historyLine->id],
+                                                    ])
+                                                @endif
                                             </td>
                                         </tr>
                                     @endforeach
@@ -405,6 +431,7 @@
                                         </td>
                                     </tr>
                                 @endforeach
+                            @endforeach
                             </tbody>
                         </table>
                     </div>
@@ -418,6 +445,10 @@
             @endif
         </div>
     </div>
+
+    @unless($embedded)
+        @include('admin.wo_bushings.partials.process-editor-modal')
+    @endunless
 
     @include('admin.wo_bushings.partials.process-selects')
     @include('admin.wo_bushings.partials.replacement-code-assets')
@@ -470,20 +501,58 @@
             window.initBushingProcessSelects(form);
 
             var addProcessButton = formRoot?.querySelector('[data-bushing-add-process]');
-            if (addProcessButton) {
-                addProcessButton.addEventListener('click', function() {
-                    var url = addProcessButton.getAttribute('data-add-processes-url');
-                    if (!url) return;
+            var processNamesByColumn = @json($bushingProcessNameIdsByField);
+            var appendSpecification = null;
+            var processModal = document.getElementById('addProcessesModal');
+            var processFrame = document.getElementById('addProcessesIframe');
+            var standalone = formRoot.dataset.embedded !== '1';
 
-                    if (document.getElementById('addProcessesModal')) {
-                        window.postMessage({ type: 'openAddProcessesModal', url: url }, '*');
-                    } else if (window.parent !== window) {
-                        window.parent.postMessage({ type: 'openAddProcessesModal', url: url }, '*');
-                    } else {
-                        window.open(url, '_blank', 'noopener');
+            if (standalone && processModal && processFrame) {
+                window.addEventListener('message', function(event) {
+                    if (event.origin !== window.location.origin || event.source !== processFrame.contentWindow) return;
+                    if (event.data?.type === 'addProcessesSuccess') {
+                        window.addBushingProcessOption(event.data.process, event.data.processName || '');
+                        notify(event.data.message, 'success');
+                    } else if (event.data?.type !== 'addProcessesCancel') {
+                        return;
                     }
+                    bootstrap.Modal.getInstance(processModal)?.hide();
                 });
+                processModal.addEventListener('hidden.bs.modal', function() { processFrame.src = 'about:blank'; });
             }
+
+            function openProcessEditor(processNameIds = [], focusControl = addProcessButton) {
+                var url = new URL(addProcessButton.dataset.addProcessesUrl, document.baseURI);
+                if (processNameIds.length === 1) url.searchParams.set('process_name_id', processNameIds[0]);
+                processModal?.addEventListener('hidden.bs.modal', function() {
+                    appendSpecification = null;
+                    var editorModal = formRoot.closest('.modal.show');
+                    if (editorModal) {
+                        document.body.classList.add('modal-open');
+                        bootstrap.Modal.getInstance(editorModal)?._focustrap?.activate();
+                    }
+                    focusControl?.focus();
+                }, {once: true});
+
+                if (standalone && processModal && processFrame) {
+                    url.searchParams.set('modal', '1');
+                    processModal.addEventListener('shown.bs.modal', function() {
+                        processFrame.src = url.href;
+                    }, {once: true});
+                    bootstrap.Modal.getOrCreateInstance(processModal).show();
+                } else if (processModal || window.parent !== window) {
+                    (processModal ? window : window.parent).postMessage(
+                        {type: 'openAddProcessesModal', url: url.href}, window.location.origin
+                    );
+                } else {
+                    window.open(url.href, '_blank', 'noopener');
+                }
+            }
+
+            addProcessButton?.addEventListener('click', function() {
+                appendSpecification = null;
+                openProcessEditor();
+            });
 
             window.addBushingProcessOption = function(process, processName) {
                 if (!form.isConnected || !process || !process.id || !process.process_names_id) return;
@@ -503,12 +572,114 @@
                     option.dataset.processComment = process.process_comment || '';
                     select.add(option);
                 });
+                Object.entries(processNamesByColumn).forEach(function([column, ids]) {
+                    if (!ids.includes(Number(processNameId))) return;
+                    var pool = form.querySelector('template[data-bushing-options="' + column + '"]')?.content;
+                    if (pool && !pool.querySelector('option[value="' + processId + '"]')) {
+                        var label = column === 'ndt' ? (processName || process.process) : (process.process || processName);
+                        var option = new Option(label, processId);
+                        option.title = process.process || label;
+                        option.dataset.processComment = process.process_comment || '';
+                        pool.append(option);
+                    }
+                });
+                form.dispatchEvent(new Event('bushing:catalog-updated'));
+                if (appendSpecification?.processNameIds.includes(Number(processNameId))) {
+                    var select = appendSpecification.select;
+                    if (Array.from(select.options).some(option => option.value === processId)) {
+                        select.value = processId;
+                        select.dispatchEvent(new Event('change'));
+                    }
+                }
+                appendSpecification = null;
             };
 
             function notify(message, type) {
                 if (window.tdrShowNotify) window.tdrShowNotify(message, type || 'warning');
                 else if (window.showNotification) window.showNotification(message, type || 'warning');
             }
+
+            form.querySelectorAll('[data-append-batch-process]').forEach(function(picker) {
+                var spec = picker.querySelector('[data-append-spec]');
+                var source = picker.querySelector('[data-append-source]');
+                var add = picker.querySelector('[data-append-submit]');
+                var columns = new Set(picker.dataset.availableColumns.split(','));
+                var labels = @json($appendColumnLabels);
+                var addToBatchLabel = add.textContent;
+
+                function updateAction() {
+                    add.disabled = !spec.value;
+                    add.textContent = spec.selectedOptions[0]?.dataset.createColumn
+                        ? @json(__('Add specification')) : addToBatchLabel;
+                }
+
+                function refreshOptions() {
+                    if (!picker.open) return;
+                    var selected = spec.value;
+                    spec.replaceChildren(new Option(@json(__('Select specification')), ''));
+                    columns.forEach(function(column) {
+                        var group = document.createElement('optgroup');
+                        group.label = labels[column];
+                        form.querySelector('template[data-bushing-options="' + column + '"]')?.content
+                            .querySelectorAll('option[value]:not([value=""])').forEach(function(option) {
+                                group.append(option.cloneNode(true));
+                            });
+                        var createLabel = @json(__('Add :process specification…'));
+                        var create = new Option(createLabel.replace(':process', () => labels[column]), 'new:' + column);
+                        create.dataset.createColumn = column;
+                        create.disabled = !processNamesByColumn[column]?.length;
+                        group.append(create);
+                        spec.append(group);
+                    });
+                    spec.value = Array.from(spec.options).some(option => option.value === selected) ? selected : '';
+                    updateAction();
+                }
+                picker.addEventListener('toggle', refreshOptions);
+                form.addEventListener('bushing:catalog-updated', refreshOptions);
+                spec.addEventListener('change', updateAction);
+
+                add.addEventListener('click', async function() {
+                    if (!spec.value || window.BushingEditorDraft?.isSaving(form)) return;
+                    var column = spec.selectedOptions[0]?.dataset.createColumn;
+                    if (column) {
+                        var ids = processNamesByColumn[column];
+                        if (!ids?.length) return;
+                        appendSpecification = {select: spec, processNameIds: ids};
+                        openProcessEditor(ids, spec);
+                        return;
+                    }
+                    add.disabled = true;
+                    window.BushingEditorDraft?.setSaving(form, true);
+                    try {
+                        var response = await fetch(formRoot.dataset.appendProcessUrl, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json',
+                                'X-CSRF-TOKEN': form.elements._token.value },
+                            body: JSON.stringify({ draft_token: form.elements.draft_token.value,
+                                line_id: picker.dataset.lineId, source_process_id: source.value, process_id: spec.value })
+                        });
+                        var data = await response.json();
+                        if (!response.ok) throw new Error(data.message);
+                        form.elements.draft_token.value = data.draft_token;
+                        var item = document.createElement('span');
+                        item.className = 'd-inline-block me-3';
+                        item.textContent = data.process_name;
+                        picker.parentElement.querySelector('[data-history-processes]').append(item);
+                        columns.delete(data.column);
+                        spec.value = '';
+                        picker.open = false;
+                        picker.hidden = !columns.size;
+                        notify(data.message, 'success');
+                        document.dispatchEvent(new Event('bushing:batch-process-added'));
+                    } catch (error) {
+                        notify(error.message || @json(__('Failed to add the process.')), 'error');
+                    } finally {
+                        window.BushingEditorDraft?.setSaving(form, false);
+                        updateAction();
+                    }
+                });
+            });
 
             function hideGlobalSpinner() {
                 if (typeof window.safeHideSpinner === 'function') {
@@ -623,6 +794,7 @@
                 });
 
             async function clearBushingForm() {
+                if (window.BushingEditorDraft?.isSaving(form)) return;
                 if (typeof window.confirmDialog !== 'function') {
                     notify('{{ __("Confirmation dialog is unavailable. Data was not cleared.") }}', 'error');
                     return;
@@ -655,6 +827,10 @@
             });
 
                 form.addEventListener('submit', function(e) {
+                    if (window.BushingEditorDraft?.isSaving(form)) {
+                        e.preventDefault();
+                        return;
+                    }
                     var invalidQtyGroup = Array.prototype.slice.call(form.querySelectorAll('.bushing-row'))
                         .find(function(row) { return !updateGroupQty(row); });
                     if (invalidQtyGroup) {

@@ -10,6 +10,8 @@ use App\Services\Media\WorkorderPhotoStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 
 class MediaController extends Controller
 {
@@ -83,6 +85,7 @@ class MediaController extends Controller
     public function delete_photo($id)
     {
         $media = Media::findOrFail($id);
+        abort_if($media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE, 403);
         $media->delete();
 
         return response()->json(['success' => true]);
@@ -253,6 +256,7 @@ class MediaController extends Controller
 
             $uploadedPdfs[] = [
                 'id' => $media->id,
+                'read_only' => $media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE,
                 'name' => $documentName ?: $media->file_name,
                 'file_name' => $media->file_name,
                 'size' => $media->size,
@@ -314,9 +318,31 @@ class MediaController extends Controller
         return response()->download($filePath, $media->file_name);
     }
 
+    public function showWorkorderScan(Request $request, Workorder $workorder, int $mediaId): BinaryFileResponse
+    {
+        abort_if($workorder->is_draft, 404);
+        $scan = $workorder->scanDocuments()->findOrFail($mediaId);
+        $path = $scan->getPath();
+        abort_unless(is_file($path) && is_readable($path), 404);
+
+        $disposition = $request->boolean('download')
+            ? ResponseHeaderBag::DISPOSITION_ATTACHMENT
+            : ResponseHeaderBag::DISPOSITION_INLINE;
+
+        return response()->file($path, [
+            'Content-Type' => 'application/pdf',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->setPrivate()->setContentDisposition(
+            $disposition,
+            $scan->getCustomProperty('original_name', $scan->file_name),
+            'scan.pdf',
+        );
+    }
+
     public function delete_pdf($id)
     {
         $media = Media::findOrFail($id);
+        abort_if($media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE, 403);
 
         // Проверяем, что это PDF из коллекции pdfs
         if ($media->collection_name !== 'pdfs') {
@@ -332,6 +358,7 @@ class MediaController extends Controller
     public function rename_pdf(Request $request, $id)
     {
         $media = Media::findOrFail($id);
+        abort_if($media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE, 403);
         if ($media->collection_name !== 'pdfs') {
             return response()->json(['error' => 'Invalid file type'], 400);
         }
@@ -358,6 +385,7 @@ class MediaController extends Controller
 
     public function move_workorder_media(Request $request, Media $media)
     {
+        abort_if($media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE, 403);
         $data = $request->validate([
             'workorder_id' => ['required','integer'],
             'to'           => ['required','string','max:50'],
