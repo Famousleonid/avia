@@ -44,8 +44,9 @@
     --ec-applicability-width: 120px;
     --ec-applicability-variant-width: 102px;
     --ec-approval-width: 126px;
-    --ec-sheet-width: calc(784px + var(--ec-attachments-width) + var(--ec-description-width) + var(--ec-assembly-width) + var(--ec-part-width) + var(--ec-applicability-width) + var(--ec-applicability-variant-width) + var(--ec-approval-width));
-    --ec-wo-width: 124px;
+    --ec-sheet-width: calc(626px + var(--ec-sec-width) + var(--ec-wo-width) + var(--ec-attachments-width) + var(--ec-description-width) + var(--ec-assembly-width) + var(--ec-part-width) + var(--ec-applicability-width) + var(--ec-applicability-variant-width) + var(--ec-approval-width));
+    --ec-sec-width: 50px;
+    --ec-wo-width: 156px;
     --ec-attachments-width: 52px;
     --ec-row-height: 22px;
     --ec-paper: #fff;
@@ -143,6 +144,7 @@ html[data-bs-theme="dark"] .ec-workbook {
     color: var(--ec-ink);
 }
 .ec-sheet-paper { position: relative; width: var(--ec-sheet-width); }
+.ec-sheet-sec-column { width: var(--ec-sec-width); }
 .ec-sheet-description-column { width: var(--ec-description-width); }
 .ec-sheet-assembly-column { width: var(--ec-assembly-width); }
 .ec-sheet-part-column { width: var(--ec-part-width); }
@@ -224,6 +226,10 @@ html[data-bs-theme="dark"] .ec-sheet-logo img { filter: invert(1); mix-blend-mod
     outline: 0;
     box-shadow: 0 0 0 .1rem rgba(var(--bs-info-rgb), .18);
 }
+.ec-column-filter-with-sort { display: grid; grid-template-columns: minmax(0, 1fr) 26px; gap: 4px; }
+.ec-column-sort-only { grid-template-columns: 26px; justify-content: end; }
+.ec-column-sort { display: grid; place-items: center; padding: 0; font-size: 1rem; }
+.ec-column-sort:hover { background: var(--bs-tertiary-bg); }
 .ec-customer-filter { position: relative; }
 .ec-customer-clear {
     position: absolute;
@@ -667,7 +673,7 @@ html[data-bs-theme="dark"] .ec-cell-calendar .flatpickr-day.selected { backgroun
         overflow: visible !important;
         background: #fff !important;
     }
-    .ec-workbook { padding: 0; --ec-paper: #fff; --ec-rule: #000; --ec-ink: #000; --ec-wo-width: 110px; }
+    .ec-workbook { padding: 0; --ec-paper: #fff; --ec-rule: #000; --ec-ink: #000; --ec-sec-width: 34px; --ec-wo-width: 110px; }
     html[data-bs-theme="dark"] .ec-workbook { --ec-paper: #fff; --ec-rule: #000; --ec-ink: #000; }
     html[data-bs-theme="dark"] .ec-sheet-logo img { filter: none; mix-blend-mode: normal; }
     body:has(.ec-workbook) #sidebarColumn,

@@ -24,11 +24,12 @@
         F: 'applicability', G: 'applicability_variant', H: 'approval_number', I: 'issue_date', J: 'workorder_number', K: 'notes',
     };
     const searchFields = ['C', 'D', 'E', 'H', 'J'];
+    const descriptionOrder = new Intl.Collator('en-CA', { sensitivity: 'base' });
     const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const stripWorkorderPrefix = value => value.replace(/^wo?\s*(?=\d)/, '');
     const records = new Map();
     const afterImportedRows = Number.MAX_SAFE_INTEGER;
-    const compareRows = (left, right) => (left.sourceRow ?? afterImportedRows) - (right.sourceRow ?? afterImportedRows)
+    const compareEntryOrder = (left, right) => (left.sourceRow ?? afterImportedRows) - (right.sourceRow ?? afterImportedRows)
         || (left.addedAt || '').localeCompare(right.addedAt || '') || Number(BigInt(left.id) - BigInt(right.id));
     const rowHeight = parseFloat(getComputedStyle(register).getPropertyValue('--ec-row-height'));
     const overscan = 12;
@@ -49,9 +50,27 @@
     let pdfMenuTarget;
     let deletingPdf = false;
 
+    function compareRows(left, right) {
+        const [column, direction] = (parameters.get('sort') ?? '').split(':');
+        if (column) {
+            const leftValue = left.sortValues[column];
+            const rightValue = right.sortValues[column];
+            const missing = Number(!leftValue) - Number(!rightValue);
+            if (missing) return missing;
+            const difference = column === 'description' ? descriptionOrder.compare(leftValue, rightValue) : leftValue - rightValue;
+            if (difference) return direction === 'desc' ? -difference : difference;
+        }
+        return compareEntryOrder(left, right);
+    }
+
     function indexRecord(record) {
         record.normalized = Object.fromEntries(Object.entries(columnFields).map(([column, field]) =>
             [column, normalize(record.values[field] || '')]));
+        record.sortValues = {
+            wo: Number(String(record.values.workorder_number ?? '').match(/\d{1,12}/)?.[0] ?? 0),
+            sec: Number(record.values.form_line) || 0,
+            description: (record.values.description ?? '').trim(),
+        };
         records.set(record.id, record);
         return record;
     }
@@ -565,6 +584,15 @@
         renderWindow();
     }
 
+    function returnLocation(row) {
+        const url = new URL(register.dataset.ecRegisterUrl);
+        url.search = parameters.toString();
+        const offset = row.getBoundingClientRect().top - headings.getBoundingClientRect().bottom;
+        url.searchParams.set('worksheet_position', [row.dataset.ecEntry, Math.round(scroll.scrollTop),
+            Math.round(scroll.scrollLeft), Math.round(offset)].join(','));
+        return url;
+    }
+
     function savePosition() {
         clearTimeout(positionTimer);
         capturePosition();
@@ -643,12 +671,19 @@
         try {
             if (!(await (register.ecInline?.finishForFilter() ?? true)) || revision !== filterRevision) return false;
             capturePosition();
-            parameters = new URL(url).searchParams;
+            const destination = new URL(url);
+            destination.searchParams.delete('worksheet_position');
+            const sortChanged = parameters.get('sort') !== destination.searchParams.get('sort');
+            parameters = destination.searchParams;
             matchesFilters = buildMatcher(parameters);
+            if (sortChanged) {
+                position = null;
+                scroll.scrollTop = 0;
+            }
             drawRows(matchesFilters);
-            restorePosition();
+            if (!sortChanged) restorePosition();
             register.ecInline?.refreshGridFocus();
-            window.history.replaceState(window.history.state, '', url);
+            window.history.replaceState(window.history.state, '', destination);
             return true;
         } finally {
             if (revision === filterRevision) {
@@ -724,5 +759,5 @@
             exportButton.disabled = printButton.disabled;
         }
     });
-    register.ecWorksheet = { filter, insertRow, removeRow, updateDocuments, columnOptions, adjacentRow };
+    register.ecWorksheet = { filter, insertRow, removeRow, updateDocuments, columnOptions, adjacentRow, returnLocation };
 })();

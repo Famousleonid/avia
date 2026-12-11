@@ -5,10 +5,15 @@
 @endsection
 
 @section('content')
-    @php($workorderNumber = old('workorder_number', $entry->workorder_number))
+    @php
+        $workorderNumber = old('workorder_number', $entry->workorder_number);
+        $formatActivityValue = static fn (mixed $value) => is_array($value)
+            ? json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)
+            : ($value ?? '—');
+    @endphp
     <section class="ec-register" aria-labelledby="ec-title" data-ec-editor
              data-workorders-url="{{ route('ec.register.workorders') }}">
-        <a class="ec-back" href="{{ route('ec.register.index') }}"><i class="bi bi-arrow-left me-2"></i>EC register</a>
+        <a class="ec-back" href="{{ $worksheetUrl ?? route('ec.register.index') }}"><i class="bi bi-arrow-left me-2"></i>EC register</a>
         <header class="ec-header">
             <div>
                 <h1 id="ec-title">{{ $entry->exists ? $entry->description : 'New EC' }}</h1>
@@ -39,6 +44,9 @@
                 @if($entry->exists)
                     @method('PATCH')
                     <input type="hidden" name="version" value="{{ old('version', $entry->version) }}">
+                    @if(isset($worksheetUrl))
+                        <input type="hidden" name="worksheet_query" value="{{ request()->query('worksheet_query') }}">
+                    @endif
                 @elseif(isset($source))
                     <input type="hidden" name="source" value="{{ $source->id }}">
                 @endif
@@ -133,16 +141,19 @@
                                         <summary><strong>{{ $event->action }}</strong> · {{ $event->actor }}
                                             <small>{{ format_project_date($event->created_at) }} {{ $event->created_at->format('H:i') }}</small>
                                         </summary>
-                                        @php($details = $event->details['after'] ?? $event->details)
+                                        @php
+                                            $details = $event->details['after'] ?? $event->details;
+                                            $before = $event->details['before'] ?? [];
+                                        @endphp
                                         <dl>
                                             @foreach(\Illuminate\Support\Arr::except($details, ['sample_key', 'draft_token', 'workorder_id', 'tdr_process_id', 'updated_at', 'created_at', 'id']) as $field => $value)
+                                                @php
+                                                    $previous = array_key_exists($field, $before)
+                                                        ? $formatActivityValue($before[$field]).' → '
+                                                        : '';
+                                                @endphp
                                                 <dt>{{ Str::of($field)->replace('_', ' ')->ucfirst() }}</dt>
-                                                <dd>
-                                                    @if(array_key_exists($field, $event->details['before'] ?? []))
-                                                        {{ $event->details['before'][$field] ?? '—' }} →
-                                                    @endif
-                                                    {{ $value ?? '—' }}
-                                                </dd>
+                                                <dd>{{ $previous }}{{ $formatActivityValue($value) }}</dd>
                                             @endforeach
                                         </dl>
                                     </details>

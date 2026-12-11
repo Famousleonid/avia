@@ -1,7 +1,8 @@
 <div class="ec-sheet-paper">
     <table class="ec-sheet">
         <colgroup>
-            @foreach([34, 55, 144] as $pixels)
+            <col class="ec-sheet-sec-column">
+            @foreach([55, 144] as $pixels)
                 <col style="width:{{ $pixels }}px">
             @endforeach
             <col class="ec-sheet-description-column">
@@ -40,17 +41,17 @@
             </tr>
             <tr class="ec-sheet-gap"><td colspan="14"></td></tr>
             <tr class="ec-sheet-headings">
-                <th scope="col">Sec</th>
+                <th scope="col" data-ec-sort-heading="sec">Sec</th>
                 <th scope="col">Type</th>
                 <th scope="col" id="ec-customer-heading">Customer</th>
-                <th scope="col" class="ec-sheet-description-heading">Repair / Modification Part Description</th>
+                <th scope="col" class="ec-sheet-description-heading" data-ec-sort-heading="description">Repair / Modification Part Description</th>
                 <th scope="col">End Assy/<br>Part No.</th>
                 <th scope="col">Affected<br>Part No.</th>
                 <th scope="colgroup" colspan="2">Applicability</th>
                 <th scope="col">Sent Date</th>
                 <th scope="col" class="ec-sheet-approval-heading">Approval No.</th>
                 <th scope="col">Issue Date</th>
-                <th scope="col">WO No.</th>
+                <th scope="col" data-ec-sort-heading="wo">WO No.</th>
                 <th scope="col" class="ec-sheet-attachments">PDF</th>
                 <th scope="col">NOTES</th>
             </tr>
@@ -60,7 +61,7 @@
             <tr class="ec-sheet-section ec-sheet-filter-row">
                 @foreach(\App\Models\EcRegisterEntry::REGISTER_COLUMNS as $column => $field)
                     <td>
-                        @unless(in_array($column, ['A', 'B'], true))
+                        @unless($column === 'B')
                             @include('admin.ec.register.column-filter', [
                                 'column' => $column, 'label' => \App\Models\EcRegisterEntry::REGISTER_LABELS[$field],
                             ])

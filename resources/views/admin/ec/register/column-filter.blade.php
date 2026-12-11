@@ -8,6 +8,7 @@
         || isset($filters['text'][$column])
         || ($dateParams && (isset($filters[$dateParams[0]]) || isset($filters[$dateParams[1]])));
     $placeholder = ['C' => 'Description', 'D' => 'P/N', 'E' => 'P/N', 'H' => 'Approval No.', 'J' => 'WO #', 'K' => 'Notes'][$column] ?? null;
+    $sortColumn = ['A' => 'sec', 'C' => 'description', 'J' => 'wo'][$column] ?? null;
     $defaultLabel = $dateParams ? 'Date' : 'All';
 @endphp
 @if($column === 'customer')
@@ -30,10 +31,20 @@
             <span aria-hidden="true">&times;</span>
         </button>
     </div>
-@elseif($placeholder)
-    <input type="search" @class(['ec-column-text', 'ec-column-trigger-active' => $isFiltered])
-           data-ec-text-column="{{ $column }}" value="{{ $filters['text'][$column] ?? '' }}" maxlength="150"
-           placeholder="{{ $placeholder }}" aria-label="Filter {{ $label }}">
+@elseif($placeholder || $sortColumn)
+    @if($sortColumn)
+        <div @class(['ec-column-filter-with-sort', 'ec-column-sort-only' => !$placeholder])>
+    @endif
+    @if($placeholder)
+        <input type="search" @class(['ec-column-text', 'ec-column-trigger-active' => $isFiltered])
+               data-ec-text-column="{{ $column }}" value="{{ $filters['text'][$column] ?? '' }}" maxlength="150"
+               placeholder="{{ $placeholder }}" aria-label="Filter {{ $label }}">
+    @endif
+    @if($sortColumn)
+        <button type="button" class="ec-column-text ec-column-sort" data-ec-sort="{{ $sortColumn }}" data-ec-sort-label="{{ $label }}"
+                aria-label="Sort {{ $label }} ascending" title="Sort {{ $label }} ascending"><span data-ec-sort-arrow aria-hidden="true">↕</span></button>
+        </div>
+    @endif
 @else
 <button type="button" @class(['form-select form-select-sm ec-column-trigger', 'ec-column-trigger-active' => $isFiltered])
         data-ec-column="{{ $column }}" data-ec-column-label="{{ $label }}"

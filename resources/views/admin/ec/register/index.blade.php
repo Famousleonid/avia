@@ -13,6 +13,7 @@
              data-ec-correspondence-scope="{{ \App\Models\UserUiSetting::EC_FILTERS_SCOPE }}"
              data-ec-store="{{ route('ec.register.store') }}"
              data-ec-workorders="{{ route('ec.register.workorders') }}"
+             data-ec-row-edit="{{ route('ec.register.edit', '__entry__') }}"
              data-ec-row-update="{{ route('ec.register.update', '__entry__') }}"
              data-ec-document-category="{{ route('ec.register.documents.category', ['entry' => '__entry__', 'document' => '__document__']) }}"
              data-ec-document-delete="{{ route('ec.register.documents.destroy', ['entry' => '__entry__', 'document' => '__document__']) }}"
@@ -25,7 +26,7 @@
                     <span class="ec-register-count-value" data-ec-count-value>{{ number_format($total) }}</span>
                     <span data-ec-count-label>{{ Str::plural('record', $total) }}</span>
                 </span>
-                <span class="ec-grid-status text-body-secondary" role="status" data-ec-sheet-status></span>
+                <span class="ec-grid-status text-body-secondary" role="status" data-ec-sheet-status>{{ session('ec_notice') }}</span>
             </div>
             <div class="ec-color-toolbar" role="group" aria-label="Cell formatting">
                 @foreach([
@@ -88,9 +89,13 @@
             </button>
         </div>
         <div class="ec-panel ec-row-menu" data-ec-row-menu role="menu" aria-label="EC row actions" hidden>
+            <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="open">
+                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Open Form
+            </button>
             <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="file">
                 <i class="bi bi-paperclip" aria-hidden="true"></i> Add file
             </button>
+            <hr class="dropdown-divider my-1" role="separator">
             <button class="dropdown-item text-danger" type="button" role="menuitem" data-ec-row-action="delete">
                 <i class="bi bi-trash" aria-hidden="true"></i> Delete row
             </button>
@@ -166,7 +171,7 @@
 
 @section('scripts')
     <script src="{{ asset('js/ec-worksheet.js') }}?v={{ hash_file('sha256', public_path('js/ec-worksheet.js')) }}" defer></script>
-    <script src="{{ asset('js/ec-column-filters.js') }}?v={{ filemtime(public_path('js/ec-column-filters.js')) }}" defer></script>
+    <script src="{{ asset('js/ec-column-filters.js') }}?v={{ hash_file('sha256', public_path('js/ec-column-filters.js')) }}" defer></script>
     <script src="{{ asset('js/ec-inline-edit.js') }}?v={{ hash_file('sha256', public_path('js/ec-inline-edit.js')) }}" defer></script>
     <script src="{{ asset('js/ec-register.js') }}?v={{ hash_file('sha256', public_path('js/ec-register.js')) }}" defer></script>
 @endsection

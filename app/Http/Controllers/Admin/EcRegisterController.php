@@ -45,10 +45,11 @@ class EcRegisterController extends Controller
     {
         $filters = $this->registerFilters($request);
         $json = $request->expectsJson();
+        $returnPosition = $this->worksheetPosition($request->query('worksheet_position'));
         $preferences = $json ? [] : UserUiSetting::query()->where('user_id', $request->user()->id)
             ->where('scope', UserUiSetting::EC_FILTERS_SCOPE)->whereIn('key', ['correspondence', 'position'])
             ->pluck('value', 'key');
-        if (!$json && !array_intersect_key($filters, EcRegisterEntry::CORRESPONDENCE_FILTERS)) {
+        if (!$json && !$returnPosition && !array_intersect_key($filters, EcRegisterEntry::CORRESPONDENCE_FILTERS)) {
             $saved = $preferences['correspondence'] ?? [];
             if (($saved['received'] ?? false) === true) {
                 $filters['received'] = 1;
@@ -59,7 +60,8 @@ class EcRegisterController extends Controller
         $all = EcRegisterEntry::query()->visible();
         $query = $this->filteredRegister(clone $all, $filters);
         $matching = !$json && $filters ? $query->pluck('id')->flip() : null;
-        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()->inEntryOrder()->get();
+        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()
+            ->inEntryOrder($filters['sort'] ?? null)->get();
         $total = $matching?->count() ?? $entries->count();
         $sampleClasses = $this->sampleClasses($form, $entries);
         if ($json) {
@@ -81,13 +83,38 @@ class EcRegisterController extends Controller
 
         return view('admin.ec.register.index', [
             'filters' => $filters,
-            'position' => $preferences['position'] ?? null,
+            'position' => $returnPosition ?? ($preferences['position'] ?? null),
             'total' => $total,
             'worksheetRows' => $entries->map(fn (EcRegisterEntry $entry) => $entry->worksheetRow(
                 $sampleClasses[$entry->id] ?? [], !$matching || $matching->has($entry->id),
             )),
             'customers' => $customers,
         ] + $this->themeSettings($request));
+    }
+
+    private function worksheetPosition(mixed $value): ?array
+    {
+        if (!is_string($value) || !preg_match('/\A([1-9]\d{0,19}),(\d{1,9}),(\d{1,9}),(-?\d{1,9})\z/', $value, $parts)) {
+            return null;
+        }
+
+        return ['id' => $parts[1], 'top' => (int) $parts[2], 'left' => (int) $parts[3], 'offset' => (int) $parts[4], 'select' => true];
+    }
+
+    private function worksheetReturnUrl(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        parse_str($value, $query);
+        if (!$this->worksheetPosition($query['worksheet_position'] ?? null)) {
+            return null;
+        }
+
+        return route('ec.register.index', $this->registerFilters(new Request($query)) + [
+            'worksheet_position' => $query['worksheet_position'],
+        ]);
     }
 
     private function themeSettings(Request $request): array
@@ -106,8 +133,9 @@ class EcRegisterController extends Controller
 
     public function export(Request $request, EcForm120 $form)
     {
-        $entries = $this->filteredRegister(EcRegisterEntry::query()->visible(), $this->registerFilters($request))
-            ->inEntryOrder()->get();
+        $filters = $this->registerFilters($request);
+        $entries = $this->filteredRegister(EcRegisterEntry::query()->visible(), $filters)
+            ->inEntryOrder($filters['sort'] ?? null)->get();
 
         return response($form->renderRegister($entries, config('archive.ec_form_120_template')), 200, [
             'Content-Type' => 'application/vnd.ms-excel',
@@ -155,6 +183,8 @@ class EcRegisterController extends Controller
 
         $filters = $request->validate([
             'q' => 'nullable|string|max:150',
+            'sort' => 'nullable|in:wo:asc,wo:desc,sec:asc,sec:desc,description:asc,description:desc',
+            'wo_sort' => 'nullable|in:asc,desc',
             'status' => ['nullable', Rule::in(array_keys(EcRegisterEntry::STATUSES))],
             'type' => 'nullable|in:CONC,RDA',
             'applicability' => 'nullable|string|max:150',
@@ -173,6 +203,10 @@ class EcRegisterController extends Controller
         if (!empty($filters['received'])) {
             unset($filters['waiting']);
         }
+        if (!isset($filters['sort']) && isset($filters['wo_sort'])) {
+            $filters['sort'] = 'wo:'.$filters['wo_sort'];
+        }
+        unset($filters['wo_sort']);
 
         return $filters;
     }
@@ -367,14 +401,19 @@ class EcRegisterController extends Controller
 
         return view('admin.ec.register.edit', [
             'entry' => $entry,
+            'worksheetUrl' => $this->worksheetReturnUrl($request->query('worksheet_query')),
             'documents' => $entry->workorder ? $entry->documents()->get() : collect(),
-            'history' => $entry->events()->latest('id')->paginate(25, ['*'], 'history'),
+            'history' => $entry->events()
+                ->whereNot(fn ($query) => $query->where('action', 'Updated')
+                    ->whereNull('user_id')->where('actor', 'Form #120 colors import'))
+                ->latest('id')->paginate(25, ['*'], 'history')->withQueryString(),
         ] + $this->themeSettings($request));
     }
 
     public function update(Request $request, int $entry, EcForm120 $form)
     {
         $inline = $request->boolean('inline');
+        $worksheetUrl = $inline ? null : $this->worksheetReturnUrl($request->input('worksheet_query'));
         $data = $this->validatedEntry($request);
         $version = $request->validate(['version' => 'required|integer|min:1'])['version'];
         $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
@@ -422,7 +461,7 @@ class EcRegisterController extends Controller
         });
 
         return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
-            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
+            : redirect($worksheetUrl ?? route('ec.register.edit', $entry))->with('ec_notice', 'EC record saved.');
     }
 
     public function destroy(Request $request, int $entry)

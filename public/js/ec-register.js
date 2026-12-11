@@ -244,8 +244,8 @@
     function bindRowMenu(register, canAttach, openAttachments) {
         const table = register.querySelector('.ec-table-scroll');
         const menu = register.querySelector('[data-ec-row-menu]');
+        const openForm = menu.querySelector('[data-ec-row-action="open"]');
         const addFile = menu.querySelector('[data-ec-row-action="file"]');
-        const remove = menu.querySelector('[data-ec-row-action="delete"]');
         let cell;
         let openTop;
         let openLeft;
@@ -268,7 +268,7 @@
             menu.hidden = false;
             menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
             menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
-            (addFile.disabled ? remove : addFile).focus({ preventScroll: true });
+            openForm.focus({ preventScroll: true });
         }
 
         table.addEventListener('contextmenu', event => {
@@ -299,7 +299,7 @@
                 closeMenu(true);
             }
         });
-        menu.addEventListener('click', event => {
+        menu.addEventListener('click', async event => {
             const action = event.target.closest('[data-ec-row-action]')?.dataset.ecRowAction;
             if (!action || !cell) return;
             const rowId = CSS.escape(cell.parentElement.dataset.ecEntry);
@@ -311,6 +311,16 @@
             }
             const row = target.parentElement;
             closeMenu(true);
+            if (action === 'open') {
+                const worksheet = register.ecWorksheet.returnLocation(row);
+                if (!(await register.ecInline.finishForFilter())) return;
+                const url = new URL(register.dataset.ecRowEdit.replace('__entry__', row.dataset.ecEntry));
+                url.searchParams.set('worksheet_query', worksheet.search.slice(1));
+                register.ecInline.selectRow(row.dataset.ecEntry);
+                window.history.replaceState(window.history.state, '', worksheet);
+                window.location.assign(url);
+                return;
+            }
             if (action === 'delete') register.ecInline.deleteRow(target);
             if (action === 'file' && canAttach(row)) openAttachments(row);
         });

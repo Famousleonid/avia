@@ -675,6 +675,10 @@
 
     register.ecInline = {
         deleteRow,
+        selectRow(id) {
+            const cell = table.querySelector(`[data-ec-entry="${CSS.escape(id)}"] [data-ec-field="description"]`);
+            selectCell(cell);
+        },
         refreshGridFocus() {
             if (selected && !selected.isConnected) selectCell(null);
             refreshGridFocus();
@@ -690,8 +694,13 @@
             return false;
         },
     };
-    refreshGridFocus();
-    updatePalette();
+    const position = JSON.parse(register.dataset.ecPosition || 'null');
+    if (position?.select) {
+        register.ecInline.selectRow(position.id);
+    } else {
+        refreshGridFocus();
+        updatePalette();
+    }
 
     document.addEventListener('click', async event => {
         const link = event.target.closest('a[href]');

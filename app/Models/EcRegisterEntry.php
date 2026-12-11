@@ -76,8 +76,19 @@ class EcRegisterEntry extends Model
         return app()->environment('local', 'testing') ? $query : $query->whereNull('sample_key');
     }
 
-    public function scopeInEntryOrder(Builder $query): Builder
+    public function scopeInEntryOrder(Builder $query, ?string $sort = null): Builder
     {
+        if ($sort !== null) {
+            [$column, $order] = explode(':', $sort, 2);
+            $direction = $order === 'desc' ? 'DESC' : 'ASC';
+            $expression = match ($column) {
+                'wo' => 'NULLIF('.self::WO_SORT.', 0)',
+                'sec' => 'NULLIF(form_line, 0)',
+                'description' => "NULLIF(TRIM(description), '')",
+            };
+            $query->orderByRaw("($expression) IS NULL, $expression $direction");
+        }
+
         $sourceRow = "CASE WHEN sample_key REGEXP ? THEN CAST(SUBSTRING_INDEX(sample_key, ':', -1) AS UNSIGNED) END";
 
         return $query->orderByRaw("($sourceRow) IS NULL, $sourceRow", [self::FORM_SOURCE_ROW_PATTERN, self::FORM_SOURCE_ROW_PATTERN])
