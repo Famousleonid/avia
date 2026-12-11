@@ -150,7 +150,8 @@ class MainController extends Controller
         $tdrs = $workorder->tdrs()
             ->whereHas('component', fn ($query) => $query->whereIn('manual_id', $workorder->usedManualIds()))
             ->with(['component', 'tdrProcesses.processName'])->orderBy('id')->get();
-        $matrix = $matrixBuilder->build($lines, $tdrs);
+        $ecEntries = EcRegisterEntry::query()->visible()->whereBelongsTo($workorder)->get();
+        $matrix = $matrixBuilder->build($lines, $tdrs, $ecEntries);
 
         return response()->json([
             'html' => view('admin.mains.partials.quantum-ro-lines', compact('workorder', 'lines', 'matrix'))->render(),

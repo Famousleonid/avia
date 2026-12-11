@@ -55,6 +55,28 @@
                                 </template>
                             </span>
                         @endforeach
+                        @foreach($row['ec'][$key] ?? [] as $ec)
+                            @php($received = $ec->issue_date !== null)
+                            <span class="main-ro-entry">
+                                <button type="button" class="main-ro-number main-ro-ec {{ $received ? 'main-ro-returned' : 'main-ro-ec-sent' }}" aria-expanded="false"
+                                        aria-label="Details for EC — {{ $received ? 'Received' : 'Sent, awaiting reply' }}">
+                                    <i class="bi {{ $received ? 'bi-box-arrow-in-left' : 'bi-arrow-right' }}" aria-hidden="true"></i>
+                                </button>
+                                <template class="main-ro-details">
+                                    <div class="main-ro-popover">
+                                        <strong>EC · {{ $received ? 'Received' : 'Sent, awaiting reply' }}</strong>
+                                        @if($received && $ec->status === 'rejected')
+                                            <div>Rejected</div>
+                                        @endif
+                                        @if(filled($ec->approval_number))
+                                            <div>Approval No. <span>{{ $ec->approval_number }}</span></div>
+                                        @endif
+                                        <div class="mt-2">Sent: <span>@projectDate($ec->sent_on)</span></div>
+                                        <div>Issue Date: <span>{{ format_project_date($ec->issue_date) ?: $ec->issue_date_text ?: '—' }}</span></div>
+                                    </div>
+                                </template>
+                            </span>
+                        @endforeach
                         @foreach($row['pending'][$key] ?? [] as $position)
                             <span class="main-ro-entry main-ro-step-pending" title="Process {{ $position }}: not sent, RO not assigned" aria-label="Process {{ $position }}: not sent, RO not assigned">{{ $position }}</span>
                         @endforeach

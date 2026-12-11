@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\QuantumRoLine;
+use App\Models\{Component, EcRegisterEntry, ProcessName, QuantumRoLine, Tdr, TdrProcess};
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -137,6 +137,54 @@ class MainQuantumRoTest extends TestCase
         $this->assertStringContainsString('Planned operation', $html);
         $this->assertStringContainsString('Process 1: not sent, RO not assigned', $html);
         $this->assertStringNotContainsString('main-ro-part-complete', $html);
+    }
+
+    public function test_ec_status_in_ro_envelope_follows_its_register_entry_and_exact_serial(): void
+    {
+        $wo = $this->createWorkorder();
+        $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'EC-PART', 'name' => 'Cylinder Tube', 'ipl_num' => '1-1']);
+        $name = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'show_in_process_picker' => true]);
+        $processes = [];
+        foreach (['SN-1', 'SN-2'] as $serial) {
+            $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'serial_number' => $serial, 'qty' => 1]);
+            $processes[] = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $name->id, 'sort_order' => 1]);
+        }
+        $entry = EcRegisterEntry::create(['workorder_id' => $wo->id, 'tdr_process_id' => $processes[0]->id,
+            'description' => $part->name, 'affected_part_number' => $part->part_number,
+            'approval_number' => 'CONC-120', 'sent_on' => '2026-12-02']);
+        $unlinked = EcRegisterEntry::create(['workorder_id' => $wo->id, 'description' => $part->name, 'affected_part_number' => $part->part_number,
+            'approval_number' => 'Ambiguous EC', 'issue_date' => '2026-12-03']);
+        $user = $this->createUserWithRole('Manager');
+        $read = fn () => $this->actingAs($user)->getJson(route('mains.quantum-ro-lines', $wo))->assertOk()->json('html');
+
+        $sent = $read();
+        $this->assertMatchesRegularExpression('/main-ro-number main-ro-ec main-ro-ec-sent"\s+aria-expanded="false"\s+aria-label="Details for EC — Sent, awaiting reply"/', $sent);
+        $this->assertMatchesRegularExpression('/<i class="bi bi-arrow-right" aria-hidden="true"><\/i>\s*<\/button>/', $sent);
+        $this->assertStringContainsString('Sent: <span>02/Dec/2026</span>', $sent);
+        $this->assertStringContainsString('Process 1: not sent, RO not assigned', $sent);
+        $this->assertStringNotContainsString('Ambiguous EC', $sent);
+        $this->assertStringNotContainsString('main-ro-part-complete', $sent);
+
+        $entry->update(['status' => 'rejected']);
+        $undated = $read();
+        $this->assertStringContainsString('bi bi-arrow-right', $undated);
+        $this->assertStringNotContainsString('bi bi-box-arrow-in-left', $undated);
+
+        $entry->update(['status' => 'approved', 'issue_date' => '2026-12-04']);
+        $received = $read();
+        $this->assertMatchesRegularExpression('/main-ro-number main-ro-ec main-ro-returned"\s+aria-expanded="false"\s+aria-label="Details for EC — Received"/', $received);
+        $this->assertMatchesRegularExpression('/<i class="bi bi-box-arrow-in-left" aria-hidden="true"><\/i>\s*<\/button>/', $received);
+        $this->assertStringContainsString('Issue Date: <span>04/Dec/2026</span>', $received);
+        $this->assertSame(3, substr_count($received, 'class="main-ro-part-complete"'));
+        $this->assertStringContainsString('Process 1: not sent, RO not assigned', $received);
+        $this->assertNull($processes[0]->fresh()->date_start);
+        $this->assertNull($processes[0]->fresh()->date_finish);
+
+        $entry->delete();
+        $this->assertStringNotContainsString('Ambiguous EC', $read());
+        $processes[0]->delete();
+        $unlinked->update(['approval_number' => 'Unlinked EC']);
+        $this->assertStringContainsString('Approval No. <span>Unlinked EC</span>', $read());
     }
 
     public function test_internal_operations_show_at_with_their_own_dates_and_status(): void
