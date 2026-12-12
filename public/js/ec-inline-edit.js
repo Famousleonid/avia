@@ -27,6 +27,22 @@
     const changed = new Set();
     const replacements = new WeakMap();
     const suggestions = register.querySelector('#ec-workorder-options');
+    const approvalMenu = register.querySelector('#ec-approval-menu');
+    const approvalOptions = approvalMenu.querySelector('[data-ec-approval-options]');
+    const approvalManage = approvalMenu.querySelector('[data-ec-approval-manage]');
+    const approvalDialog = register.querySelector('[data-ec-approval-dialog]');
+    const approvalForm = register.querySelector('[data-ec-approval-form]');
+    const approvalRows = approvalForm.querySelector('[data-ec-approval-rows]');
+    const approvalAdd = approvalForm.querySelector('[data-ec-approval-add]');
+    const approvalError = approvalForm.querySelector('[data-ec-approval-error]');
+    const approvalReload = approvalForm.querySelector('[data-ec-approval-reload]');
+    const approvalCancel = approvalForm.querySelectorAll('[data-ec-approval-cancel]');
+    const approvalSave = approvalForm.querySelector('[type="submit"]');
+    let approvalPresets = JSON.parse(register.querySelector('[data-ec-approval-presets]').textContent);
+    const approvalActions = JSON.parse(register.querySelector('[data-ec-approval-actions]').textContent);
+    let presetEditor = null;
+    let savedPresets = null;
+    let savingPresets = false;
     let selected;
     let focusAnchor;
     let active;
@@ -188,10 +204,12 @@
 
     function updateOverflowTitle(cell) {
         const text = cell.querySelector('[data-ec-cell-value]');
-        if (cell.classList.contains('ec-cell-editing') || text.scrollWidth <= text.clientWidth) {
+        const label = cell.querySelector('[data-ec-approval-label]:not([hidden])');
+        const contents = label ? [text, label] : [text];
+        if (cell.classList.contains('ec-cell-editing') || !contents.some(part => part.scrollWidth > part.clientWidth)) {
             cell.removeAttribute('title');
         } else {
-            cell.title = text.textContent.trim();
+            cell.title = contents.map(part => part.textContent.trim()).filter(Boolean).join(' · ');
         }
     }
 
@@ -236,18 +254,22 @@
             });
     }
 
-    function placeSuggestions(editor) {
+    function placeCellPopup(editor, popup, minimumWidth) {
         const box = editor.cell.getBoundingClientRect();
         const area = scroll.getBoundingClientRect();
         if (box.right < area.left || box.left > area.right || box.top < table.tHead.getBoundingClientRect().bottom || box.bottom > area.bottom) {
-            hideSuggestions(editor);
-            return;
+            return false;
         }
-        const width = Math.min(Math.max(150, box.width), window.innerWidth - 16);
-        suggestions.style.width = `${width}px`;
-        suggestions.style.left = `${Math.min(Math.max(8, box.left), window.innerWidth - width - 8)}px`;
+        const width = Math.min(Math.max(minimumWidth, box.width), window.innerWidth - 16);
+        popup.style.width = `${width}px`;
+        popup.style.left = `${Math.min(Math.max(8, box.left), window.innerWidth - width - 8)}px`;
         const y = box.bottom + 2;
-        suggestions.style.top = `${y + suggestions.offsetHeight <= window.innerHeight - 8 ? y : Math.max(8, box.top - suggestions.offsetHeight - 2)}px`;
+        popup.style.top = `${y + popup.offsetHeight <= window.innerHeight - 8 ? y : Math.max(8, box.top - popup.offsetHeight - 2)}px`;
+        return true;
+    }
+
+    function placeSuggestions(editor) {
+        if (!placeCellPopup(editor, suggestions, 150)) hideSuggestions(editor);
     }
 
     function renderSuggestions(editor, message) {
@@ -306,12 +328,12 @@
         const state = stateFor(row);
         if (state.pending) return state.pending;
         const snapshot = JSON.stringify([state.values, state.colors]);
-        if (snapshot === state.original) {
+        if (snapshot === state.original && !state.approvalChoice) {
             changed.delete(row);
             row.classList.remove('ec-row-save-error');
             return Promise.resolve(true);
         }
-        if (!row.dataset.ecEntry && !Object.values(state.values).some(Boolean)) {
+        if (!row.dataset.ecEntry && !state.approvalChoice && !Object.values(state.values).some(Boolean)) {
             changed.delete(row);
             return Promise.resolve(true);
         }
@@ -326,6 +348,12 @@
             cell_colors: state.colors,
             inline: 1,
         };
+        if (state.approvalChoice?.clearRejection) {
+            data.clear_approval_rejection = true;
+        } else if (state.approvalChoice) {
+            data.approval_choice = state.approvalChoice.label;
+            data.approval_choices_revision = state.approvalChoice.revision;
+        }
         const previousWorkorder = JSON.parse(state.original)[0].workorder_number;
         if (row.dataset.ecEntry) {
             data.version = Number(row.dataset.ecVersion);
@@ -406,12 +434,239 @@
         if (editor.isWorkorder) hideSuggestions(editor);
         editor.calendar?.destroy();
         editor.calendarInput?.remove();
+        if (editor.approvalButton) {
+            hideApprovalMenu(editor);
+            editor.approvalButton.remove();
+        }
         editor.input.remove();
-        editor.cell.classList.remove('ec-cell-editing');
+        editor.cell.classList.remove('ec-cell-editing', 'ec-approval-editing');
         const row = editor.cell.parentElement;
         if (!discard && value !== editor.cell.dataset.ecValue) updateValue(row, editor.cell.dataset.ecField, value);
+        if (!discard && editor.approvalChoice) {
+            stateFor(row).approvalChoice = editor.approvalChoice;
+            changed.add(row);
+        }
         return discard ? Promise.resolve(true) : save(row);
     }
+
+    function hideApprovalMenu(editor) {
+        approvalMenu.hidden = true;
+        editor.approvalButton.setAttribute('aria-expanded', 'false');
+    }
+
+    function positionApprovalMenu(editor) {
+        if (placeCellPopup(editor, approvalMenu, 218)) return true;
+        if (approvalMenu.contains(document.activeElement)) editor.input.focus({ preventScroll: true });
+        hideApprovalMenu(editor);
+        return false;
+    }
+
+    function openApprovalMenu(editor, focusChoice = true) {
+        const { ecApprovalLabel, ecStatus } = editor.cell.parentElement.dataset;
+        const selectedLabel = ecApprovalLabel || editor.cell.dataset.ecValue;
+        let choices = approvalPresets.options;
+        if (ecStatus === 'rejected' && ecApprovalLabel && !choices.some(({ label, action }) => label === ecApprovalLabel && action === 'rejected')) {
+            choices = [{ label: ecApprovalLabel, action: 'rejected' }, ...choices.filter(({ label }) => label !== ecApprovalLabel)];
+        }
+        approvalOptions.replaceChildren(...choices.map(({ label, action }) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ec-approval-option';
+            button.textContent = label;
+            const selected = label === selectedLabel && (ecStatus !== 'rejected' || action === 'rejected');
+            const clearRejection = selected && action === 'rejected' &&
+                (ecStatus === 'rejected' || /^(?:(?:denied|declined)(?: by (?:customer|oem))?|rejected)$/i.test(editor.cell.dataset.ecValue.trim()));
+            button.title = clearRejection ? 'Clear rejection' : approvalActions[action];
+            button.setAttribute('aria-pressed', String(selected));
+            if (selected) {
+                const mark = document.createElement('i');
+                mark.className = 'bi bi-check2';
+                mark.setAttribute('aria-hidden', 'true');
+                button.append(mark);
+            }
+            button.addEventListener('click', () => {
+                editor.approvalChoice = { label, revision: approvalPresets.revision, clearRejection };
+                editor.input.focus({ preventScroll: true });
+                finishCell(editor).then(saved => { if (saved) focusCell(currentCell(editor.cell)); });
+            });
+            return button;
+        }));
+        approvalMenu.hidden = false;
+        editor.approvalButton.setAttribute('aria-expanded', 'true');
+        if (positionApprovalMenu(editor) && focusChoice) {
+            (approvalOptions.querySelector('[aria-pressed="true"]') || approvalOptions.firstElementChild || approvalManage).focus();
+        }
+    }
+
+    function leaveApprovalControl(editor, event) {
+        const next = event.relatedTarget;
+        if (active === editor && presetEditor !== editor && !editor.cell.contains(next) && !approvalMenu.contains(next)) {
+            finishCell(editor);
+        }
+    }
+
+    function addApprovalPicker(editor) {
+        const picker = document.createElement('button');
+        picker.type = 'button';
+        picker.className = 'ec-approval-picker';
+        picker.setAttribute('aria-label', 'Approval choices');
+        picker.setAttribute('aria-controls', approvalMenu.id);
+        picker.setAttribute('aria-expanded', 'false');
+        const arrow = document.createElement('i');
+        arrow.className = 'bi bi-chevron-down';
+        arrow.setAttribute('aria-hidden', 'true');
+        editor.approvalButton = picker;
+        editor.cell.classList.add('ec-approval-editing');
+        picker.append(arrow);
+        editor.cell.append(picker);
+
+        picker.addEventListener('click', () => {
+            if (approvalMenu.hidden) openApprovalMenu(editor);
+            else {
+                editor.input.focus({ preventScroll: true });
+                hideApprovalMenu(editor);
+            }
+        });
+        picker.addEventListener('blur', event => leaveApprovalControl(editor, event));
+        picker.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                editor.input.focus({ preventScroll: true });
+                hideApprovalMenu(editor);
+            }
+        });
+    }
+
+    function addApprovalChoice({ label = '', action = 'text' } = {}) {
+        const row = document.createElement('div');
+        row.className = 'ec-approval-choice';
+        const input = document.createElement('input');
+        input.className = 'form-control form-control-sm';
+        input.type = 'text';
+        input.maxLength = 100;
+        input.value = label;
+        input.setAttribute('aria-label', 'Approval choice');
+        const statusSelect = document.createElement('select');
+        statusSelect.className = 'form-select form-select-sm';
+        statusSelect.setAttribute('aria-label', 'Status to apply');
+        for (const [value, text] of Object.entries(approvalActions)) {
+            statusSelect.add(new Option(text, value));
+        }
+        statusSelect.value = action;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-sm btn-outline-secondary';
+        remove.setAttribute('aria-label', 'Remove approval choice');
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-x-lg';
+        icon.setAttribute('aria-hidden', 'true');
+        remove.append(icon);
+        remove.addEventListener('click', () => {
+            const neighbor = row.nextElementSibling || row.previousElementSibling;
+            row.remove();
+            (neighbor?.querySelector('input') || approvalAdd).focus();
+        });
+        row.append(input, statusSelect, remove);
+        approvalRows.append(row);
+        return input;
+    }
+
+    function renderApprovalChoices() {
+        approvalRows.replaceChildren();
+        approvalPresets.options.forEach(addApprovalChoice);
+        (approvalRows.querySelector('input') || approvalAdd).focus();
+    }
+
+    approvalMenu.addEventListener('focusout', event => {
+        if (active?.approvalButton) leaveApprovalControl(active, event);
+    });
+    approvalMenu.addEventListener('keydown', event => {
+        if (!active?.approvalButton) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            active.input.focus({ preventScroll: true });
+            hideApprovalMenu(active);
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const buttons = [...approvalMenu.querySelectorAll('button')];
+            const index = buttons.indexOf(event.target);
+            const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+            event.preventDefault();
+            buttons[(next + buttons.length) % buttons.length]?.focus();
+        }
+    });
+    approvalManage.addEventListener('click', () => {
+        if (!active?.approvalButton) return;
+        presetEditor = active;
+        hideApprovalMenu(active);
+        approvalError.hidden = true;
+        approvalReload.hidden = true;
+        approvalDialog.returnValue = '';
+        approvalDialog.showModal();
+        renderApprovalChoices();
+    });
+    approvalAdd.addEventListener('click', () => addApprovalChoice().focus());
+    approvalCancel.forEach(button => button.addEventListener('click', () => approvalDialog.close('cancel')));
+    approvalDialog.addEventListener('cancel', event => {
+        if (savingPresets) event.preventDefault();
+    });
+    approvalDialog.addEventListener('close', () => {
+        const editor = presetEditor;
+        presetEditor = null;
+        if (savedPresets) approvalPresets = savedPresets;
+        savedPresets = null;
+        approvalSave.disabled = false;
+        if (editor && active === editor) {
+            editor.input.focus({ preventScroll: true });
+            if (approvalDialog.returnValue === 'saved') openApprovalMenu(editor, false);
+        }
+    });
+    approvalReload.addEventListener('click', () => {
+        if (!savedPresets) return;
+        approvalPresets = savedPresets;
+        savedPresets = null;
+        approvalReload.hidden = true;
+        approvalError.hidden = true;
+        approvalSave.disabled = false;
+        renderApprovalChoices();
+    });
+    approvalForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (savingPresets || savedPresets) return;
+        const options = [...approvalRows.children].map(row => ({
+            label: row.querySelector('input').value.trim(), action: row.querySelector('select').value,
+        })).filter(({ label }) => label);
+        savingPresets = true;
+        approvalSave.disabled = approvalAdd.disabled = true;
+        approvalRows.inert = true;
+        approvalCancel.forEach(button => { button.disabled = true; });
+        approvalError.hidden = true;
+        try {
+            const response = await fetch(approvalForm.action, {
+                method: 'PATCH',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+                body: JSON.stringify({ options, revision: approvalPresets.revision }),
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                if (response.status === 409 && data.current) {
+                    savedPresets = data.current;
+                    approvalReload.hidden = false;
+                }
+                throw new Error(data.message || 'Unable to save approval choices.');
+            }
+            approvalPresets = data;
+            approvalDialog.close('saved');
+        } catch (error) {
+            approvalError.textContent = error.message || 'Unable to save approval choices.';
+            approvalError.hidden = false;
+        } finally {
+            savingPresets = false;
+            approvalSave.disabled = Boolean(savedPresets);
+            approvalRows.inert = false;
+            approvalAdd.disabled = false;
+            approvalCancel.forEach(button => { button.disabled = false; });
+        }
+    });
 
     async function completeCell(editor, key, shift, workorder) {
         const intent = editIntent;
@@ -497,15 +752,24 @@
         input.value = firstCharacter ?? cell.dataset.ecValue;
         input.className = 'ec-cell-editor';
         input.setAttribute('aria-label', `Edit ${cell.getAttribute('aria-label')}`);
+        if (field === 'approval_number') input.setAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
         cell.classList.add('ec-cell-editing');
         cell.removeAttribute('title');
         cell.append(input);
         active = editor;
+        if (field === 'approval_number') addApprovalPicker(editor);
         input.addEventListener('blur', event => {
+            if (editor.approvalButton) return leaveApprovalControl(editor, event);
             if (!editor.calendar?.calendarContainer.contains(event.relatedTarget)) finishCell(editor);
         });
         input.addEventListener('keydown', event => {
-            if (event.key === 'Escape') {
+            if (editor.approvalButton && event.altKey && event.key === 'ArrowDown') {
+                event.preventDefault();
+                openApprovalMenu(editor);
+            } else if (editor.approvalButton && event.key === 'Escape' && !approvalMenu.hidden) {
+                event.preventDefault();
+                hideApprovalMenu(editor);
+            } else if (event.key === 'Escape') {
                 event.preventDefault();
                 finishCell(editor, true);
                 focusCell(cell);
@@ -654,6 +918,7 @@
     suggestions.addEventListener('pointerdown', event => event.preventDefault());
     scroll.addEventListener('scroll', () => {
         if (active?.isWorkorder && !suggestions.hidden) placeSuggestions(active);
+        if (active?.approvalButton && !approvalMenu.hidden) positionApprovalMenu(active);
         if (active?.calendarAnchor) {
             const { left, top } = active.cell.getBoundingClientRect();
             if (left !== active.calendarAnchor.left || top !== active.calendarAnchor.top) active.calendar.close();
@@ -662,6 +927,7 @@
     window.addEventListener('resize', () => {
         moveSelectionFrame(selected);
         if (active?.isWorkorder && !suggestions.hidden) placeSuggestions(active);
+        if (active?.approvalButton && !approvalMenu.hidden) positionApprovalMenu(active);
         active?.calendar?.close();
     });
     table.addEventListener('paste', event => {

@@ -140,6 +140,37 @@
                 </div>
             </div>
         </dialog>
+        <script type="application/json" data-ec-approval-presets>@json($approvalPresets)</script>
+        <script type="application/json" data-ec-approval-actions>@json(\App\Models\EcRegisterEntry::APPROVAL_ACTIONS)</script>
+        <div id="ec-approval-menu" class="ec-panel ec-approval-menu" role="group" aria-label="Approval choices" hidden>
+            <div class="ec-approval-options" data-ec-approval-options></div>
+            <div class="ec-approval-menu-footer">
+                <button type="button" class="ec-approval-option ec-approval-manage" data-ec-approval-manage>
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit approval choices…
+                </button>
+            </div>
+        </div>
+        <dialog class="ec-panel ec-approval-presets-dialog" data-ec-approval-dialog aria-labelledby="ec-approval-presets-title">
+            <form action="{{ route('ec.register.approval-presets.update') }}" data-ec-approval-form>
+                <header class="ec-approval-dialog-header">
+                    <h2 class="h6 mb-0" id="ec-approval-presets-title">Edit approval choices</h2>
+                    <button type="button" class="btn-close" aria-label="Close" data-ec-approval-cancel></button>
+                </header>
+                <div class="ec-approval-dialog-body">
+                    <p class="small text-body-secondary mb-0">Adding a Sent Date applies the first Sent choice. Choose a status for each label, or use Display only.</p>
+                    <div class="ec-approval-choice-list" data-ec-approval-rows></div>
+                    <button type="button" class="btn btn-sm btn-outline-primary" data-ec-approval-add>
+                        <i class="bi bi-plus" aria-hidden="true"></i> Add choice
+                    </button>
+                    <p class="small text-danger mb-0" role="alert" data-ec-approval-error hidden></p>
+                </div>
+                <footer class="ec-approval-dialog-footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-ec-approval-reload hidden>Load saved choices</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-ec-approval-cancel>Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary">Save choices</button>
+                </footer>
+            </form>
+        </dialog>
         <div id="ec-workorder-options" class="ec-panel ec-wo-options" role="listbox" aria-label="Matching Work Orders" hidden></div>
         <section id="ec-column-picker" class="ec-panel ec-column-picker" role="dialog" aria-labelledby="ec-column-picker-title" tabindex="-1" hidden>
             <div class="ec-column-picker-heading">

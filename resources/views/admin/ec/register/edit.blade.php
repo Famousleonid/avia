@@ -87,6 +87,9 @@
                     </label>
                     <label>Approval / EC No.
                         <input name="approval_number" class="form-control" maxlength="100" value="{{ old('approval_number', $entry->approval_number) }}">
+                        @if($entry->approval_choice)
+                            <small class="text-body-secondary">{{ $entry->approval_choice['label'] }}</small>
+                        @endif
                     </label>
                     <label>Issue Date
                         <input name="issue_date" class="form-control" placeholder="dd/Mmm/yyyy" value="{{ old('issue_date', format_project_date($entry->issue_date)) }}">
@@ -134,33 +137,16 @@
                 @if(isset($history))
                     <section class="ec-panel ec-editor-card">
                         <h2>Activity</h2>
-                        <ol class="ec-history">
-                            @foreach($history as $event)
-                                <li>
-                                    <details>
-                                        <summary><strong>{{ $event->action }}</strong> · {{ $event->actor }}
-                                            <small>{{ format_project_date($event->created_at) }} {{ $event->created_at->format('H:i') }}</small>
-                                        </summary>
-                                        @php
-                                            $details = $event->details['after'] ?? $event->details;
-                                            $before = $event->details['before'] ?? [];
-                                        @endphp
-                                        <dl>
-                                            @foreach(\Illuminate\Support\Arr::except($details, ['sample_key', 'draft_token', 'workorder_id', 'tdr_process_id', 'updated_at', 'created_at', 'id']) as $field => $value)
-                                                @php
-                                                    $previous = array_key_exists($field, $before)
-                                                        ? $formatActivityValue($before[$field]).' → '
-                                                        : '';
-                                                @endphp
-                                                <dt>{{ Str::of($field)->replace('_', ' ')->ucfirst() }}</dt>
-                                                <dd>{{ $previous }}{{ $formatActivityValue($value) }}</dd>
-                                            @endforeach
-                                        </dl>
-                                    </details>
-                                </li>
-                            @endforeach
-                        </ol>
-                        {{ $history->onEachSide(0)->links() }}
+                        @include('admin.ec.register.activity-list', ['events' => $history->take(2)])
+                        @if($history->count() > 2)
+                            <details class="ec-history-more">
+                                <summary>
+                                    <span class="ec-history-show">Show all activity</span>
+                                    <span class="ec-history-hide">Show less</span>
+                                </summary>
+                                @include('admin.ec.register.activity-list', ['events' => $history->skip(2)])
+                            </details>
+                        @endif
                     </section>
                 @endif
             </aside>

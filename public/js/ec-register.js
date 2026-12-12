@@ -115,7 +115,7 @@
 
         function concessionNumber(value) {
             const number = value.trim();
-            return /^(submitted|sent|denied|rejected)$/i.test(number) ? '' : number;
+            return /^(submitted|sent|(?:denied|declined)(?: by (?:customer|oem))?|rejected|not required)$/i.test(number.replace(/\s+/g, ' ')) ? '' : number;
         }
 
         function showFileName() {

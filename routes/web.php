@@ -658,6 +658,7 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('/workorders', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorders'])->name('workorders');
         Route::get('/workorder-preview', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorderPreview'])->name('workorder-preview');
         Route::get('/column-values', [\App\Http\Controllers\Admin\EcRegisterController::class, 'columnValues'])->name('column-values');
+        Route::patch('/approval-presets', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateApprovalPresets'])->name('approval-presets.update');
         Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
         Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
         Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
@@ -970,6 +971,7 @@ Route::middleware(['auth', 'verified', 'desktop'])->prefix('admin')->group(funct
             ->whereUuid('review')->name('admin.scan-reviews.assign');
         Route::get('/access', [AccessController::class, 'index'])->name('admin.access.index');
         Route::post('/access', [AccessController::class, 'store'])->name('admin.access.store');
+        Route::put('/access/ec/menu', [AccessController::class, 'updateEcMenu'])->name('admin.access.ec-menu.update');
         Route::put('/access/{feature}/roles', [AccessController::class, 'updateRoles'])->name('admin.access.roles.update');
         Route::delete('/access/training-flag/{feature}/{user}', [AccessController::class, 'destroyTrainingFlag'])->name('admin.access.training-flag.destroy');
         Route::delete('/access/{access}', [AccessController::class, 'destroy'])->name('admin.access.destroy');

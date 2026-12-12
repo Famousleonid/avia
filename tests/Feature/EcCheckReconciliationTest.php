@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\EcRegisterEntry;
 use App\Models\ProcessName;
+use App\Models\ProjectSetting;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\Workorder;
@@ -17,6 +18,43 @@ class EcCheckReconciliationTest extends TestCase
 {
     use BuildsDomainData;
     use DatabaseTransactions;
+
+    public function test_system_admin_can_hide_check_ec_in_the_menu_without_disabling_its_pages(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $staff = $this->createUserWithRole('Team Leader', ['ec_access' => true]);
+        $settingUrl = route('admin.access.ec-menu.update');
+        $accessUrl = route('admin.access.index');
+        $registerUrl = route('ec.register.index');
+        $this->actingAs($admin);
+
+        $accessPage = $this->get($accessUrl)->assertOk();
+        $document = new \DOMDocument();
+        @$document->loadHTML($accessPage->getContent());
+        $xpath = new \DOMXPath($document);
+        $checkbox = $xpath->query('//*[@data-access-panel="ec"]//input[@id="show-check-ec-in-menu"]')->item(0);
+        $this->assertNotNull($checkbox);
+        $this->assertTrue($checkbox->hasAttribute('checked'));
+        $this->assertSame(1, $xpath->query('//*[@data-access-panel="ec"]/form[.//input[@id="show-check-ec-in-menu"]]/following-sibling::*[1]//h3[normalize-space()="Allowed users"]')->length);
+        $this->put($settingUrl, ['show' => '0'])->assertRedirect($accessUrl)->assertSessionHas('active_access_feature', 'ec');
+        $this->assertFalse(ProjectSetting::showsCheckEcInMenu());
+
+        $this->flushSession();
+        $this->actingAs($staff);
+        $this->get($registerUrl)->assertOk()->assertDontSee('aria-label="Check EC"', false);
+        $this->get(route('ec.check.index', ['source' => 'excel']))->assertOk()->assertSee('Compare with Excel');
+        $this->putJson($settingUrl, ['show' => '1'])->assertForbidden();
+        $this->assertFalse(ProjectSetting::showsCheckEcInMenu());
+
+        $this->flushSession();
+        $this->actingAs($admin);
+        $this->put($settingUrl, ['show' => '1'])->assertRedirect($accessUrl);
+        $this->assertTrue(ProjectSetting::showsCheckEcInMenu());
+
+        $this->flushSession();
+        $this->actingAs($staff);
+        $this->get($registerUrl)->assertOk()->assertSee('aria-label="Check EC"', false);
+    }
 
     public function test_ec_menu_distinguishes_current_page_and_rows_needing_review(): void
     {

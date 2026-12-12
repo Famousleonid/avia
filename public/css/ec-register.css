@@ -456,6 +456,9 @@ html[data-bs-theme="dark"] .ec-sheet-logo img { filter: invert(1); mix-blend-mod
 .ec-sheet-record td { height: var(--ec-row-height); white-space: nowrap; overflow: hidden; position: relative; }
 .ec-sheet-spacer > td { padding: 0; border: 0; }
 .ec-sheet-record [data-ec-cell-value] { display: block; overflow: hidden; }
+@media screen {
+    .ec-sheet-record [data-ec-field="approval_number"] [data-ec-cell-value] { text-overflow: ellipsis; }
+}
 .ec-sheet-record [data-ec-workorder-link] {
     color: inherit;
     text-decoration: underline;
@@ -587,6 +590,98 @@ html[data-bs-theme="dark"] .ec-sheet-logo img { filter: invert(1); mix-blend-mod
     text-align: inherit;
 }
 .ec-cell-editor:focus { outline: none; }
+.ec-approval-editing {
+    --ec-approval-picker-width: 1.5rem;
+}
+.ec-approval-cell-content { display: flex; align-items: baseline; justify-content: center; gap: .25rem; min-width: 0; }
+.ec-approval-cell-content [data-ec-cell-value] { min-width: 0; }
+.ec-approval-cell-content [data-ec-cell-value]:empty { display: none; }
+.ec-approval-label {
+    flex: none; max-width: 100%; padding-inline: .2rem; overflow: hidden; text-overflow: ellipsis;
+    border-radius: .15rem; background: var(--bs-secondary-bg); color: var(--bs-emphasis-color);
+}
+[data-ec-status="rejected"] .ec-approval-label { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
+.ec-cell-editing .ec-approval-label { visibility: hidden; }
+.ec-approval-editing .ec-cell-editor {
+    inset-inline-end: var(--ec-approval-picker-width);
+    width: calc(100% - var(--ec-approval-picker-width));
+}
+.ec-approval-picker {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    display: grid;
+    width: var(--ec-approval-picker-width);
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--ec-rule);
+    background: var(--ec-paper);
+    color: var(--ec-ink);
+}
+.ec-approval-picker:is(:hover, [aria-expanded="true"]) { background: var(--bs-primary-bg-subtle); }
+.ec-approval-picker:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: -2px; }
+.ec-approval-picker i { font-size: .65rem; pointer-events: none; }
+.ec-approval-menu {
+    position: fixed;
+    z-index: 1055;
+    display: flex;
+    flex-direction: column;
+    max-height: min(17rem, 64dvh);
+    padding: 4px 0;
+    overflow: hidden;
+    border-radius: 7px;
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    font-size: .85rem;
+    box-shadow: 0 8px 24px rgb(11 22 42 / .18);
+}
+.ec-approval-menu[hidden] { display: none; }
+.ec-approval-options { overflow: auto; min-height: 0; }
+.ec-approval-option {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: 100%;
+    padding: .45rem .75rem;
+    background: transparent;
+    color: inherit;
+    border: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.ec-approval-option:is(:hover, :focus-visible, [aria-pressed="true"]) { background: var(--bs-primary-bg-subtle); }
+.ec-approval-option:focus-visible { outline-offset: -2px; }
+.ec-approval-option .bi-check2 { margin-inline-start: auto; color: var(--bs-primary-text-emphasis); }
+.ec-approval-menu-footer { padding-top: 4px; margin-top: 4px; border-top: 1px solid var(--ec-divider); }
+.ec-approval-manage { color: var(--bs-primary-text-emphasis); font-weight: 600; }
+.ec-approval-presets-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(28rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 0;
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--bs-body-bg);
+    box-shadow: 0 20px 72px rgb(11 22 42 / .27), 0 3px 16px rgb(11 22 42 / .12);
+    color: var(--bs-body-color);
+}
+.ec-approval-presets-dialog::backdrop { background: rgb(16 24 42 / .48); }
+.ec-approval-dialog-header, .ec-approval-dialog-footer {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+    padding: .75rem 1rem;
+    background: var(--bs-tertiary-bg);
+}
+.ec-approval-dialog-header { justify-content: space-between; border-bottom: 1px solid var(--ec-divider); }
+.ec-approval-dialog-footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--ec-divider); }
+.ec-approval-dialog-body { display: grid; gap: .65rem; padding: .85rem 1rem; }
+.ec-approval-dialog-body > [data-ec-approval-add] { justify-self: start; }
+.ec-approval-choice-list { display: grid; gap: .4rem; }
+.ec-approval-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, .7fr) auto; gap: .4rem; }
 .ec-cell-calendar-clear { align-self: flex-start; margin: 5px 8px 8px; }
 html[data-bs-theme="dark"] .ec-cell-calendar { background: var(--bs-body-bg); }
 html[data-bs-theme="dark"] .ec-cell-calendar :is(.flatpickr-month, .flatpickr-weekday, .flatpickr-day, .flatpickr-monthDropdown-months) {
@@ -641,6 +736,10 @@ html[data-bs-theme="dark"] .ec-cell-calendar .flatpickr-day.selected { backgroun
 .ec-history dl { margin: 8px 0 0; font-size: .83rem; }
 .ec-history dd { white-space: pre-wrap; }
 .ec-history summary { cursor: pointer; }
+.ec-history-more > summary { width: fit-content; margin-top: 10px; color: var(--bs-link-color); cursor: pointer; }
+.ec-history-more:not([open]) > .ec-history,
+.ec-history-more:not([open]) .ec-history-hide,
+.ec-history-more[open] .ec-history-show { display: none; }
 
 @media (max-width: 760px) {
     .ec-editor-grid { grid-template-columns: minmax(0, 1fr); }
@@ -683,7 +782,7 @@ html[data-bs-theme="dark"] .ec-cell-calendar .flatpickr-day.selected { backgroun
     body:has(.ec-workbook) #notification-container,
     .ec-workbook-tools, .ec-column-picker, .ec-column-trigger, .ec-column-text, .ec-wo-options, .ec-row-menu, .ec-pdf-dialog,
     .ec-workbook-state, .ec-customer-filter, .ec-customer-dropdown, .ec-row-pdf-actions, .ec-row-pdf-list,
-    .ec-cell-editor, .ec-cell-calendar, .ec-sheet-empty, .ec-selection-flight { display: none !important; }
+    .ec-cell-editor, .ec-approval-picker, .ec-approval-menu, .ec-approval-presets-dialog, .ec-cell-calendar, .ec-sheet-empty, .ec-selection-flight { display: none !important; }
     .ec-sheet-paper { width: 1557px; zoom: .62; }
     .ec-sheet-description-column { width: 262px; }
     .ec-sheet-assembly-column { width: 94px; }
