@@ -63,6 +63,43 @@
         background-color: var(--nav-link-active-bg);
     }
 
+    .sidebar .nav-item.ec-menu-split {
+        display: grid;
+        grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+        background-color: var(--avia-primary, #0d6efd);
+    }
+
+    .sidebar .ec-menu-split > .nav-link {
+        color: #fff;
+        background-color: transparent;
+    }
+
+    .sidebar .ec-menu-split > .nav-link:hover {
+        background-color: rgb(255 255 255 / .12);
+    }
+
+    .sidebar .ec-menu-split > .nav-link.active {
+        font-weight: 600;
+    }
+
+    .sidebar .nav-link.ec-menu-check {
+        justify-content: center;
+        padding-inline: .125rem;
+        border-inline-start: 1px solid rgb(255 255 255 / .45);
+        font-size: .875em;
+        white-space: nowrap;
+    }
+
+    .sidebar .ec-menu-check:not(.active, .ec-menu-idle, :hover, :focus-visible) {
+        color: #e0e6ed;
+        background-color: rgb(23 33 47 / .25);
+    }
+
+    .sidebar .ec-menu-split > .ec-menu-idle:not(:hover, :focus-visible) {
+        color: #e0e6ed;
+        background-color: #495057;
+    }
+
     .colored-svg {
         color: #0DDDFD;
         fill: #fff;
@@ -82,6 +119,10 @@
     html[data-bs-theme="dark"] .sidebar .nav-link.active {
         color: #fff !important;
         background-color: var(--nav-link-active-bg, #315f8c) !important;
+    }
+
+    html[data-bs-theme="dark"] .sidebar .ec-menu-split {
+        background-color: var(--nav-link-active-bg, #315f8c);
     }
 
     /* ================= СВЕРНУТОЕ СОСТОЯНИЕ (только иконки) ================= */
@@ -108,6 +149,14 @@
     html[data-sidebar-collapsed="1"] .nav-link i.bi,
     html[data-sidebar-collapsed="1"] .nav-link svg {
         margin-right: 0 !important;
+    }
+
+    html[data-sidebar-collapsed="1"] .sidebar .nav-item.ec-menu-split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    html[data-sidebar-collapsed="1"] .sidebar .nav-link.ec-menu-check {
+        display: none;
     }
 
     html[data-sidebar-collapsed="1"] .user-panel {

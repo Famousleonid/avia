@@ -643,6 +643,15 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/ec', [EcController::class, 'index'])
         ->middleware('can:ec.access')
         ->name('ec.index');
+    Route::prefix('ec/check')->name('ec.check.')->middleware('can:ec.access')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\EcCheckController::class, 'index'])->name('index');
+        Route::post('/apply', [\App\Http\Controllers\Admin\EcCheckController::class, 'apply'])->name('apply');
+        Route::post('/excel', [\App\Http\Controllers\Admin\EcCheckController::class, 'excel'])->name('excel');
+    });
+    if (app()->environment('local', 'testing')) {
+        Route::get('/library/check-ec', fn () => redirect()->route('ec.check.index', request()->only('source')))
+            ->middleware('can:ec.access');
+    }
     Route::prefix('ec/register')->name('ec.register.')->middleware('can:ec.access')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'index'])->name('index');
         Route::get('/create', [\App\Http\Controllers\Admin\EcRegisterController::class, 'create'])->name('create');
