@@ -36,7 +36,7 @@ class WorkorderStdApplicabilityTest extends TestCase
         $this->assertSame('Empty STD list', $service->exclusionReason($wo, 'ndt'));
     }
 
-    public function test_nonempty_part_list_can_be_ignored_and_restored(): void
+    public function test_overhaul_part_scope_does_not_activate_a_saved_std_list(): void
     {
         $wo = $this->createWorkorder(['instruction_id' => $this->createOverhaulInstruction()->id, 'scope_type' => Unit::SCOPE_FULL_UNIT]);
         $component = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'TEST-PIN', 'name' => 'PIN', 'ipl_num' => '1-10', 'units_assy' => 2, 'ndt_list' => true]);
@@ -44,17 +44,18 @@ class WorkorderStdApplicabilityTest extends TestCase
         $row = WorkorderStdProcess::create(['workorder_id' => $wo->id, 'std_type' => 'ndt', 'process_name_id' => \App\Models\ProcessName::firstOrCreate(['name' => 'STD NDT List'], ['process_sheet_name' => 'NDT', 'form_number' => 'NDT'])->id, 'ignore_row' => true]);
         $service = app(WorkorderStdApplicability::class);
         $this->assertSame('Ignored', $service->exclusionReason($wo, 'ndt', $row));
+        $row->update(['ignore_row' => false, 'date_start' => '2026-11-01', 'repair_order' => 'RO-HISTORICAL']);
+        $this->assertTrue($service->appliesTo($row->fresh()));
         $wo->update(['scope_type' => Unit::SCOPE_COMPONENT, 'scope_component_id' => $component->id]);
-        $this->assertSame('Ignored for Part / Assembly', $service->exclusionReason($wo, 'ndt', $row));
+        $this->assertSame('Not applicable to Part / Assembly', $service->exclusionReason($wo, 'ndt', $row));
         $this->assertFalse($service->appliesTo($row->fresh()));
-        $row->update(['ignore_row' => false]);
-        $this->assertNull($service->exclusionReason($wo, 'ndt', $row));
+        $workorders = $wo->newQuery()->whereKey($wo->id)->get(['id', 'scope_type']);
+        $this->assertFalse(app(\App\Services\WorkorderStatus::class)->processProgress($workorders)->get($wo->id)['has_processes']);
         $response = $this->actingAs($this->createUserWithRole('Admin'))->getJson(route('quality.workorder', ['q' => $wo->number]));
-        $response->assertOk();
-        $this->assertFalse(collect($response->json('workorder.checks'))->firstWhere('label', 'STD processes complete')['ok']);
-        $row->update(['ignore_row' => true]);
-        $response = $this->getJson(route('quality.workorder', ['q' => $wo->number]));
+        $response->assertOk()->assertJsonPath('workorder.std_processes', []);
         $this->assertTrue(collect($response->json('workorder.checks'))->firstWhere('label', 'STD processes complete')['ok']);
+        $this->assertSame('RO-HISTORICAL', $row->fresh()->repair_order);
+        $this->assertSame('2026-11-01', $row->fresh()->date_start->toDateString());
     }
 }
 

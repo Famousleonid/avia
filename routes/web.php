@@ -466,6 +466,10 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/{workorder_id}/cad-std', [TdrPrintFormController::class, 'cadStd'])->name('tdrs.cadStd');
         Route::get('tdrs/{workorder_id}/paint-std', [TdrPrintFormController::class, 'paintStd'])->name('tdrs.paintStd');
         Route::get('tdrs/{workorder_id}/stress-std', [TdrPrintFormController::class, 'stressStd'])->name('tdrs.stressStd');
+        Route::get('workorders/{workorder}/std-workflow/preview', [\App\Http\Controllers\Admin\WorkorderStdWorkflowController::class, 'preview'])->name('workorders.std-workflow.preview');
+        Route::patch('workorders/{workorder}/std-workflow', [\App\Http\Controllers\Admin\WorkorderStdWorkflowController::class, 'apply'])->name('workorders.std-workflow.apply');
+        Route::get('workorders/{workorder}/std-review/{std}/parts', [\App\Http\Controllers\Admin\WorkorderStdReviewController::class, 'candidates'])->name('workorders.std-review.parts');
+        Route::patch('workorders/{workorder}/std-review/{std}/parts/{component}', [\App\Http\Controllers\Admin\WorkorderStdReviewController::class, 'update'])->name('workorders.std-review.update');
         Route::get('tdrs/{workorder_id}/machining-form', [TdrController::class, 'machiningForm'])->name('tdrs.machiningForm');
         Route::get('tdrs/{workorder_id}/passivation-form', [TdrController::class, 'passivationForm'])->name('tdrs.passivationForm');
         Route::get('tdrs/{workorder_id}/cad-form', [TdrController::class, 'cadForm'])->name('tdrs.cadForm');
@@ -480,7 +484,11 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/bushingPrlForm/{id}', [TdrPrintFormController::class, 'bushingPrlForm'])->name('tdrs.bushingPrlForm');
         Route::get('tdrs/bushPrlForm/{id}', [TdrPrintFormController::class, 'bushPrlForm'])->name('tdrs.bushPrlForm');
         Route::get('tdrs/kitForm/{id}', [TdrPrintFormController::class, 'kitForm'])->name('tdrs.kitForm');
+        Route::get('tdrs/{workorder}/prl-review', [TdrPrintFormController::class, 'prlReview'])->name('tdrs.prl-review');
+        Route::patch('workorders/{workorder}/prl-review/bulletin/{tdr}', [TdrPrintFormController::class, 'updateReviewBulletin'])->name('tdrs.prl-review.bulletin');
         Route::patch('workorders/{workorder}/kit-prl-crossouts/{component}', [WorkorderKitPrlCrossoutController::class, 'update'])->name('tdrs.kit-crossouts.update');
+        Route::patch('workorders/{workorder}/prl-review-crossouts/{component}', [WorkorderKitPrlCrossoutController::class, 'update'])
+            ->defaults('form_type', 'rpr')->name('tdrs.prl-review.crossout');
         Route::get('workorders/{workorder}/bushing-selection', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'show'])->name('workorders.bushing-selection.show');
         Route::patch('workorders/{workorder}/bushing-selection/{component}', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'update'])->name('workorders.bushing-selection.update');
         Route::get('tdrs/specProcessForm/{id}', [TdrPrintFormController::class, 'specProcessForm'])->name('tdrs.specProcessForm');
@@ -489,6 +497,7 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::post('workorders/{workorder}/log-card-transfer', [\App\Http\Controllers\Admin\LogCardTransferController::class, 'store'])->name('workorders.log-card-transfer.store');
         Route::delete('workorders/{workorder}/log-card-transfer', [\App\Http\Controllers\Admin\LogCardTransferController::class, 'destroy'])->name('workorders.log-card-transfer.destroy');
         Route::post('workorders/{workorder}/part-receipt', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'update'])->name('workorders.part-receipt.update');
+        Route::patch('workorders/{workorder}/part-receipt/paint', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'updatePaint'])->name('workorders.part-receipt.paint');
         Route::post('tdrs/update-part-field/{id}', [TdrController::class, 'updatePartField'])->name('tdrs.updatePartField');
         Route::patch('tdrs/{tdr}/scrap', [TdrController::class, 'scrap'])->name('tdrs.scrap');
 
@@ -643,12 +652,22 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/ec', [EcController::class, 'index'])
         ->middleware('can:ec.access')
         ->name('ec.index');
+    Route::prefix('ec/check')->name('ec.check.')->middleware('can:ec.access')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\EcCheckController::class, 'index'])->name('index');
+        Route::post('/apply', [\App\Http\Controllers\Admin\EcCheckController::class, 'apply'])->name('apply');
+        Route::post('/excel', [\App\Http\Controllers\Admin\EcCheckController::class, 'excel'])->name('excel');
+    });
+    if (app()->environment('local', 'testing')) {
+        Route::get('/library/check-ec', fn () => redirect()->route('ec.check.index', request()->only('source')))
+            ->middleware('can:ec.access');
+    }
     Route::prefix('ec/register')->name('ec.register.')->middleware('can:ec.access')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'index'])->name('index');
         Route::get('/create', [\App\Http\Controllers\Admin\EcRegisterController::class, 'create'])->name('create');
         Route::get('/workorders', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorders'])->name('workorders');
         Route::get('/workorder-preview', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorderPreview'])->name('workorder-preview');
         Route::get('/column-values', [\App\Http\Controllers\Admin\EcRegisterController::class, 'columnValues'])->name('column-values');
+        Route::patch('/approval-presets', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateApprovalPresets'])->name('approval-presets.update');
         Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
         Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
         Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
@@ -961,6 +980,7 @@ Route::middleware(['auth', 'verified', 'desktop'])->prefix('admin')->group(funct
             ->whereUuid('review')->name('admin.scan-reviews.assign');
         Route::get('/access', [AccessController::class, 'index'])->name('admin.access.index');
         Route::post('/access', [AccessController::class, 'store'])->name('admin.access.store');
+        Route::put('/access/ec/menu', [AccessController::class, 'updateEcMenu'])->name('admin.access.ec-menu.update');
         Route::put('/access/{feature}/roles', [AccessController::class, 'updateRoles'])->name('admin.access.roles.update');
         Route::delete('/access/training-flag/{feature}/{user}', [AccessController::class, 'destroyTrainingFlag'])->name('admin.access.training-flag.destroy');
         Route::delete('/access/{access}', [AccessController::class, 'destroy'])->name('admin.access.destroy');

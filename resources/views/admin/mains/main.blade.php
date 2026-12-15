@@ -545,7 +545,9 @@
                     <div class="main-tabs-nav" role="tablist" aria-label="Main workorder sections">
                         <button type="button" class="main-tab-btn" data-main-tab="overview" role="tab">All</button>
                         <button type="button" class="main-tab-btn" data-main-tab="tasks" role="tab">{{ $showTasks ? 'Tasks / Notes' : 'Notes' }}</button>
-                        <button type="button" class="main-tab-btn" data-main-tab="std" role="tab">STD Processes</button>
+                        @if(in_array('std', $mainTabs, true))
+                            <button type="button" class="main-tab-btn" data-main-tab="std" role="tab">STD Processes</button>
+                        @endif
                         <button type="button" class="main-tab-btn" data-main-tab="parts" role="tab">Parts / Processes</button>
                         <button type="button" class="main-tab-btn" data-main-tab="bushings" role="tab">Bushing / Processes</button>
                         @if(auth()->user()?->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader']))

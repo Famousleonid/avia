@@ -19,6 +19,70 @@ class TdrProcessTravelerGroupFormTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    public function test_part_traveler_lists_one_machining_record_and_hides_separate_ec_rows(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $component = Component::create([
+            'manual_id' => $wo->unit->manual_id, 'name' => 'Rod', 'part_number' => 'TRAVELER-EC-ROD', 'ipl_num' => '1-355B',
+        ]);
+        $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $component->id, 'serial_number' => 'TRAVELER-EC-SN', 'qty' => 1]);
+        $machiningEc = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'MACHINING']);
+        $machiningAt = ProcessName::firstOrCreate(['name' => 'Machining'], ['process_sheet_name' => 'MACHINING']);
+        $ec = ProcessName::firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC']);
+        $atSpec = Process::create(['process_names_id' => $machiningAt->id, 'process' => 'Prepare the bore']);
+        $ecSpec = Process::create(['process_names_id' => $machiningEc->id, 'process' => 'Ream the bearing housing bore']);
+        $vendor = Vendor::create(['name' => 'Machining vendor']);
+        $override = Vendor::create(['name' => 'Second operation vendor']);
+
+        $machining = TdrProcess::create([
+            'tdrs_id' => $tdr->id, 'process_names_id' => $machiningEc->id, 'processes' => [$ecSpec->id, $atSpec->id],
+            'ec' => true, 'sort_order' => 1, 'ignore_row' => false, 'repair_order' => 'AT', 'vendor_id' => $vendor->id,
+            'specification_descriptions' => [$ecSpec->id => 'Reaming description', $atSpec->id => 'Preparation description'],
+        ]);
+        foreach ([false, true] as $standalone) {
+            TdrProcess::create([
+                'tdrs_id' => $tdr->id, 'process_names_id' => $ec->id, 'processes' => [$ecSpec->id],
+                'standalone_ec_only' => $standalone, 'in_traveler' => true, 'traveler_group' => 2,
+                'ignore_row' => false, 'sort_order' => 2, 'description' => 'Separate EC instructions',
+            ]);
+        }
+        $paint = ProcessName::firstOrCreate(['name' => 'Paint'], ['process_sheet_name' => 'OTHER']);
+        $paintSpec = Process::create(['process_names_id' => $paint->id, 'process' => 'Apply finish']);
+        TdrProcess::create([
+            'tdrs_id' => $tdr->id, 'process_names_id' => $paint->id, 'processes' => [$paintSpec->id],
+            'in_traveler' => true, 'traveler_group' => 1, 'ignore_row' => false, 'sort_order' => 3,
+        ]);
+        $before = TdrProcess::where('tdrs_id', $tdr->id)->orderBy('id')->get()->map->getAttributes()->all();
+
+        $response = $this->actingAs($admin)
+            ->withSession(['auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword()])
+            ->get(route('tdr-processes.travelForm', ['id' => $tdr->id, 'traveler_group' => 1,
+                'row_vendor_ids' => [$machining->id => [$atSpec->id => $override->id]],
+            ]))->assertOk()->assertDontSee('Separate EC instructions');
+        $dom = new \DOMDocument();
+        @$dom->loadHTML($response->getContent());
+        $xpath = new \DOMXPath($dom);
+        $numberedRows = '//table[contains(@class,"traveler-process-table")]/tbody/tr[td[1][normalize-space()]]';
+        $tasks = array_map(fn ($cell) => trim($cell->textContent),
+            iterator_to_array($xpath->query($numberedRows.'/td[2]'), false));
+        $this->assertSame(['Machining (EC)', 'Outcoming inspection', 'Paint', 'Receiving inspection'], $tasks);
+        $rows = $xpath->query($numberedRows);
+        $cells = $xpath->query('./td', $rows->item(0));
+        $operations = $xpath->query('./ol/li', $cells->item(2));
+        $this->assertCount(2, $operations);
+        $this->assertStringContainsString('Ream the bearing housing bore (EC)', $operations->item(0)->textContent);
+        $this->assertStringContainsString('Reaming description', $operations->item(0)->textContent);
+        $this->assertStringContainsString('Prepare the bore', $operations->item(1)->textContent);
+        $this->assertStringContainsString('Preparation description', $operations->item(1)->textContent);
+        $this->assertStringNotContainsString('(EC)', $operations->item(1)->textContent);
+        $this->assertSame('AT', trim($cells->item(3)->textContent));
+        $this->assertSame([$vendor->name, $override->name], array_map(fn ($item) => trim($item->textContent),
+            iterator_to_array($xpath->query('./ol/li', $cells->item(4)), false)));
+        $this->assertSame('2', trim($xpath->query('./td[1]', $rows->item(1))->item(0)->textContent));
+        $this->assertSame($before, TdrProcess::where('tdrs_id', $tdr->id)->orderBy('id')->get()->map->getAttributes()->all());
+    }
+
     public function test_traveler_print_includes_whole_part_route_without_changing_group_or_ro_data(): void
     {
         $admin = $this->createUserWithRole('Admin');

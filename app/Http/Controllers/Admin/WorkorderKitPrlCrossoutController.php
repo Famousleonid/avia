@@ -27,6 +27,17 @@ class WorkorderKitPrlCrossoutController extends Controller
             'crossed_out' => ['required', 'boolean'],
         ]);
 
+        $review = $request->route('form_type') === 'rpr';
+        if ($review) {
+            abort_unless($workorder->canEditStdReview($request->user()), 403);
+            $available = app(TdrPrintFormController::class)->prlReviewRows($workorder)
+                ->pluck('kit_component_options')->flatten(1)->contains(fn (array $option): bool =>
+                    (int) $option['component_id'] === (int) $component->id && empty($option['controller_crossed_out']));
+            abort_unless($available, 422, 'This position is no longer available for review. Reload the form.');
+
+            return $this->saveCrossout($request, $workorder, $component, (bool) $validated['crossed_out'], 'rpr');
+        }
+
         $workorder->loadMissing('unit');
         $available = app(WorkorderPartScopeResolver::class)->filterComponents(
             Component::whereIn('manual_id', $workorder->usedManualIds())->get(), $workorder
@@ -65,29 +76,25 @@ class WorkorderKitPrlCrossoutController extends Controller
             return response()->json(['component_id' => $component->id, 'crossed_out' => $crossedOut]);
         }
 
+        return $this->saveCrossout($request, $workorder, $component, $crossedOut, 'kit');
+    }
+
+    private function saveCrossout(Request $request, Workorder $workorder, Component $component, bool $crossedOut, string $formType): JsonResponse
+    {
+        $identity = ['workorder_id' => $workorder->id, 'component_id' => $component->id, 'form_type' => $formType];
         if ($crossedOut) {
-            WorkorderKitPrlCrossout::query()->updateOrCreate(
-                [
-                    'workorder_id' => $workorder->id,
-                    'component_id' => $component->id,
-                ],
-                [
-                    'created_by_user_id' => $request->user()?->id,
-                ]
-            );
+            WorkorderKitPrlCrossout::upsert([$identity + ['created_by_user_id' => $request->user()?->id]],
+                array_keys($identity), ['created_by_user_id']);
         } else {
-            WorkorderKitPrlCrossout::query()
-                ->where('workorder_id', $workorder->id)
-                ->where('component_id', $component->id)
-                ->delete();
+            WorkorderKitPrlCrossout::where($identity)->delete();
         }
 
         return response()->json([
             'component_id' => (int) $component->id,
             'crossed_out' => $crossedOut,
             'message' => $crossedOut
-                ? 'KIT position crossed out.'
-                : 'KIT position restored.',
+                ? 'Position crossed out.'
+                : 'Position restored.',
         ]);
     }
 }

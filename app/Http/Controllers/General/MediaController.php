@@ -108,6 +108,7 @@ class MediaController extends Controller
     public function showThumb($mediaId, $modelId, $mediaName)
     {
         $media = Media::findOrFail($mediaId);
+        $noStore = $media->model_type === (new Workorder())->getMorphClass();
         if (!$media->mime_type || !str_starts_with($media->mime_type, 'image/')) {
             return $this->fallbackImageResponse();
         }
@@ -119,7 +120,7 @@ class MediaController extends Controller
                 return $this->fallbackImageResponse();
             }
 
-            return $this->cachedFileResponse($this->generatedThumbPath($media, $originalPath, $size) ?: $originalPath);
+            return $this->cachedFileResponse($this->generatedThumbPath($media, $originalPath, $size) ?: $originalPath, $noStore);
         }
         // путь к thumb
         $thumbPath = $media->getPath('thumb');
@@ -134,10 +135,10 @@ class MediaController extends Controller
 
             $generatedThumbPath = $this->generatedThumbPath($media, $originalPath);
 
-            return $this->cachedFileResponse($generatedThumbPath ?: $originalPath);
+            return $this->cachedFileResponse($generatedThumbPath ?: $originalPath, $noStore);
         }
 
-        return $this->cachedFileResponse($thumbPath);
+        return $this->cachedFileResponse($thumbPath, $noStore);
     }
 
     public function showBig($mediaId, $modelId, $mediaName)
@@ -150,7 +151,7 @@ class MediaController extends Controller
             return $this->fallbackImageResponse();
         }
 
-        return $this->cachedFileResponse($path);
+        return $this->cachedFileResponse($path, $media->model_type === (new Workorder())->getMorphClass());
     }
 
     private function fallbackImageResponse()
@@ -158,9 +159,16 @@ class MediaController extends Controller
         return $this->cachedFileResponse(public_path('img/noimage.png'));
     }
 
-    private function cachedFileResponse(string $path)
+    private function cachedFileResponse(string $path, bool $noStore = false)
     {
         $response = response()->file($path);
+        if ($noStore) {
+            $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
+            $response->headers->remove('Last-Modified');
+            $response->headers->remove('ETag');
+
+            return $response;
+        }
         $mtime = file_exists($path) ? (int) filemtime($path) : time();
 
         $response->setPublic();

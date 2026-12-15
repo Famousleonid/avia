@@ -1,0 +1,6 @@
+<en-US>
+Improved Log Card part selection: tap a part to select or deselect it.
+New Log Card entries contain individual parts without a parent assembly.
+Improved photo orientation handling and 4:3 previews for Log Card.
+Updated Log Card and photo help in seven languages.
+</en-US>

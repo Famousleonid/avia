@@ -55,6 +55,38 @@
                                 </template>
                             </span>
                         @endforeach
+                        @foreach($row['ec'][$key] ?? [] as $marker)
+                            @php
+                                $ec = $marker['entry'];
+                                $notRequired = $marker['notRequired'];
+                                $received = $ec->issue_date !== null;
+                                $state = $notRequired ? 'Not required' : ($received ? 'Received' : 'Sent, awaiting reply');
+                                $style = $notRequired ? 'main-ro-ec-not-required' : ($received ? 'main-ro-returned' : 'main-ro-ec-sent');
+                            @endphp
+                            <span class="main-ro-entry">
+                                <button type="button" class="main-ro-number main-ro-ec {{ $style }}" aria-expanded="false"
+                                        aria-label="Details for {{ $marker['process'] }} — {{ $state }}">
+                                    @if($notRequired)
+                                        NR
+                                    @else
+                                        <i class="bi {{ $received ? 'bi-box-arrow-in-left' : 'bi-arrow-right' }}" aria-hidden="true"></i>
+                                    @endif
+                                </button>
+                                <template class="main-ro-details">
+                                    <div class="main-ro-popover">
+                                        <strong>{{ $marker['process'] }} · {{ $notRequired && $marker['process'] !== 'EC' ? 'EC not required' : $state }}</strong>
+                                        @if(!$notRequired && $received && $ec->status === 'rejected')
+                                            <div>Rejected</div>
+                                        @endif
+                                        @if(filled($ec->approval_number))
+                                            <div>Approval No. <span>{{ $ec->approval_number }}</span></div>
+                                        @endif
+                                        <div class="mt-2">Sent: <span>@projectDate($ec->sent_on)</span></div>
+                                        <div>Issue Date: <span>{{ format_project_date($ec->issue_date) ?: $ec->issue_date_text ?: '—' }}</span></div>
+                                    </div>
+                                </template>
+                            </span>
+                        @endforeach
                         @foreach($row['pending'][$key] ?? [] as $position)
                             <span class="main-ro-entry main-ro-step-pending" title="Process {{ $position }}: not sent, RO not assigned" aria-label="Process {{ $position }}: not sent, RO not assigned">{{ $position }}</span>
                         @endforeach

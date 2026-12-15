@@ -497,7 +497,7 @@
                          style="width: 24px;height: 20px">
                 </div>
                 <div class="border-l-t-b text-center pt-0 fs-75 spec-top-count-cell {{ $isFirstPage ? '' : 'spec-top-count-cell--crossed' }}" style="width: 25px;height: 20px">
-                    @if($isFirstPage && $current_wo->instruction_id ==1)
+                    @if($isFirstPage && $current_wo->usesStdProcesses())
                         {{ !isset($ndtSums['mpi']) || $ndtSums['mpi'] === null ? ' ' : $ndtSums['mpi'] }}
                     @elseif($isFirstPage)
                         {{__(' ')}}
@@ -506,7 +506,7 @@
                 <div class="border-l-t-b ps-2 fs-8 " style="width: 130px;height: 20px; color: lightgray; font-style: italic" >RO
                     No.</div>
                 <div class="border-all text-center pt-0 fs-75 spec-top-count-cell {{ $isFirstPage ? '' : 'spec-top-count-cell--crossed' }}" style="width: 25px;height: 20px">
-                    @if($isFirstPage && $current_wo->instruction_id ==1)
+                    @if($isFirstPage && $current_wo->usesStdProcesses())
                          {{ !isset($ndtSums['fpi']) || $ndtSums['fpi'] === null || $ndtSums['fpi'] === 0 ? ' ' : $ndtSums['fpi'] }}
                     @elseif($isFirstPage)
                         {{__(' ')}}
@@ -525,7 +525,7 @@
                         $hasB = isset($b) && $b !== '' && $b !== 0;
                         $result = ($hasA && $hasB) ? ((int)$a + (int)$b) : (($hasA ? (int)$a : ($hasB ? (int)$b : null)));
                     @endphp
-                    @if($isFirstPage && $current_wo->instruction_id==1)
+                    @if($isFirstPage && $current_wo->usesStdProcesses())
                         {{ ($result !== null && $result > 0) ? $result : ' ' }}
                     @elseif($isFirstPage)
                         {{ ($cadSum_ex > 0) ? $cadSum_ex : ' '}}

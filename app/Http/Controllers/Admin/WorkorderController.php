@@ -10,11 +10,9 @@ use App\Models\Manual;
 use App\Models\Tdr;
 use App\Models\Unit;
 use App\Models\EcRegisterEntry;
-use App\Models\ProcessName;
 use App\Models\User;
 use App\Models\UserUiSetting;
 use App\Models\Workorder;
-use App\Models\TdrProcess;
 use App\Services\Workorders\DraftWorkorderMatchService;
 use App\Services\Workorders\WorkorderVisibilityService;
 use App\Services\Workorders\WorkStageService;
@@ -819,12 +817,7 @@ class WorkorderController extends Controller
 
         $workorder = Workorder::create($data);
 
-        if (!$isDraft) {
-            $overhaulId = Instruction::overhaulId();
-            if ($overhaulId && (int) $workorder->instruction_id === (int) $overhaulId) {
-                app(WorkorderStdListProcessesService::class)->resolveForWorkorder($workorder);
-            }
-        }
+        app(WorkorderStdListProcessesService::class)->resolveForWorkorder($workorder);
 
         return redirect()->route('workorders.index')->with('success', 'Workorder added');
     }
@@ -1044,11 +1037,6 @@ class WorkorderController extends Controller
             $request->merge(['modified' => $targetPartNumber]);
         }
 
-        $overhaulId = Instruction::overhaulId();
-        $wasOverhaul = $overhaulId !== null && (int) $workorder->instruction_id === (int) $overhaulId;
-        $newInstructionId = (int) $request->instruction_id;
-        $isNowOverhaul = $overhaulId !== null && $newInstructionId === (int) $overhaulId;
-
         $request->validate(['technician_transfer_note' => ['nullable', 'string', 'max:1000']]);
         $workorder->technicianTransferNote = auth()->user()?->hasAnyRole('Admin|Manager')
             ? $request->input('technician_transfer_note') : null;
@@ -1074,13 +1062,7 @@ class WorkorderController extends Controller
             );
         }
 
-        if ($wasOverhaul && ! $isNowOverhaul) {
-            $this->deleteStdListTdrProcessesForWorkorder($workorder);
-        }
-
-        if (! $newIsDraft && $isNowOverhaul) {
-            app(WorkorderStdListProcessesService::class)->resolveForWorkorder($workorder);
-        }
+        app(WorkorderStdListProcessesService::class)->resolveForWorkorder($workorder->load('instruction'));
 
         return redirect()->route('workorders.index')->with('success', 'Workorder was edited successfully');
     }
@@ -1585,22 +1567,4 @@ class WorkorderController extends Controller
         ]);
     }
 
-    /**
-     * Удаляет процессы STD List (имена из WorkorderStdListProcessesService) по всем TDR воркордера.
-     */
-    private function deleteStdListTdrProcessesForWorkorder(Workorder $workorder): void
-    {
-        $names = array_values(WorkorderStdListProcessesService::NAME_BY_KEY);
-        $nameIds = ProcessName::query()->whereIdentityNames($names)->pluck('id');
-        if ($nameIds->isEmpty()) {
-            return;
-        }
-
-        TdrProcess::query()
-            ->whereIn('process_names_id', $nameIds)
-            ->whereHas('tdr', static function ($q) use ($workorder) {
-                $q->where('workorder_id', (int) $workorder->id);
-            })
-            ->delete();
-    }
 }

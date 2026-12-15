@@ -13,7 +13,9 @@
         $sourceReason,
         $manualCrossedOut ? 'Manually crossed out' : null,
     ])->filter()->unique()->implode('; ');
-    $idleTitle = ($kitInteractive ?? false) ? 'Click to cross out or restore this KIT position.' : '';
+    $idleTitle = !($kitInteractive ?? false) ? '' : (!empty($prlReview)
+        ? 'Click to cross out or restore this position.'
+        : 'Click to cross out or restore this KIT position.');
     $optionTitle = $crossedOut
         ? 'Crossed out: '.($crossoutTitle ?: 'Automatically excluded by selection rules')
         : $idleTitle;
@@ -37,5 +39,5 @@
       @if($interactive) role="button" tabindex="0" @endif
       @if($partNumberMode) data-prl-component-id="{{ $componentId }}" @endif
       @if($partNumberMode && $crossedOut) data-prl-part-number-crossed-out="1" @endif
-      @if($interactive) data-kit-prl-toggle-url="{{ route('tdrs.kit-crossouts.update', ['workorder' => $current_wo->id, 'component' => $componentId]) }}" @endif
+      @if($interactive) data-kit-prl-toggle-url="{{ route(!empty($prlReview) ? 'tdrs.prl-review.crossout' : 'tdrs.kit-crossouts.update', ['workorder' => $current_wo->id, 'component' => $componentId]) }}" @endif
       title="{{ $optionTitle }}">{{ $kitPrlDisplayValue ?? '' }}@if(($kitPrlShowEffectivity ?? false) && !empty($option['effectivity_label'])) — {{ $option['effectivity_label'] }}@endif</span>

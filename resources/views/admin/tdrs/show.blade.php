@@ -125,53 +125,10 @@
                                                   ariaLabel="Group Process Forms" data-bs-toggle="modal"
                                                   data-bs-target="#extraGroupFormsModal"/>
                         </div>
-                        <div class="tdr-show-paper-divider" aria-hidden="true"></div>
-                        @php
-                            $stdFormsEnabled = $current_wo->isOverhaul();
-                        @endphp
-                        <div class="tdr-show-paper-std ms-2 {{ $stdFormsEnabled ? '' : 'is-unavailable' }}" id="tdr-std-paper-group"
-                             @if(!$stdFormsEnabled) title="STD forms are available for Overhaul only" @endif>
-                                <span class="tdr-std-paper-ndt-wrap d-inline-block position-relative">
-                                    <x-paper-button text="NDT STD"
-                                                    :href="$stdFormsEnabled ? route('tdrs.ndtStd', ['workorder_id' => $current_wo->id]) : null"
-                                                    :disabled="!$stdFormsEnabled" type="button"
-                                                    target="_blank" color="outline-success"
-                                                    :custom-colors="['fold' => '#2fbf78', 'stroke' => '#2fbf78', 'text' => '#146c43', 'paper' => '#d5d5d5']"/>
-                                    @if(($stdFormCounts['ndt'] ?? 0) > 0)
-                                        <span class="badge bg-success rounded-pill" style="{{ $paperCountBadgeStyle }}">{{ $stdFormCounts['ndt'] }}</span>
-                                    @endif
-                                </span>
-                            <span class="tdr-std-paper-cad-wrap d-inline-block position-relative">
-                                    <x-paper-button text="CAD STD"
-                                                    :href="$stdFormsEnabled ? route('tdrs.cadStd', ['workorder_id' => $current_wo->id]) : null"
-                                                    :disabled="!$stdFormsEnabled" type="button"
-                                                    target="_blank" color="outline-success"
-                                                    :custom-colors="['fold' => '#2fbf78', 'stroke' => '#2fbf78', 'text' => '#146c43', 'paper' => '#d5d5d5']"/>
-                                    @if(($stdFormCounts['cad'] ?? 0) > 0)
-                                        <span class="badge bg-success rounded-pill" style="{{ $paperCountBadgeStyle }}">{{ $stdFormCounts['cad'] }}</span>
-                                    @endif
-                                </span>
-                            <span class="tdr-std-paper-stress-wrap d-inline-block position-relative">
-                                    <x-paper-button text="Stress STD"
-                                                    :href="$stdFormsEnabled ? route('tdrs.stressStd', ['workorder_id' => $current_wo->id]) : null"
-                                                    :disabled="!$stdFormsEnabled" type="button"
-                                                    target="_blank" color="outline-success"
-                                                    :custom-colors="['fold' => '#2fbf78', 'stroke' => '#2fbf78', 'text' => '#146c43', 'paper' => '#d5d5d5']"/>
-                                    @if(($stdFormCounts['stress'] ?? 0) > 0)
-                                        <span class="badge bg-success rounded-pill" style="{{ $paperCountBadgeStyle }}">{{ $stdFormCounts['stress'] }}</span>
-                                    @endif
-                                </span>
-                            <span class="tdr-std-paper-paint-wrap d-inline-block position-relative">
-                                    <x-paper-button text="Paint STD"
-                                                    :href="$stdFormsEnabled ? route('tdrs.paintStd', ['workorder_id' => $current_wo->id]) : null"
-                                                    :disabled="!$stdFormsEnabled" type="button"
-                                                    target="_blank" color="outline-success"
-                                                    :custom-colors="['fold' => '#2fbf78', 'stroke' => '#2fbf78', 'text' => '#146c43', 'paper' => '#d5d5d5']"/>
-                                    @if(($stdFormCounts['paint'] ?? 0) > 0)
-                                        <span class="badge bg-success rounded-pill" style="{{ $paperCountBadgeStyle }}">{{ $stdFormCounts['paint'] }}</span>
-                                    @endif
-                                </span>
-                        </div>
+                        @if($current_wo->isCompleteUnitScope())
+                            <div class="tdr-show-paper-divider" aria-hidden="true"></div>
+                            @include('admin.tdrs.partials.std-paper-group')
+                        @endif
                         <div class="tdr-show-paper-divider" aria-hidden="true"></div>
                         @include('admin.tdrs.partials.prl-paper-group')
 
@@ -489,6 +446,10 @@
     @include('admin.tdrs.partials.show-modals')
     @include('admin.tdrs.partials.assy-configuration-modal')
     @include('admin.tdrs.partials.group-process-modal')
+    @if($current_wo->canApplyStdReview(auth()->user()))
+        @include('admin.tdrs.partials.std-workflow-modal')
+        <script src="{{ asset('js/tdrs/show/std-workflow.js') }}?v={{ filemtime(public_path('js/tdrs/show/std-workflow.js')) }}" defer></script>
+    @endif
     @include('admin.tdrs.partials.show-scripts')
     <script src="{{ asset('js/traveler-process-templates.js') }}?v={{ filemtime(public_path('js/traveler-process-templates.js')) }}" defer></script>
 

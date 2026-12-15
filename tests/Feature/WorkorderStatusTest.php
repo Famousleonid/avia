@@ -143,7 +143,8 @@ class WorkorderStatusTest extends TestCase
 
     public function test_independent_part_bushing_and_std_routes_use_sequential_steps(): void
     {
-        $wo = $this->createWorkorder(['approve_at'=>'2026-09-01']);
+        $instruction = $this->createInstruction(['use_std_processes' => true]);
+        $wo = $this->createWorkorder(['approve_at' => '2026-09-01', 'instruction_id' => $instruction->id]);
         $component = $this->createComponent($wo->unit->manual);
         $listComponent = $this->createComponent($wo->unit->manual, ['ipl_num' => '8-20', 'ndt_list' => true, 'cad_list' => true]);
         foreach (['ndt', 'cad'] as $type) {

@@ -440,6 +440,20 @@
                                     <span class="badge text-bg-secondary" @if(isset($feature['roles_setting'])) title="{{ count($allowedRoleIds) }} roles, {{ $records->count() }} individual grants" @endif>{{ $records->count() + count($allowedRoleIds) }}</span>
                                 </div>
 
+                                @if($featureKey === 'ec')
+                                    <form method="POST" action="{{ route('admin.access.ec-menu.update') }}" class="access-role-grants">
+                                        @csrf
+                                        @method('PUT')
+                                        <input type="hidden" name="show" value="0">
+                                        <div class="form-check mb-0">
+                                            <input type="checkbox" class="form-check-input" name="show" value="1"
+                                                   id="show-check-ec-in-menu" @checked($showCheckEcInMenu)>
+                                            <label class="form-check-label" for="show-check-ec-in-menu">Show Check EC in menu</label>
+                                        </div>
+                                        <noscript><button type="submit" class="btn btn-sm btn-primary mt-2">Save</button></noscript>
+                                    </form>
+                                @endif
+
                                 @if(!empty($feature['roles_setting']))
                                     <form method="POST" action="{{ route('admin.access.roles.update', $featureKey) }}"
                                           class="access-role-grants" data-access-roles-form data-no-spinner>
@@ -570,6 +584,8 @@
         document.addEventListener('DOMContentLoaded', () => {
             const buttons = Array.from(document.querySelectorAll('[data-access-feature]'));
             const panels = Array.from(document.querySelectorAll('[data-access-panel]'));
+            const showCheckEc = document.getElementById('show-check-ec-in-menu');
+            showCheckEc?.addEventListener('change', () => showCheckEc.form.requestSubmit());
 
             buttons.forEach((button) => {
                 button.addEventListener('click', () => {

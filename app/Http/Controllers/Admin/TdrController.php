@@ -1764,8 +1764,25 @@ class TdrController extends Controller
         return view('admin.tdrs.show', $viewData);
     }
 
-    public function showFragments($id)
+    public function showFragments(Request $request, $id)
     {
+        if ($request->boolean('std_workflow_papers')) {
+            $current_wo = Workorder::with(['unit.manuals', 'instruction'])->findOrFail($id);
+            abort_unless($request->user()?->can('workorders.view', $current_wo) && $current_wo->usesStdReview(), 403);
+            $this->showCalculation = new \App\Services\WorkorderFormCalculation($current_wo);
+
+            return response()->json([
+                'std' => view('admin.tdrs.partials.std-paper-group', [
+                    'current_wo' => $current_wo,
+                    'stdFormCounts' => $this->stdFormCounts($current_wo),
+                ])->render(),
+                'prl' => view('admin.tdrs.partials.prl-paper-group', [
+                    'current_wo' => $current_wo,
+                    'prlPartsCount' => (int) $this->showCalculation->printedPrlRows()->sum('qty'),
+                ])->render(),
+            ])->header('Cache-Control', 'no-store, private');
+        }
+
         return response()->view('admin.tdrs.partials.show-fragments', $this->getShowData($id, true))
             ->header('Cache-Control', 'no-store, private');
     }
@@ -1830,12 +1847,7 @@ class TdrController extends Controller
             ->whereIn('id', $kitBushingIds)
             ->groupBy(fn (Component $component): string => BushingPrlGrouping::groupKeyForComponent($component, $bushingGroupKeys))
             ->count();
-        $stdFormCounts = $tdrFragment ? [] : [
-            'ndt' => $this->countStdFormQty($current_wo, StdProcess::STD_NDT),
-            'cad' => $this->countStdFormQty($current_wo, StdProcess::STD_CAD),
-            'stress' => $this->countStdFormQty($current_wo, StdProcess::STD_STRESS),
-            'paint' => $this->countPaintStdFormQty($current_wo),
-        ];
+        $stdFormCounts = ! $tdrFragment && $current_wo->usesStdProcesses() ? $this->stdFormCounts($current_wo) : [];
         $spFormColumnsCount = $tdrFragment ? 0 : $this->countSpecProcessFormColumns($current_wo);
         $bushingSpFormColumnsCount = $tdrFragment ? 0 : $this->countBushingSpecProcessColumns($woBushing);
         $rmFormRowsCount = $tdrFragment ? 0 : $this->countRmFormRows($current_wo);
@@ -2634,12 +2646,11 @@ class TdrController extends Controller
     }
     /**
      * Четыре процесса STD List (имена из WorkorderStdListProcessesService) в выборке —
-     * только если воркордер Overhaul (как main / Paint).
+     * если STD включены для Instruction воркордера (как Main / Paint).
      */
     private function applyStdListProcessesVisibilityForWorkorder(Workorder $currentWo, EloquentBuilder $query): void
     {
-        $overhaulId = Instruction::overhaulId();
-        if ($overhaulId !== null && (int) $currentWo->instruction_id === (int) $overhaulId) {
+        if ($currentWo->usesStdProcesses()) {
             return;
         }
 
@@ -2720,6 +2731,16 @@ class TdrController extends Controller
         ));
     }
 
+    private function stdFormCounts(Workorder $workorder): array
+    {
+        return [
+            'ndt' => $this->countStdFormQty($workorder, StdProcess::STD_NDT),
+            'cad' => $this->countStdFormQty($workorder, StdProcess::STD_CAD),
+            'stress' => $this->countStdFormQty($workorder, StdProcess::STD_STRESS),
+            'paint' => $this->countPaintStdFormQty($workorder),
+        ];
+    }
+
     private function countStdFormQty(Workorder $workorder, string $std): int
     {
         return $this->sumStdRowsQty(
@@ -2729,6 +2750,10 @@ class TdrController extends Controller
 
     private function countPaintStdFormQty(Workorder $workorder): int
     {
+        if ($workorder->usesStdReview()) {
+            return $this->countStdFormQty($workorder, StdProcess::STD_PAINT);
+        }
+
         $excludedIplNums = [];
         $missingCode = Code::missing();
         $repairCode = Code::where('name', 'Repair')->first();

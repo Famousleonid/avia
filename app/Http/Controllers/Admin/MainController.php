@@ -150,7 +150,8 @@ class MainController extends Controller
         $tdrs = $workorder->tdrs()
             ->whereHas('component', fn ($query) => $query->whereIn('manual_id', $workorder->usedManualIds()))
             ->with(['component', 'tdrProcesses.processName'])->orderBy('id')->get();
-        $matrix = $matrixBuilder->build($lines, $tdrs);
+        $ecEntries = EcRegisterEntry::query()->visible()->whereBelongsTo($workorder)->get();
+        $matrix = $matrixBuilder->build($lines, $tdrs, $ecEntries);
 
         return response()->json([
             'html' => view('admin.mains.partials.quantum-ro-lines', compact('workorder', 'lines', 'matrix'))->render(),
@@ -291,7 +292,7 @@ class MainController extends Controller
         // Only this WO's UI state is needed before the first paint.
         $woId = (string) $current_workorder->id;
         // Keep the existing tab key so saved choices and QA links still work.
-        $mainTabs = ['overview', 'tasks', 'std', 'parts', 'bushings'];
+        $mainTabs = ['overview', 'tasks', ...($current_workorder->isCompleteUnitScope() ? ['std'] : []), 'parts', 'bushings'];
         if ($user->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader'])) $mainTabs[] = 'ro';
         $settingsKeys = ["activeTab:{$woId}", 'avia_show_all_right', 'notesFormattingOpen'];
         if ($showTasks) $settingsKeys[] = "generalTaskTab:{$woId}";

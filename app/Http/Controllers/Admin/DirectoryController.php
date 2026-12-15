@@ -38,6 +38,9 @@ class DirectoryController extends Controller
         if ($slug === 'document_categories') {
             abort_unless(auth()->user()?->isSystemAdmin(), 403);
         }
+        if ($slug === 'instructions') {
+            abort_unless(auth()->user()?->roleIs('Admin'), 403);
+        }
         $dir = config("directories.$slug");
         abort_if(!$dir, 404, "Directory [$slug] not configured");
 
@@ -301,6 +304,9 @@ class DirectoryController extends Controller
         $validated = $request->validate($rules);
         $data = Arr::only($validated, $fieldKeys);
         $data = $this->normalizeDataForSave($request, $normalizedFields, $data);
+        if ($slug === 'instructions' && ! $request->has('use_std_processes')) {
+            unset($data['use_std_processes']);
+        }
 
         $item->fill($data)->save();
 

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProjectSetting extends Model
 {
+    public const EC_SHOW_CHECK_IN_MENU = 'ec.show_check_in_menu';
     public const PRINT_FORMS_QR_ENABLED = 'print_forms.qr_enabled';
     public const SCAN_FOLDER_SCHEDULE = 'scan_folder.schedule';
     public const MARKETING_WO_ESTIMATE_EMAIL = 'marketing.wo_estimate_email';
@@ -75,6 +76,11 @@ TEMPLATE;
             ['key' => $key],
             ['value' => ['enabled' => $enabled]]
         );
+    }
+
+    public static function showsCheckEcInMenu(): bool
+    {
+        return self::boolean(self::EC_SHOW_CHECK_IN_MENU, true);
     }
 
     public static function valueFor(string $key, array $default = []): array

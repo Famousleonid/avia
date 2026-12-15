@@ -5,12 +5,14 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\EcRegisterEntry;
+use App\Models\ProjectSetting;
 use App\Models\TdrProcess;
 use App\Models\UserUiSetting;
 use App\Models\Workorder;
 use App\Services\EcForm120;
 use App\Services\EcWorkorderFields;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -22,6 +24,7 @@ use Throwable;
 
 class EcRegisterController extends Controller
 {
+    private const APPROVAL_PRESET_SETTING = 'ec.approval_presets';
     private const TEXT_FILTER_COLUMNS = [
         'C' => 'description', 'D' => 'assembly_part_number', 'E' => 'affected_part_number',
         'H' => 'approval_number', 'J' => 'workorder_number', 'K' => 'notes',
@@ -45,10 +48,11 @@ class EcRegisterController extends Controller
     {
         $filters = $this->registerFilters($request);
         $json = $request->expectsJson();
+        $returnPosition = $this->worksheetPosition($request->query('worksheet_position'));
         $preferences = $json ? [] : UserUiSetting::query()->where('user_id', $request->user()->id)
             ->where('scope', UserUiSetting::EC_FILTERS_SCOPE)->whereIn('key', ['correspondence', 'position'])
             ->pluck('value', 'key');
-        if (!$json && !array_intersect_key($filters, EcRegisterEntry::CORRESPONDENCE_FILTERS)) {
+        if (!$json && !$returnPosition && !array_intersect_key($filters, EcRegisterEntry::CORRESPONDENCE_FILTERS)) {
             $saved = $preferences['correspondence'] ?? [];
             if (($saved['received'] ?? false) === true) {
                 $filters['received'] = 1;
@@ -59,7 +63,8 @@ class EcRegisterController extends Controller
         $all = EcRegisterEntry::query()->visible();
         $query = $this->filteredRegister(clone $all, $filters);
         $matching = !$json && $filters ? $query->pluck('id')->flip() : null;
-        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()->inEntryOrder()->get();
+        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()
+            ->inEntryOrder($filters['sort'] ?? null)->get();
         $total = $matching?->count() ?? $entries->count();
         $sampleClasses = $this->sampleClasses($form, $entries);
         if ($json) {
@@ -81,13 +86,119 @@ class EcRegisterController extends Controller
 
         return view('admin.ec.register.index', [
             'filters' => $filters,
-            'position' => $preferences['position'] ?? null,
+            'position' => $returnPosition ?? ($preferences['position'] ?? null),
             'total' => $total,
             'worksheetRows' => $entries->map(fn (EcRegisterEntry $entry) => $entry->worksheetRow(
                 $sampleClasses[$entry->id] ?? [], !$matching || $matching->has($entry->id),
             )),
             'customers' => $customers,
+            'approvalPresets' => $this->approvalPresets(),
         ] + $this->themeSettings($request));
+    }
+
+    public function updateApprovalPresets(Request $request): JsonResponse
+    {
+        if (is_array($request->input('options'))) {
+            $request->merge(['options' => $this->normalizeApprovalChoices($request->input('options'))]);
+        }
+        $data = $request->validate([
+            'revision' => ['required', 'integer', 'min:0'],
+            'options' => ['present', 'array', 'max:30'],
+            'options.*' => ['required', 'array:label,action'],
+            'options.*.label' => ['required', 'string', 'max:100', 'distinct:ignore_case', 'not_regex:/[\r\n]/'],
+            'options.*.action' => ['required', Rule::in(array_keys(EcRegisterEntry::APPROVAL_ACTIONS))],
+        ]);
+        $options = array_values($data['options']);
+
+        return DB::transaction(function () use ($data, $options): JsonResponse {
+            DB::table('project_settings')->insertOrIgnore([
+                'key' => self::APPROVAL_PRESET_SETTING,
+                'value' => json_encode($this->defaultApprovalPresets(), JSON_THROW_ON_ERROR),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $setting = ProjectSetting::query()->where('key', self::APPROVAL_PRESET_SETTING)->lockForUpdate()->firstOrFail();
+            $current = $this->approvalPresets($setting->value);
+            if ((int) $data['revision'] !== $current['revision']) {
+                return response()->json([
+                    'message' => 'The choices changed since you opened this list. Load the saved choices before applying your edits.',
+                    'current' => $current,
+                ], 409);
+            }
+            $setting->value = ['revision' => $current['revision'] + 1, 'options' => $options];
+            $setting->save();
+
+            return response()->json($setting->value);
+        });
+    }
+
+    private function defaultApprovalPresets(): array
+    {
+        return ['revision' => 0, 'options' => EcRegisterEntry::DEFAULT_APPROVAL_CHOICES];
+    }
+
+    private function approvalPresets(?array $presets = null): array
+    {
+        $presets ??= ProjectSetting::valueFor(self::APPROVAL_PRESET_SETTING, $this->defaultApprovalPresets());
+        $presets['options'] = $this->normalizeApprovalChoices($presets['options']);
+
+        return $presets;
+    }
+
+    private function normalizeApprovalChoices(array $options): array
+    {
+        return array_map(static function ($option) {
+            if (is_string($option)) {
+                $label = trim($option);
+                return ['label' => $label, 'action' => EcRegisterEntry::legacyApprovalAction($label) ?? 'text'];
+            }
+            if (is_array($option) && is_string($option['label'] ?? null)) {
+                $option['label'] = trim($option['label']);
+            }
+            return $option;
+        }, $options);
+    }
+
+    private function selectedApprovalChoice(Request $request): ?array
+    {
+        if (!$request->filled('approval_choice')) return null;
+
+        $data = $request->validate([
+            'approval_choice' => 'required|string|max:100',
+            'approval_choices_revision' => 'required|integer|min:0',
+        ]);
+        $presets = $this->approvalPresets();
+        $choice = collect($presets['options'])->firstWhere('label', $data['approval_choice']);
+        if (!$choice || $presets['revision'] !== (int) $data['approval_choices_revision']) {
+            throw ValidationException::withMessages(['approval_choice' => 'The approval choices changed. Reload the worksheet to choose again.']);
+        }
+
+        return $choice;
+    }
+
+    private function worksheetPosition(mixed $value): ?array
+    {
+        if (!is_string($value) || !preg_match('/\A([1-9]\d{0,19}),(\d{1,9}),(\d{1,9}),(-?\d{1,9})\z/', $value, $parts)) {
+            return null;
+        }
+
+        return ['id' => $parts[1], 'top' => (int) $parts[2], 'left' => (int) $parts[3], 'offset' => (int) $parts[4], 'select' => true];
+    }
+
+    private function worksheetReturnUrl(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        parse_str($value, $query);
+        if (!$this->worksheetPosition($query['worksheet_position'] ?? null)) {
+            return null;
+        }
+
+        return route('ec.register.index', $this->registerFilters(new Request($query)) + [
+            'worksheet_position' => $query['worksheet_position'],
+        ]);
     }
 
     private function themeSettings(Request $request): array
@@ -106,8 +217,9 @@ class EcRegisterController extends Controller
 
     public function export(Request $request, EcForm120 $form)
     {
-        $entries = $this->filteredRegister(EcRegisterEntry::query()->visible(), $this->registerFilters($request))
-            ->inEntryOrder()->get();
+        $filters = $this->registerFilters($request);
+        $entries = $this->filteredRegister(EcRegisterEntry::query()->visible(), $filters)
+            ->inEntryOrder($filters['sort'] ?? null)->get();
 
         return response($form->renderRegister($entries, config('archive.ec_form_120_template')), 200, [
             'Content-Type' => 'application/vnd.ms-excel',
@@ -155,6 +267,8 @@ class EcRegisterController extends Controller
 
         $filters = $request->validate([
             'q' => 'nullable|string|max:150',
+            'sort' => 'nullable|in:wo:asc,wo:desc,sec:asc,sec:desc,description:asc,description:desc',
+            'wo_sort' => 'nullable|in:asc,desc',
             'status' => ['nullable', Rule::in(array_keys(EcRegisterEntry::STATUSES))],
             'type' => 'nullable|in:CONC,RDA',
             'applicability' => 'nullable|string|max:150',
@@ -173,6 +287,10 @@ class EcRegisterController extends Controller
         if (!empty($filters['received'])) {
             unset($filters['waiting']);
         }
+        if (!isset($filters['sort']) && isset($filters['wo_sort'])) {
+            $filters['sort'] = 'wo:'.$filters['wo_sort'];
+        }
+        unset($filters['wo_sort']);
 
         return $filters;
     }
@@ -185,6 +303,7 @@ class EcRegisterController extends Controller
                 foreach (['workorder_number', 'approval_number', 'description', 'assembly_part_number', 'affected_part_number'] as $column) {
                     $match->orWhere($column, 'like', $pattern);
                 }
+                $match->orWhere('approval_choice->label', 'like', $pattern);
                 $number = preg_replace('/^WO?\s*(?=\d)/i', '', $search);
                 if ($number !== $search) {
                     $match->orWhere('workorder_number', 'like', $this->searchPattern($number));
@@ -197,7 +316,11 @@ class EcRegisterController extends Controller
                 if ($column === 'J') {
                     $term = preg_replace('/^WO?\s*(?=\d)/i', '', $term);
                 }
-                $query->where(self::TEXT_FILTER_COLUMNS[$column], 'like', $this->searchPattern($term));
+                $pattern = $this->searchPattern($term);
+                $query->where(function ($match) use ($column, $pattern): void {
+                    $match->where(self::TEXT_FILTER_COLUMNS[$column], 'like', $pattern);
+                    if ($column === 'H') $match->orWhere('approval_choice->label', 'like', $pattern);
+                });
             }
         }
         foreach (['status', 'type', 'applicability'] as $column) {
@@ -312,6 +435,7 @@ class EcRegisterController extends Controller
     {
         $inline = $request->boolean('inline');
         $data = $this->validatedEntry($request);
+        $choice = $this->selectedApprovalChoice($request);
         $options = $request->validate([
             'source' => 'nullable|integer|min:1',
             'draft_token' => ['required_if:inline,1', 'nullable', 'regex:/\A[a-f0-9]{32}\z/'],
@@ -319,14 +443,16 @@ class EcRegisterController extends Controller
         $sourceId = $inline ? null : ($options['source'] ?? null);
         $draftToken = $options['draft_token'] ?? null;
         $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
-        $entry = EcRegisterEntry::withFormLineLock(function () use ($request, $data, $sourceId, $draftToken, $inline) {
+        $entry = EcRegisterEntry::withFormLineLock(function () use ($request, $data, $sourceId, $draftToken, $inline, $choice) {
             if ($draftToken) {
                 $request->user()->newQuery()->whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
                 $created = EcRegisterEntry::withTrashed()->visible()->whereHas('events', fn ($events) => $events
                     ->where('user_id', $request->user()->id)->where('action', 'Created')
                     ->where('details->draft_token', $draftToken))->first();
                 if ($created) {
-                    if ($created->trashed() || $created->fill($data)->isDirty()) {
+                    $created->fill($data);
+                    $this->applyApprovalWorkflow($created, $choice);
+                    if ($created->trashed() || $created->isDirty()) {
                         throw ValidationException::withMessages(['description' => 'This row was already saved. Reopen its record before applying further changes.']);
                     }
                     return $created;
@@ -348,10 +474,12 @@ class EcRegisterController extends Controller
                 $data += ['type' => 'CONC', 'status' => 'draft', 'description' => ''];
             }
             $data['form_line'] = EcRegisterEntry::nextFormLine($data['type']);
-            $entry = EcRegisterEntry::query()->create($data + [
+            $entry = new EcRegisterEntry($data + [
                 'workorder_id' => $workorder?->id,
                 'tdr_process_id' => $source?->id,
             ]);
+            $this->applyApprovalWorkflow($entry, $choice);
+            $entry->save();
             $entry->recordEvent('Created', $entry->getAttributes() + ['draft_token' => $draftToken], $request->user());
 
             return $entry;
@@ -367,28 +495,30 @@ class EcRegisterController extends Controller
 
         return view('admin.ec.register.edit', [
             'entry' => $entry,
+            'worksheetUrl' => $this->worksheetReturnUrl($request->query('worksheet_query')),
             'documents' => $entry->workorder ? $entry->documents()->get() : collect(),
-            'history' => $entry->events()->latest('id')->paginate(25, ['*'], 'history'),
+            'history' => $entry->events()
+                ->whereNot(fn ($query) => $query->where('action', 'Updated')
+                    ->whereNull('user_id')->where('actor', 'Form #120 colors import'))
+                ->latest('id')->get(),
         ] + $this->themeSettings($request));
     }
 
     public function update(Request $request, int $entry, EcForm120 $form)
     {
         $inline = $request->boolean('inline');
+        $worksheetUrl = $inline ? null : $this->worksheetReturnUrl($request->input('worksheet_query'));
         $data = $this->validatedEntry($request);
+        $choice = $this->selectedApprovalChoice($request);
+        $request->validate(['clear_approval_rejection' => ['sometimes', 'boolean', 'prohibits:approval_choice']]);
+        $clearRejection = $request->boolean('clear_approval_rejection');
         $version = $request->validate(['version' => 'required|integer|min:1'])['version'];
         $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
-        $entry = DB::transaction(function () use ($request, $entry, $data, $version, $inline) {
+        $entry = DB::transaction(function () use ($request, $entry, $data, $version, $inline, $choice, $clearRejection) {
             $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
             if ($entry->version !== (int) $version) {
                 throw ValidationException::withMessages(['version' => 'This record changed. Reopen it before saving again.']);
             }
-            if ($inline && $entry->status === 'approved') {
-                validator($data + $entry->only(['approval_number', 'issue_date']), [
-                    'approval_number' => 'required', 'issue_date' => 'required',
-                ])->validate();
-            }
-
             $woNumber = $data['workorder_number'] ?? null;
             if (array_key_exists('workorder_number', $data) && ($woNumber !== $entry->workorder_number || (!$entry->workorder_id && $woNumber))) {
                 $workorder = $this->resolveWorkorder($woNumber, $woNumber !== $entry->workorder_number);
@@ -410,6 +540,11 @@ class EcRegisterController extends Controller
                 $entry->issue_date_text = null;
             }
             $entry->fill($data);
+            if ($clearRejection) {
+                $this->clearApprovalRejection($entry);
+            } else {
+                $this->applyApprovalWorkflow($entry, $choice);
+            }
             $changed = $entry->getDirty();
             if ($changed) {
                 $before = array_intersect_key($entry->getRawOriginal(), $changed);
@@ -422,7 +557,106 @@ class EcRegisterController extends Controller
         });
 
         return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
-            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
+            : redirect($worksheetUrl ?? route('ec.register.edit', $entry))->with('ec_notice', 'EC record saved.');
+    }
+
+    private function clearApprovalRejection(EcRegisterEntry $entry): void
+    {
+        $wasRejected = $entry->getRawOriginal('status') === 'rejected';
+        $legacyRejection = EcRegisterEntry::legacyApprovalAction($entry->getRawOriginal('approval_number')) === 'rejected';
+        if (!$wasRejected && !$legacyRejection) {
+            throw ValidationException::withMessages(['clear_approval_rejection' => 'This EC record has no rejection to clear.']);
+        }
+
+        $before = $wasRejected ? $entry->events()->where('action', 'Updated')->where('details->after->status', 'rejected')
+            ->latest('id')->first()?->details['before'] ?? [] : [];
+        $previousStatus = $before['status'] ?? null;
+        $previousChoice = $before['approval_choice'] ?? null;
+        if (is_string($previousChoice)) $previousChoice = json_decode($previousChoice, true);
+
+        if (EcRegisterEntry::legacyApprovalAction($entry->approval_number) === 'rejected') {
+            $entry->approval_number = null;
+        }
+        if (!isset(EcRegisterEntry::STATUSES[$previousStatus]) || $previousStatus === 'rejected' ||
+            ($previousStatus === 'approved' && (!$entry->issue_date || $this->receivedApprovalNumber($entry->approval_number) === ''))) {
+            $previousStatus = $entry->sent_on ? 'sent' : 'draft';
+            $previousChoice = null;
+        }
+        $entry->status = $previousStatus;
+        $entry->approval_choice = $previousChoice;
+    }
+
+    private function applyApprovalWorkflow(EcRegisterEntry $entry, ?array $choice = null): void
+    {
+        $manualStatus = $entry->isDirty('status') && ($entry->exists || $entry->status !== 'draft');
+        $legacyAction = EcRegisterEntry::legacyApprovalAction($entry->approval_number);
+        if ($choice) {
+            $entry->approval_choice = $choice['action'] === 'sent' ? $choice + ['source' => 'manual'] : $choice;
+            if ($choice['action'] !== 'text') {
+                $entry->status = $choice['action'];
+                if ($legacyAction) {
+                    $entry->approval_number = null;
+                }
+            }
+        } elseif ($manualStatus) {
+            $entry->approval_choice = $entry->status === 'sent' ? $this->submittedChoice('manual') : null;
+            if ($legacyAction) {
+                $entry->approval_number = null;
+            }
+        } elseif ($legacyAction === 'sent' && in_array($entry->status, ['draft', 'sent'], true)) {
+            $entry->status = 'sent';
+            if (($entry->approval_choice['action'] ?? null) === 'sent') $entry->approval_choice = null;
+        } elseif ($entry->isDirty('sent_on') && !$entry->sent_on && $entry->status === 'sent' &&
+            !in_array($legacyAction, ['rejected', 'not_required'], true)) {
+            if (!$this->hasManualSubmission($entry)) {
+                $entry->status = 'draft';
+                if (($entry->approval_choice['action'] ?? null) === 'sent') $entry->approval_choice = null;
+            }
+        } elseif ($entry->isDirty('approval_number') && in_array($entry->status, ['draft', 'sent'], true) &&
+            in_array($previousAction = EcRegisterEntry::legacyApprovalAction($entry->getRawOriginal('approval_number')), ['rejected', 'not_required'], true)) {
+            $entry->status = $previousAction;
+            $entry->approval_choice = ['label' => trim($entry->getRawOriginal('approval_number')), 'action' => $previousAction];
+        } elseif ($entry->isDirty(['sent_on', 'issue_date', 'approval_number']) &&
+            !in_array($entry->status, ['approved', 'rejected', 'not_required'], true) &&
+            !in_array($legacyAction, ['rejected', 'not_required'], true)) {
+            if (($entry->status !== 'sent' || $entry->isDirty(['issue_date', 'approval_number'])) &&
+                $this->receivedApprovalNumber($entry->approval_number) !== '' && $entry->issue_date) {
+                $entry->status = 'approved';
+                $entry->approval_choice = null;
+            } elseif ($entry->sent_on && $entry->status !== 'sent') {
+                $entry->status = 'sent';
+                $entry->approval_choice ??= $this->submittedChoice('sent_date');
+            }
+        }
+
+        if ($entry->status === 'approved') {
+            validator(['approval_number' => $this->receivedApprovalNumber($entry->approval_number), 'issue_date' => $entry->issue_date], [
+                'approval_number' => 'required', 'issue_date' => 'required',
+            ])->validate();
+        }
+    }
+
+    private function submittedChoice(string $source): array
+    {
+        $choice = collect($this->approvalPresets()['options'])->firstWhere('action', 'sent')
+            ?? ['label' => 'Submitted', 'action' => 'sent'];
+
+        return $choice + ['source' => $source];
+    }
+
+    private function hasManualSubmission(EcRegisterEntry $entry): bool
+    {
+        $choice = $entry->approval_choice;
+        if (($choice['action'] ?? null) !== 'sent') return false;
+        if (isset($choice['source'])) return $choice['source'] === 'manual';
+
+        // Older choices have no source. A date-driven choice was saved with its Sent Date.
+        $event = $entry->events()->whereRaw("JSON_CONTAINS_PATH(details, 'one', '$.approval_choice', '$.after.approval_choice')")
+            ->whereRaw("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(details, '$.before.status')), '') <> 'rejected'")
+            ->latest('id')->first();
+        $change = $event?->details['after'] ?? $event?->details ?? [];
+
+        return empty($change['sent_on']);
     }
 
     public function destroy(Request $request, int $entry)
@@ -491,18 +725,22 @@ class EcRegisterController extends Controller
                     if ($duplicate) {
                         throw ValidationException::withMessages(['pdf' => 'This PDF is already attached. Enter its number in Approval No. in the worksheet.']);
                     }
-                    $before = $entry->approval_number;
                     $entry->approval_number = $number;
+                    $this->applyApprovalWorkflow($entry);
+                    $changed = $entry->getDirty();
+                    $before = array_intersect_key($entry->getRawOriginal(), $changed);
                     $entry->version++;
                     $entry->save();
                     $entry->recordEvent('Updated', [
-                        'before' => ['approval_number' => $before],
-                        'after' => ['approval_number' => $number],
+                        'before' => $before,
+                        'after' => $changed,
                     ], $request->user());
                     $approval = [
                         'number' => $number,
                         'version' => $entry->version,
                         'filterId' => $entry->worksheetFilterIds(null)['H'],
+                        'status' => $entry->status,
+                        'label' => $entry->approvalLabel(),
                     ];
                 }
                 if ($duplicate) {
@@ -542,7 +780,7 @@ class EcRegisterController extends Controller
     {
         $number = trim((string) $value);
 
-        return in_array(strtolower($number), ['submitted', 'sent', 'denied', 'rejected'], true) ? '' : $number;
+        return EcRegisterEntry::legacyApprovalAction($number) ? '' : $number;
     }
 
     public function categorizeDocument(Request $request, int $entry, int $document)

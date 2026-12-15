@@ -23,6 +23,207 @@ class EcRegisterTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    public function test_approval_presets_are_shared_editable_and_preserve_existing_record_values(): void
+    {
+        $actor = $this->createUserWithRole('Team Leader', ['ec_access' => true]);
+        $other = $this->createUserWithRole('Team Leader', ['ec_access' => true]);
+        $this->actingAs($actor);
+        $record = EcRegisterEntry::create([
+            'description' => 'Existing approval', 'type' => 'CONC', 'approval_number' => 'Denied by customer',
+        ]);
+        $url = route('ec.register.approval-presets.update');
+        \App\Models\ProjectSetting::query()->create([
+            'key' => 'ec.approval_presets', 'value' => ['revision' => 0, 'options' => ['Declined by customer']],
+        ]);
+        $this->get(route('ec.register.index'))->assertOk()->assertViewHas('approvalPresets', [
+            'revision' => 0, 'options' => [['label' => 'Declined by customer', 'action' => 'rejected']],
+        ])->assertSee('Denied by customer');
+        $choices = [['label' => 'Pending operator response', 'action' => 'text'], ['label' => 'Waived', 'action' => 'not_required']];
+        $this->patchJson($url, ['revision' => 0, 'options' => [$choices[0], $choices[1]]])
+            ->assertOk()->assertExactJson(['revision' => 1, 'options' => $choices]);
+
+        $this->flushSession();
+        $this->actingAs($other);
+        $this->get(route('ec.register.index'))->assertOk()->assertSee('Pending operator response');
+        $this->patchJson($url, ['revision' => 0, 'options' => ['Stale edit']])
+            ->assertStatus(409)->assertJsonPath('current.options.0.label', 'Pending operator response');
+        $this->patchJson($url, ['revision' => 1, 'options' => ['Submitted', 'submitted']])
+            ->assertUnprocessable()->assertJsonValidationErrors('options.0.label');
+        $this->patchJson($url, ['revision' => 1, 'options' => []])
+            ->assertOk()->assertExactJson(['revision' => 2, 'options' => []]);
+        $this->assertSame('Denied by customer', $record->fresh()->approval_number);
+
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Team Leader'));
+        $this->patchJson($url, ['revision' => 2, 'options' => ['Unauthorized edit']])->assertForbidden();
+    }
+
+    public function test_worksheet_keeps_reply_number_separate_from_the_decision_and_derives_status_from_dates(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $entry = EcRegisterEntry::create(['description' => 'Concession for a cylinder']);
+        $save = fn (array $fields) => $this->patchJson(route('ec.register.update', $entry),
+            ['inline' => 1, 'version' => $entry->fresh()->version] + $fields);
+        $select = fn (string $label, int $revision = 0) => ['approval_choice' => $label, 'approval_choices_revision' => $revision];
+
+        $save(['sent_on' => '01/Dec/2026'])->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Submitted'));
+        $this->assertSame('sent', $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->approval_number);
+
+        $save(['approval_number' => 'Letter EC-1234'])->assertOk();
+        $this->assertSame('sent', $entry->fresh()->status);
+        $save(['issue_date' => '02/Dec/2026'])->assertOk();
+        $this->assertSame('approved', $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->approval_choice);
+
+        $save($select('Denied by customer') + ['approval_number' => 'Customer letter EC-2345'])
+            ->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Denied by customer') && str_contains($html, 'Customer letter EC-2345'));
+        $this->assertSame('rejected', $entry->fresh()->status);
+        $this->assertSame('Customer letter EC-2345', $entry->fresh()->approval_number);
+        $this->assertSame('Denied by customer', $entry->fresh()->approval_choice['label']);
+        $save(['approval_number' => 'Customer letter EC-2346', 'issue_date' => '03/Dec/2026'])->assertOk();
+        $this->assertSame('rejected', $entry->fresh()->status);
+        $this->assertSame('Customer letter EC-2346', $entry->fresh()->approval_number);
+
+        $renamed = [['label' => 'Customer declined', 'action' => 'rejected'], ['label' => 'Approval waived', 'action' => 'not_required']];
+        $this->patchJson(route('ec.register.approval-presets.update'), ['revision' => 0, 'options' => $renamed])->assertOk();
+        $save($select('Denied by customer'))->assertUnprocessable();
+        $this->assertSame('Denied by customer', $entry->fresh()->approval_choice['label']);
+        $save($select('Customer declined', 1))->assertOk();
+        $this->getJson(route('ec.register.index', ['text' => ['H' => 'Customer declined']]))->assertOk()->assertJsonPath('total', 1);
+        $save($select('Approval waived', 1))->assertOk();
+        $this->assertTrue($entry->fresh()->approvalNotRequired());
+        $this->assertSame('Customer letter EC-2346', $entry->fresh()->approval_number);
+        $this->assertSame('not_required', $entry->fresh()->status);
+    }
+
+    public function test_clearing_sent_date_removes_submitted_and_returns_an_unanswered_record_to_draft(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $entry = EcRegisterEntry::create(['description' => 'Concession awaiting reply', 'approval_number' => 'Letter EC-123']);
+        $save = fn (EcRegisterEntry $record, array $fields) => $this->patchJson(route('ec.register.update', $record),
+            ['inline' => 1, 'version' => $record->fresh()->version] + $fields);
+
+        $save($entry, ['sent_on' => '01/Dec/2026'])->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Submitted'));
+        $save($entry, ['sent_on' => ''])->assertOk()->assertJsonPath('row', fn ($html) => !str_contains($html, 'Submitted'));
+        $this->assertSame('draft', $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->approval_choice);
+        $this->assertNull($entry->fresh()->sent_on);
+        $this->assertSame('Letter EC-123', $entry->fresh()->approval_number);
+
+        $legacy = EcRegisterEntry::create(['description' => 'Imported submission', 'approval_number' => 'Submitted', 'sent_on' => '2026-12-01']);
+        $save($legacy, ['sent_on' => ''])->assertOk();
+        $this->assertSame('Submitted', $legacy->fresh()->approval_number);
+        $this->assertSame('sent', $legacy->fresh()->status);
+
+        foreach (['approved', 'rejected', 'not_required'] as $status) {
+            $closed = EcRegisterEntry::create(['description' => 'Concession decided', 'status' => $status,
+                'sent_on' => '2026-12-01', 'issue_date' => '2026-12-02', 'approval_number' => 'Letter EC-456']);
+            $save($closed, ['sent_on' => ''])->assertOk();
+            $this->assertSame($status, $closed->fresh()->status);
+        }
+    }
+
+    public function test_manual_submitted_survives_a_blank_sent_date_and_both_screens_share_the_date(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $entry = EcRegisterEntry::create(['description' => 'Manual submission']);
+        $save = fn (EcRegisterEntry $record, array $fields) => $this->patchJson(route('ec.register.update', $record),
+            ['inline' => 1, 'version' => $record->fresh()->version] + $fields);
+
+        $save($entry, ['approval_choice' => 'Submitted', 'approval_choices_revision' => 0])->assertOk();
+        $this->assertSame('sent', $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->sent_on);
+        $save($entry, ['sent_on' => '01/Dec/2026'])->assertOk();
+        $edit = route('ec.register.edit', $entry);
+        $this->get($edit)->assertOk()->assertSee('value="01/Dec/2026"', false);
+        $this->patch(route('ec.register.update', $entry), [
+            'version' => $entry->fresh()->version, 'type' => 'CONC', 'description' => $entry->description,
+            'status' => 'sent', 'sent_on' => '03/Dec/2026',
+        ])->assertRedirect($edit);
+        $this->getJson(route('ec.register.index', ['q' => $entry->description]))->assertOk()
+            ->assertJsonPath('rows.CONC', fn ($html) => str_contains($html, '03/Dec/2026'));
+        $save($entry, ['sent_on' => ''])->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Submitted'));
+        $this->assertSame('sent', $entry->fresh()->status);
+        $this->assertNull($entry->fresh()->sent_on);
+
+        $typed = EcRegisterEntry::create(['description' => 'Typed submission']);
+        $save($typed, ['approval_number' => 'Submitted'])->assertOk();
+        $this->assertSame('sent', $typed->fresh()->status);
+        $this->assertSame('Submitted', $typed->fresh()->approval_number);
+        $this->assertNull($typed->fresh()->sent_on);
+
+        $previous = EcRegisterEntry::create(['description' => 'Earlier automatic submission', 'status' => 'sent',
+            'sent_on' => '2026-12-01', 'approval_choice' => ['label' => 'Submitted', 'action' => 'sent']]);
+        $previous->recordEvent('Updated', ['after' => $previous->only(['approval_choice', 'sent_on', 'status'])]);
+        $save($previous, ['sent_on' => ''])->assertOk();
+        $this->assertSame('draft', $previous->fresh()->status);
+        $this->assertNull($previous->fresh()->approval_choice);
+    }
+
+    public function test_clearing_a_selected_rejection_restores_the_previous_status_and_preserves_correspondence(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $save = fn (EcRegisterEntry $entry, array $fields) => $this->patchJson(route('ec.register.update', $entry),
+            ['inline' => 1, 'version' => $entry->fresh()->version] + $fields);
+        $select = fn (string $label) => ['approval_choice' => $label, 'approval_choices_revision' => 0];
+        $clear = ['clear_approval_rejection' => true];
+
+        $sent = EcRegisterEntry::create(['description' => 'Sent concession']);
+        $save($sent, ['sent_on' => '01/Dec/2026'])->assertOk();
+        $save($sent, $select('Denied') + ['approval_number' => 'Letter EC-123', 'issue_date' => '02/Dec/2026'])->assertOk();
+        $save($sent, $select('Denied by customer'))->assertOk();
+        $save($sent, $clear)->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Submitted') && !str_contains($html, 'Denied'));
+        $this->assertSame('sent', $sent->fresh()->status);
+        $this->assertSame('Submitted', $sent->fresh()->approval_choice['label']);
+        $this->assertSame('Letter EC-123', $sent->fresh()->approval_number);
+        $this->assertSame('2026-12-01', $sent->fresh()->sent_on->toDateString());
+        $this->assertSame('2026-12-02', $sent->fresh()->issue_date->toDateString());
+        $save($sent, $clear)->assertUnprocessable();
+
+        $draft = EcRegisterEntry::create(['description' => 'Draft concession']);
+        $save($draft, $select('Denied') + ['approval_number' => 'Wrong line'])->assertOk();
+        $save($draft, $clear + ['approval_number' => ''])->assertOk();
+        $this->assertSame('draft', $draft->fresh()->status);
+        $this->assertNull($draft->fresh()->approval_number);
+        $this->assertNull($draft->fresh()->approval_choice);
+
+        $legacy = EcRegisterEntry::create(['description' => 'Legacy refusal', 'status' => 'rejected',
+            'approval_number' => 'Denied', 'sent_on' => '2026-12-01']);
+        $save($legacy, $clear)->assertOk();
+        $this->assertSame('sent', $legacy->fresh()->status);
+        $this->assertNull($legacy->fresh()->approval_number);
+    }
+
+    public function test_record_activity_starts_with_two_events_and_keeps_the_earlier_history_available(): void
+    {
+        $user = $this->createUserWithRole('Team Leader', ['ec_access' => true]);
+        $this->actingAs($user);
+        $entry = EcRegisterEntry::create(['description' => 'EC activity']);
+        for ($event = 1; $event <= 27; $event++) {
+            $entry->recordEvent('Activity '.$event, ['notes' => 'Change '.$event], $user);
+        }
+        $entry->recordEvent('Updated', ['notes' => 'Color import trace'], null, 'Form #120 colors import');
+
+        $response = $this->get(route('ec.register.edit', $entry))->assertOk()->assertDontSee('Color import trace');
+        $document = new \DOMDocument();
+        $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($document);
+        $recent = '//section[h2="Activity"]/ol/li';
+        $older = '//details[@class="ec-history-more"]';
+
+        $this->assertSame(2, $xpath->query($recent)->length);
+        $this->assertSame('Activity 27', $xpath->evaluate('string(('.$recent.')[1]//strong)'));
+        $this->assertSame('Activity 26', $xpath->evaluate('string(('.$recent.')[2]//strong)'));
+        $this->assertSame(1, $xpath->query($older.'[not(@open)]')->length);
+        $this->assertSame(25, $xpath->query($older.'/ol/li')->length);
+        $this->assertSame('Activity 1', $xpath->evaluate('string('.$older.'/ol/li[last()]//strong)'));
+
+        $new = EcRegisterEntry::create(['description' => 'New EC record']);
+        $new->recordEvent('Created', [], $user);
+        $this->get(route('ec.register.edit', $new))->assertOk()->assertDontSee('Show all activity');
+    }
+
     public function test_machining_ec_lifecycle_is_shared_per_workorder_and_retains_its_documents(): void
     {
         Storage::fake('private');

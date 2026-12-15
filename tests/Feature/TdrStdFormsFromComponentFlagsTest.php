@@ -23,7 +23,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
     public function test_ordered_assy_members_are_shown_crossed_out_with_assy_number(): void
     {
         $admin = $this->createUserWithRole('Admin');
-        $wo = $this->createWorkorder(['user_id' => $admin->id, 'scope_type' => 'full_unit']);
+        $wo = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'user_id' => $admin->id, 'scope_type' => 'full_unit',
+        ]);
         $manual = $wo->unit->manuals;
         $head = $this->createComponent($manual, ['ipl_num' => '1-10', 'part_number' => '170-70300-405']);
         $part = $this->createComponent($manual, ['ipl_num' => '1-65', 'part_number' => '170-70304-001', 'units_assy' => 4, 'ndt_list' => true]);
@@ -127,7 +130,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
     {
         $admin = $this->createUserWithRole('Admin');
         $this->actingAs($admin);
-        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $wo = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'user_id' => $admin->id,
+        ]);
         $part = Component::create(['manual_id' => $wo->unit->manual_id, 'ipl_num' => '1-10',
             'part_number' => 'PARTIAL-PAINT', 'name' => 'Partial paint part', 'units_assy' => 3,
             'paint_list' => true]);
@@ -952,7 +958,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
             'unit_id' => $unit->id,
-            'instruction_id' => $this->createInstruction()->id,
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'user_id' => $admin->id,
         ]);
 
@@ -1015,6 +1021,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id, 'name' => null]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
             'description' => 'MLG Shock Strut',
@@ -1044,6 +1051,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => '32-11-15RM']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1069,6 +1077,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => 'NDT-ROWS']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1108,6 +1117,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => 'NDT-LAYOUT']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1149,6 +1159,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1653,6 +1664,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $sourceManual = $this->createManual(['number' => 'SRC-CAD']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1703,6 +1715,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => 'CAD-LAYOUT']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1749,6 +1762,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => 'PAINT-PAGES']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -1847,6 +1861,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $sourceManual = $this->createManual(['number' => 'SRC-STRESS']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -2177,6 +2192,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual(['number' => 'PAINT-MERGE']);
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -2349,7 +2365,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $admin = $this->createUserWithRole('Admin');
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id, 'eff_code' => null]);
-        $wo = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $admin->id]);
+        $wo = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'unit_id' => $unit->id, 'user_id' => $admin->id,
+        ]);
         $parts = [];
         foreach ([['3-90', '49101-5', 'ABCDEFGH'], ['3-90A', '49101-11', null]] as [$ipl, $pn, $eff]) {
             $part = Component::create(['manual_id' => $manual->id, 'ipl_num' => $ipl, 'part_number' => $pn,
@@ -2386,6 +2405,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -2426,7 +2446,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         ProjectSetting::setBoolean(ProjectSetting::PRINT_FORMS_QR_ENABLED, true);
 
         $admin = $this->createUserWithRole('Admin');
-        $workorder = $this->createWorkorder(['user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'user_id' => $admin->id,
+        ]);
 
         foreach ([
             route('tdrs.stressStd', $workorder->id),
@@ -2524,7 +2547,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         ProjectSetting::setBoolean(ProjectSetting::PRINT_FORMS_QR_ENABLED, true);
 
         $admin = $this->createUserWithRole('Admin');
-        $workorder = $this->createWorkorder(['user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'user_id' => $admin->id,
+        ]);
 
         foreach ([
             route('tdrs.ndtStd', $workorder->id),
@@ -2565,7 +2591,10 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
     public function test_paint_std_form_prints_saved_process_text_and_numeric_values(): void
     {
         $admin = $this->createUserWithRole('Admin');
-        $workorder = $this->createWorkorder(['user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
+            'user_id' => $admin->id,
+        ]);
         $manualId = $workorder->unit->manual_id;
         $values = ["MIL-PRF-85285, Class H\nApply finish", '1'];
         foreach ($values as $index => $value) {
@@ -2594,6 +2623,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -2622,6 +2652,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);
@@ -2668,6 +2699,7 @@ class TdrStdFormsFromComponentFlagsTest extends TestCase
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
         $workorder = $this->createWorkorder([
+            'instruction_id' => $this->createInstruction(['use_std_processes' => true])->id,
             'unit_id' => $unit->id,
             'user_id' => $admin->id,
         ]);

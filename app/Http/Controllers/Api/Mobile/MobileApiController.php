@@ -197,8 +197,11 @@ class MobileApiController extends Controller
             ->groupBy(fn (Component $c) => $c->manual_id . '|' . $this->mobileLogCardGroupKey((string) $c->ipl_num));
 
         $rows = app(\App\Services\ManualLogCardOrder::class)->displayRows($rows, $workorder);
+        $assemblyChoices = app(LogCardAssemblyIdentity::class)->assemblyChoicesByComponent(
+            ManualPartGroup::with('options.coverages')->whereIn('manual_id', $manualIds)->get(), $components, $workorder
+        );
         $payloadRows = collect($rows)->map(function ($row, $index) use (
-            $components, $tdrByComponent, $missingCode, $orderNew, $groupComponents, $resolver, $workorder, $primaryManualId
+            $components, $tdrByComponent, $missingCode, $orderNew, $groupComponents, $resolver, $workorder, $primaryManualId, $assemblyChoices
         ) {
             if (! is_array($row)) {
                 return null;
@@ -252,6 +255,9 @@ class MobileApiController extends Controller
                 'reason' => (string) ($row['reason'] ?? ''),
                 'new_serial_number' => (string) ($row['new_serial_number'] ?? ''),
                 'component_assembly_id' => (int) ($row['component_assembly_id'] ?? 0) ?: null,
+                'assy_option_id' => (int) ($row['assy_option_id'] ?? 0) ?: null,
+                'assy_selection_explicit' => (string) ($row['assy_selection_explicit'] ?? '0') === '1',
+                'assembly_choices' => $assemblyChoices[(int) ($component?->id ?? 0)] ?? [],
                 'assy_part_number' => (string) ($row['assy_part_number'] ?? ''),
                 'assy_ipl_num' => (string) ($row['assy_ipl_num'] ?? ''),
                 'units_assy' => (string) ($row['units_assy'] ?? ''),
@@ -444,6 +450,55 @@ class MobileApiController extends Controller
         ]);
     }
 
+    public function logCardDraft(Request $request, int $workorderId): JsonResponse
+    {
+        $workorder = $this->findWorkorder($workorderId);
+        $setting = \App\Models\UserUiSetting::query()
+            ->where('user_id', $request->user()->id)->where('scope', 'mobile.log-card.draft')
+            ->where('key', 'wo:'.$workorder->id)->first();
+
+        return $this->ok(['draft' => $setting?->value]);
+    }
+
+    public function saveLogCardDraft(Request $request, int $workorderId): JsonResponse
+    {
+        $workorder = $this->findWorkorder($workorderId);
+        $data = $request->validate([
+            'value' => ['present', 'nullable', 'array'],
+            'value.version' => [\Illuminate\Validation\Rule::requiredIf($request->input('value') !== null), 'integer', 'in:1'],
+            'value.rows' => ['array', 'max:500'],
+        ]);
+        $data['value'] = $data['value'] ?? null;
+        abort_if($data['value'] !== null && ! array_key_exists('rows', $data['value']), 422, 'Draft rows are required.');
+        abort_if(strlen(json_encode($data['value'])) > 200000, 422, 'Draft is too large.');
+        $key = ['user_id' => $request->user()->id, 'scope' => 'mobile.log-card.draft', 'key' => 'wo:'.$workorder->id];
+        if ($data['value'] === null) {
+            \App\Models\UserUiSetting::query()->where($key)->delete();
+        } else {
+            \App\Models\UserUiSetting::updateOrCreate($key, ['value' => $data['value']]);
+        }
+
+        return $this->ok(['draft' => $data['value']]);
+    }
+
+    public function logCardPhoto(Request $request, int $workorderId): JsonResponse
+    {
+        $workorder = $this->findWorkorder($workorderId);
+        $access = app(LogCardTdrAccessService::class)->forWorkorder($workorder, $request->user());
+        abort_if($access['read_only'] ?? false, 423, $access['message'] ?? 'Log Card editing is locked.');
+        $data = $request->validate(['upload_id' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D']]);
+        $uploadKey = empty($data['upload_id']) ? null : hash('sha256', 'log-card|'.$request->user()->id.'|'.($request->input('row_index') ?? '').'|'.$data['upload_id']);
+        $response = app(\App\Http\Controllers\Mobile\MobileLogCardController::class)->storePhoto($request, $workorder, $uploadKey);
+        $payload = $response->getData(true);
+        // Native clients fetch media with bearer auth rather than a web session.
+        $payload['photos'] = $this->mediaPayloads($workorder->getMedia('logs'));
+        if (! empty($payload['photo']['id'])) {
+            $payload['photo'] = $this->mediaPayload($workorder->getMedia('logs')->firstWhere('id', $payload['photo']['id']));
+        }
+
+        return $this->ok($payload);
+    }
+
     /** Creates the card through the desktop store() so normalization and
      *  activity logging stay identical. */
     public function storeLogCard(Request $request, int $workorderId): JsonResponse
@@ -596,9 +651,11 @@ class MobileApiController extends Controller
 
         $data = $request->validate([
             'component_assembly_id' => ['nullable', 'integer', 'exists:component_assemblies,id'],
+            'assy_selection_explicit' => ['nullable', 'boolean'],
+            'assy_option_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        return DB::transaction(function () use ($logCard, $row, $data) {
+        return DB::transaction(function () use ($logCard, $row, $data, $workorder) {
             $logCard = LogCard::query()->lockForUpdate()->findOrFail($logCard->id);
             $rows = $this->decodeMobileLogCardRows($logCard);
             abort_unless(
@@ -618,7 +675,24 @@ class MobileApiController extends Controller
             }
 
             $beforeRow = $rows[$row];
-            $this->applyMobileLogCardAssembly($rows[$row], $component, $assembly);
+            if (! empty($data['assy_selection_explicit'])) {
+                $choices = app(LogCardAssemblyIdentity::class)->assemblyChoicesByComponent(
+                    ManualPartGroup::with('options.coverages')->where('manual_id', $component->manual_id)->get(),
+                    collect([$component]), $workorder
+                );
+                $optionId = (int) ($data['assy_option_id'] ?? 0);
+                $choice = collect($choices[(int) $component->id] ?? [])->firstWhere('option_id', $optionId);
+                abort_if($optionId && ! $choice, 422, 'Assembly does not belong to this component.');
+                $input = array_merge($rows[$row], [
+                    'assy_selection_explicit' => '1', 'assy_option_id' => $optionId ?: null,
+                    'manual_part_group_choice' => 'component', 'manual_part_group_id' => $choice['group_id'] ?? null,
+                    'manual_part_group_option_id' => null, 'component_assembly_id' => null,
+                ]);
+                $rows[$row] = collect($this->buildMobileLogCardRows([$input], $workorder, $logCard))
+                    ->first(fn ($value) => ! empty($value['component_id']));
+            } else {
+                $this->applyMobileLogCardAssembly($rows[$row], $component, $assembly);
+            }
             if ($beforeRow !== $rows[$row]) {
                 $logCard->component_data = json_encode(array_values($rows), JSON_UNESCAPED_UNICODE);
                 $logCard->save();
@@ -806,6 +880,11 @@ class MobileApiController extends Controller
             }
 
             $identity = app(LogCardAssemblyIdentity::class);
+            if (! $logCard && (int) $component->units_assy > 1) {
+                $unitIndex = (int) ($inputRow['unit_index'] ?? 0);
+                abort_unless($unitIndex >= 1 && $unitIndex <= (int) $component->units_assy,
+                    422, 'Select the individual unit for part '.$component->part_number.'.');
+            }
             $choices = $explicitChoices[(int) $component->id] ?? [];
             abort_if(!$identity->isExplicitNoAssembly($inputRow) && $identity->needsAssemblyChoice($inputRow) && count($choices) > 1,
                 422, 'Select an ASSY for part '.$component->part_number.'.');
@@ -1343,13 +1422,21 @@ class MobileApiController extends Controller
             'label' => ['nullable', 'string', 'max:40'],
             'photos' => ['required', 'array', 'min:1'],
             'photos.*' => ['file', 'image', 'max:102400'],
+            'upload_id' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D'],
         ]);
 
         $category = $data['category'] ?? 'photos';
-        $photos = app(MobileLandscapePhotoProcessor::class)
-            ->prepareMany($request->file('photos', []), 'photos');
-        foreach ($photos as $photo) {
-            app(WorkorderPhotoStorageService::class)->store($workorder, $photo, $category);
+        $uploadKey = empty($data['upload_id']) ? null : hash('sha256', 'workorder|'.$request->user()->id.'|'.$data['upload_id']);
+        abort_if($uploadKey !== null && count($data['photos']) !== 1, 422, 'A retry must contain one photo.');
+        $processor = app(MobileLandscapePhotoProcessor::class);
+        $originals = $request->file('photos', []);
+        $photos = $processor->prepareMany($originals, 'photos');
+        foreach ($photos as $index => $photo) {
+            try {
+                app(WorkorderPhotoStorageService::class)->store($workorder, $photo, $category, [], $uploadKey);
+            } finally {
+                $processor->discardTemporaryFile($originals[$index], $photo);
+            }
         }
 
         $workorder->load('media');
@@ -1377,6 +1464,7 @@ class MobileApiController extends Controller
     public function draftOptions(Request $request): JsonResponse
     {
         abort_unless($request->user()?->roleIs(['Shipping', 'Manager', 'Admin']), 403);
+        $this->forbidReviewGlobalChanges($request);
 
         return $this->ok([
             'draft_number' => Workorder::nextDraftNumber(),
@@ -1400,6 +1488,7 @@ class MobileApiController extends Controller
     public function storeDraft(Request $request): JsonResponse
     {
         abort_unless($request->user()?->roleIs(['Shipping', 'Manager', 'Admin']), 403);
+        $this->forbidReviewGlobalChanges($request);
 
         $data = $request->validate([
             'unit_id' => ['required', 'integer', 'exists:units,id'],
@@ -1460,6 +1549,7 @@ class MobileApiController extends Controller
     public function storeDraftUnit(Request $request): JsonResponse
     {
         abort_unless($request->user()?->roleIs(['Shipping', 'Manager', 'Admin']), 403);
+        $this->forbidReviewGlobalChanges($request);
 
         $data = $request->validate([
             'part_number' => ['required', 'string', 'max:255'],
@@ -1702,6 +1792,7 @@ class MobileApiController extends Controller
     public function storeComponent(Request $request, int $workorderId): JsonResponse
     {
         $workorder = $this->findWorkorder($workorderId, ['unit']);
+        $this->forbidReviewGlobalChanges($request);
         $manualId = $workorder->unit?->manual_id;
         if (! $manualId) {
             return $this->fail('Manual not found for selected workorder.', 422);
@@ -1745,6 +1836,7 @@ class MobileApiController extends Controller
     public function updateComponent(Request $request, Component $component): JsonResponse
     {
         abort_unless($this->reviewAccess()->canAccessComponent($request->user(), $component), 404);
+        $this->forbidReviewGlobalChanges($request);
 
         $data = $request->validate([
             'name' => ['nullable', 'string', 'max:255'],
@@ -1775,6 +1867,7 @@ class MobileApiController extends Controller
     public function storeComponentPhoto(Request $request, Component $component): JsonResponse
     {
         abort_unless($this->reviewAccess()->canAccessComponent($request->user(), $component), 404);
+        $this->forbidReviewGlobalChanges($request);
 
         $request->validate([
             'photo' => ['required', 'image', 'max:102400'],
@@ -1945,6 +2038,7 @@ class MobileApiController extends Controller
 
     public function updateMaterial(Request $request, Material $material): JsonResponse
     {
+        $this->forbidReviewGlobalChanges($request);
         $data = $request->validate([
             'description' => ['nullable', 'string', 'max:5000'],
         ]);
@@ -1959,7 +2053,7 @@ class MobileApiController extends Controller
     {
         abort_unless($request->user()?->roleIs(['Paint', 'Admin', 'Manager']), 403);
 
-        $workorders = Workorder::query()
+        $workordersQuery = Workorder::query()
             ->whereNotNull('approve_at')
             ->whereNull('done_at')
             ->where('is_draft', 0)
@@ -1975,15 +2069,18 @@ class MobileApiController extends Controller
             ])
             ->orderByRaw('CASE WHEN paint_queue_order IS NULL THEN 1 ELSE 0 END ASC')
             ->orderBy('paint_queue_order', 'asc')
-            ->orderBy('number', 'asc')
-            ->get();
+            ->orderBy('number', 'asc');
+
+        $workorders = $this->reviewAccess()->applyWorkorderScope($workordersQuery, $request->user())->get();
 
         $rows = app(PaintIndexRowsBuilder::class)->build($workorders);
-        $lostParts = Paint::query()
+        $lostPartsQuery = Paint::query()
             ->with(['user:id,name,selection_name_order', 'media'])
-            ->latest()
-            ->limit(100)
-            ->get();
+            ->latest();
+        if ($this->reviewAccess()->isReviewUser($request->user())) {
+            $lostPartsQuery->where('user_id', $request->user()->id);
+        }
+        $lostParts = $lostPartsQuery->limit(100)->get();
         $activeTab = $request->query('tab', 'wo') === 'lost' ? 'lost' : 'wo';
 
         return $this->ok([
@@ -2036,6 +2133,7 @@ class MobileApiController extends Controller
     {
         $user = $request->user();
         abort_unless($user?->roleIs(['Paint', 'Admin', 'Manager']), 403);
+        abort_unless($this->reviewAccess()->canAccessPaint($user, $paint), 404);
 
         $mediaIds = $paint->media()->pluck('id')->map(static fn ($id) => (int) $id)->values()->all();
         activity('paint_lost_delete')
@@ -2076,6 +2174,7 @@ class MobileApiController extends Controller
         }
 
         $recipient = User::query()->findOrFail((int) $data['user_id']);
+        abort_unless($this->reviewAccess()->canMessageUser($user, $recipient), 403);
         $prefs = $recipient->notification_prefs ?? [];
         $mutedUsers = $prefs['muted_users'] ?? [];
         if (in_array((int) $user->id, $mutedUsers, true)) {
@@ -2101,7 +2200,7 @@ class MobileApiController extends Controller
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
         $onlyMyWo = $request->boolean('my_wo');
-        $workorders = $this->mobileMachiningWorkordersQuery()->get();
+        $workorders = $this->reviewAccess()->applyWorkorderScope($this->mobileMachiningWorkordersQuery(), $user)->get();
         $rows = $this->buildMobileMachiningFilteredRows($workorders, $user, $onlyMyWo)
             ->filter(static fn (object $row) => ! self::mobileMachiningDatePresent($row->date_finish ?? null))
             ->values();
@@ -2132,6 +2231,7 @@ class MobileApiController extends Controller
                 'customer:id,name',
             ], $this->mobileMachiningRelations()))
             ->findOrFail($workorderId);
+        abort_unless($this->reviewAccess()->canAccessWorkorder($user, $workorder), 404);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
 
         $ctx = $this->mobileMachiningWorkorderContextCore($workorder, $user, $request->boolean('my_wo'));
@@ -2180,6 +2280,7 @@ class MobileApiController extends Controller
     {
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
+        abort_unless($this->reviewAccess()->canAccessMachiningStep($user, $machiningWorkStep), 404);
         abort_unless((int) ($machiningWorkStep->machinist_user_id ?? 0) === (int) $user->id && (int) $user->id > 0, 403);
 
         $response = app(AdminMachiningController::class)->updateMachiningWorkStep($request, $machiningWorkStep);
@@ -2207,7 +2308,7 @@ class MobileApiController extends Controller
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
-        $workorder = Workorder::query()->findOrFail($workorderId);
+        $workorder = $this->findWorkorder($workorderId);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
@@ -2233,7 +2334,7 @@ class MobileApiController extends Controller
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
-        $workorder = Workorder::query()->findOrFail($workorderId);
+        $workorder = $this->findWorkorder($workorderId);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
@@ -2253,7 +2354,7 @@ class MobileApiController extends Controller
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
-        $workorder = Workorder::query()->findOrFail($workorderId);
+        $workorder = $this->findWorkorder($workorderId);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
@@ -2301,7 +2402,7 @@ class MobileApiController extends Controller
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
-        $workorder = Workorder::query()->findOrFail($workorderId);
+        $workorder = $this->findWorkorder($workorderId);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
@@ -2320,7 +2421,7 @@ class MobileApiController extends Controller
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
-        $workorder = Workorder::query()->findOrFail($workorderId);
+        $workorder = $this->findWorkorder($workorderId);
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
@@ -2359,11 +2460,25 @@ class MobileApiController extends Controller
             $path = public_path('img/noimage.png');
         }
 
-        return response()->file($path);
+        $response = response()->file($path);
+        if ($media->model_type === (new Workorder())->getMorphClass()
+            && str_starts_with((string) $media->mime_type, 'image/')) {
+            $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
+            $response->headers->remove('Last-Modified');
+            $response->headers->remove('ETag');
+        }
+
+        return $response;
     }
 
     protected function canAccessMedia(Request $request, Media $media): bool
     {
+        if ($media->model_type === (new Paint())->getMorphClass() && $this->reviewAccess()->isReviewUser($request->user())) {
+            $paint = Paint::find($media->model_id);
+
+            return $paint !== null && $request->user()->roleIs(['Paint', 'Admin', 'Manager'])
+                && $this->reviewAccess()->canAccessPaint($request->user(), $paint);
+        }
         if ($media->model_type === (new Workorder())->getMorphClass()) {
             $workorder = Workorder::withDrafts()->find($media->model_id);
 
@@ -2529,7 +2644,7 @@ class MobileApiController extends Controller
             'capabilities' => [
                 'can_update_storage' => $user->roleIs(['Shipping', 'Manager', 'Admin']),
                 'can_update_arrival_box' => $user->roleIs(['Shipping', 'Manager', 'Admin']),
-                'can_create_draft' => $user->roleIs(['Shipping', 'Manager', 'Admin']),
+                'can_create_draft' => $this->canCreateDraft($user),
                 'can_use_paint' => $user->roleIs(['Paint', 'Admin', 'Manager']),
                 'can_use_machining' => $user->roleIs(['Machining', 'Admin', 'Manager']),
                 'can_edit_restricted_task_finish' => $user->hasAnyRole('Admin|Manager'),
@@ -2798,6 +2913,17 @@ class MobileApiController extends Controller
         return app(MobileReviewAccess::class);
     }
 
+    protected function canCreateDraft(User $user): bool
+    {
+        return $user->roleIs(['Shipping', 'Manager', 'Admin']) && ! $this->reviewAccess()->isReviewUser($user);
+    }
+
+    protected function forbidReviewGlobalChanges(Request $request): void
+    {
+        abort_if($this->reviewAccess()->isReviewUser($request->user()), 403,
+            'Review accounts can change only their configured work orders, not create orders or change shared catalogs.');
+    }
+
     protected function mainPayload(Main $main): array
     {
         return [
@@ -2955,11 +3081,11 @@ class MobileApiController extends Controller
             ],
             'materials' => [
                 'enabled' => ! $user->roleIs('Shipping'),
-                'editable_fields' => ['description'],
+                'editable_fields' => $this->reviewAccess()->isReviewUser($user) ? [] : ['description'],
                 'search_min_length' => 2,
             ],
             'draft_create' => [
-                'enabled' => $user->roleIs(['Shipping', 'Manager', 'Admin']),
+                'enabled' => $this->canCreateDraft($user),
                 'box_statuses' => [
                     ['key' => 'ok', 'label' => 'OK'],
                     ['key' => 'easy', 'label' => 'Easy repair'],
@@ -3038,7 +3164,7 @@ class MobileApiController extends Controller
             $topMenu[] = ['key' => 'material', 'label' => 'Material', 'screen' => 'materials'];
             $topMenu[] = ['key' => 'profile', 'label' => 'Profile', 'screen' => 'profile'];
         }
-        if ($user->roleIs(['Shipping', 'Manager', 'Admin'])) {
+        if ($this->canCreateDraft($user)) {
             $topMenu[] = ['key' => 'create_draft', 'label' => 'Create Draft', 'screen' => 'draft_create'];
         }
         $topMenu[] = ['key' => 'logout', 'label' => 'Logout', 'action' => 'logout'];
@@ -3051,7 +3177,7 @@ class MobileApiController extends Controller
         $sections = [
             ['key' => 'workorders', 'enabled' => true],
             ['key' => 'materials', 'enabled' => ! $user->roleIs('Shipping')],
-            ['key' => 'draft_create', 'enabled' => $user->roleIs(['Shipping', 'Manager', 'Admin'])],
+            ['key' => 'draft_create', 'enabled' => $this->canCreateDraft($user)],
             ['key' => 'paint', 'enabled' => $user->roleIs(['Paint', 'Admin', 'Manager'])],
             ['key' => 'machining', 'enabled' => $user->roleIs(['Machining', 'Admin', 'Manager'])],
             ['key' => 'profile', 'enabled' => ! $user->roleIs('Shipping') || $user->roleIs(['Paint', 'Machining'])],

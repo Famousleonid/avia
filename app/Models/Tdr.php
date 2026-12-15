@@ -43,6 +43,7 @@ class Tdr extends Model
         'workorder_id',
         'component_id',
         'order_component_id',
+        'manual_service_bulletin_id',
         'order_component_assembly_id',
         'serial_number',
         'assy_serial_number',
@@ -305,6 +306,11 @@ class Tdr extends Model
     public function orderComponent()
     {
         return $this->belongsTo(Component::class, 'order_component_id');
+    }
+
+    public function reviewServiceBulletin()
+    {
+        return $this->belongsTo(ManualServiceBulletin::class, 'manual_service_bulletin_id');
     }
 
     public function orderComponentAssembly()

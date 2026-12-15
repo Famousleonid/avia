@@ -118,7 +118,9 @@ class WorkorderStatus
                 ->map(fn (Collection $rows) => $std->preferredLegacyRow($rows)));
         }
         // An assigned list or a promised date alone does not record any work.
-        $trackedStd = $stdLists->filter(fn ($row) => !$row->ignore_row && ($row->date_start || $row->date_finish));
+        $trackedStd = $workorder->isCompleteUnitScope()
+            ? $stdLists->filter(fn ($row) => !$row->ignore_row && ($row->date_start || $row->date_finish))
+            : collect();
         $trackedBushings = $bushings->filter(fn ($row) => $this->included($row->process?->process_name));
         $remainingParts = $partCounts->sum('remaining') + $trackedStd->whereNull('date_finish')->count();
         $remainingBushings = $trackedBushings->filter(fn ($row) => !$row->batch->date_finish)->count();

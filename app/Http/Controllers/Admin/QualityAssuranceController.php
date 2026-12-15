@@ -1194,7 +1194,7 @@ class QualityAssuranceController extends Controller
         $processCounts = $qaRow['processes']['counts'] ?? [];
         $submittedRows = collect($qaRow['submitted_inspections']['pending'] ?? []);
         $stdProcessRows = collect($this->buildStdProcessPayload($workorder));
-        $requiresStdProcesses = $this->isOverhaulWorkorder($workorder);
+        $requiresStdProcesses = $this->requiresStdProcesses($workorder);
 
         return [
             [
@@ -1399,7 +1399,7 @@ class QualityAssuranceController extends Controller
 
     private function buildStdProcessPayload(Workorder $workorder): array
     {
-        if (! $this->isOverhaulWorkorder($workorder)) {
+        if (! $this->requiresStdProcesses($workorder)) {
             return [];
         }
 
@@ -1429,9 +1429,9 @@ class QualityAssuranceController extends Controller
         })->values()->all();
     }
 
-    private function isOverhaulWorkorder(Workorder $workorder): bool
+    private function requiresStdProcesses(Workorder $workorder): bool
     {
-        return strcasecmp((string) ($workorder->instruction?->name ?? ''), 'Overhaul') === 0;
+        return $workorder->isCompleteUnitScope() && $workorder->isOverhaul();
     }
 
     private function mainTaskTargetUrl(?Workorder $workorder, array $target, string $field): string

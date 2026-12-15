@@ -937,7 +937,7 @@ class PartGroupsTest extends TestCase
             StdProcess::STD_STRESS => 'stress_relief_list',
             StdProcess::STD_PAINT => 'paint_list',
         ];
-        [$admin, $workorder, $member, $group, $option] = $this->bundleFixture(array_keys($stdFlags), 1);
+        [$admin, $workorder, $member, $group, $option] = $this->bundleFixture(array_keys($stdFlags), 1, true);
         $member->update(array_merge(array_fill_keys(array_values($stdFlags), true), ['units_assy' => 2]));
         foreach (array_keys($stdFlags) as $std) {
             StdProcess::query()->updateOrCreate(
@@ -1384,12 +1384,15 @@ class PartGroupsTest extends TestCase
         ]))->assertUnprocessable()->assertJsonValidationErrors('component_ids');
     }
 
-    private function bundleFixture(array $scopes, int $memberQty): array
+    private function bundleFixture(array $scopes, int $memberQty, bool $useStdProcesses = false): array
     {
         $admin = $this->createUserWithRole('Admin');
         $manual = $this->createManual();
         $unit = $this->createUnit(['manual_id' => $manual->id]);
-        $workorder = $this->createWorkorder(['unit_id' => $unit->id, 'user_id' => $admin->id]);
+        $workorder = $this->createWorkorder([
+            'unit_id' => $unit->id, 'user_id' => $admin->id,
+            'instruction_id' => $this->createInstruction(['use_std_processes' => $useStdProcesses])->id,
+        ]);
         $member = $this->createPartGroupComponent($manual->id, '1-10', 'MEMBER');
         $group = ManualPartGroup::query()->create([
             'manual_id' => $manual->id, 'code' => 'MPG-'.uniqid(), 'name' => 'ASSY Group',

@@ -1,6 +1,7 @@
 @php
     $colors = $entry?->cell_colors ?? [];
     $customer = $entry?->workorder?->customer?->name;
+    $approvalLabel = $entry?->approvalLabel();
 @endphp
 <tr class="ec-sheet-record" @if($entry)
         data-ec-entry="{{ $entry->id }}" data-ec-version="{{ $entry->version }}" data-ec-status="{{ $entry->status }}"
@@ -10,7 +11,7 @@
         data-ec-update="{{ route('ec.register.update', $entry) }}"
         data-ec-customer-id="{{ $entry->workorder?->customer_id }}"
         data-ec-issue-date="{{ $entry->issue_date?->toDateString() }}" data-ec-sent-on="{{ $entry->sent_on?->toDateString() }}"
-        data-ec-issue-date-text="{{ $entry->issue_date_text }}"
+        data-ec-issue-date-text="{{ $entry->issue_date_text }}" data-ec-approval-label="{{ $approvalLabel }}"
         data-ec-filter-ids='@json($entry->worksheetFilterIds($customer))'
         data-ec-documents='@json($entry->worksheetDocuments())'
     @else data-ec-draft @endif
@@ -35,13 +36,20 @@
                 data-ec-upload-number="{{ $entry->workorder->number }}"
                 data-ec-saved-value="{{ $value }}"
             @endif
-            aria-label="{{ \App\Models\EcRegisterEntry::REGISTER_LABELS[$field] }}{{ $display !== null ? ' '.$display : '' }}"
+            aria-label="{{ \App\Models\EcRegisterEntry::REGISTER_LABELS[$field] }}{{ $display !== null ? ' '.$display : '' }}{{ $field === 'approval_number' && $approvalLabel ? ' '.$approvalLabel : '' }}"
             @style([
                 'background-color: '.($cellColors['background'] ?? '') => isset($cellColors['background']),
                 'color: '.($cellColors['text'] ?? '') => isset($cellColors['text']),
                 'font-weight: '.(!empty($cellColors['bold']) ? '700' : '400') => isset($cellColors['bold']),
             ])>
-            <span data-ec-cell-value>@if($field === 'workorder_number' && $entry?->workorder && filled($display))<a data-ec-workorder-link href="{{ route('mains.show', $entry->workorder) }}">{{ $display }}</a>@else{{ $display }}@endif</span>
+            @if($field === 'approval_number')
+                <span class="ec-approval-cell-content">
+                    <span data-ec-cell-value>{{ $display }}</span>
+                    <span class="ec-approval-label" data-ec-approval-label title="{{ $approvalLabel }}" @if(!$approvalLabel) hidden @endif>{{ $approvalLabel }}</span>
+                </span>
+            @else
+                <span data-ec-cell-value>@if($field === 'workorder_number' && $entry?->workorder && filled($display))<a data-ec-workorder-link href="{{ route('mains.show', $entry->workorder) }}">{{ $display }}</a>@else{{ $display }}@endif</span>
+            @endif
         </td>
         @if($field === 'workorder_number')
             <td class="ec-sheet-attachments" data-ec-attachments></td>

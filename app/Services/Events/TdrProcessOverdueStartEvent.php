@@ -212,7 +212,7 @@ class TdrProcessOverdueStartEvent implements EventDefinition
 
     public function shouldRun($subject): bool
     {
-        if (! app(\App\Services\WorkorderStdApplicability::class)->appliesTo($subject)) {
+        if (! app(\App\Services\WorkorderStdApplicability::class)->appliesToActiveWork($subject)) {
             return false;
         }
         if ($subject->tdr?->workorder?->done_at !== null) {

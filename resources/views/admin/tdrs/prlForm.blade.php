@@ -589,7 +589,11 @@
         ⚙️ Print Settings
     </button>
 </div>
-@if($kitInteractive ?? false)
+@if(($prlReview ?? false) && count($ordersParts ?? []) === 0)
+    <div class="alert alert-info no-print mx-3 mt-2 mb-2" role="status">
+        No KIT positions match this work order. PRL Review uses the KIT list configured in its manuals.
+    </div>
+@elseif($kitInteractive ?? false)
     <div class="mx-3 mb-2 text-secondary small no-print kit-prl-interaction-hint">
         Click an unlocked KIT position to cross it out or restore it. Automatic cross-outs are locked.
     </div>
@@ -1009,7 +1013,12 @@
                                 <h6>{{ $poDisplay }}</h6>
                             </div>
                     <div class="col-1 prl-col-notes border-l-b-r text-center pt-1 align-content-center">
-                                <h6>{{ $groupCrossoutReason !== '' ? $groupCrossoutReason : ($isArray ? ($tdr['notes'] ?? '') : ($tdr->notes ?? '')) }}</h6>
+                                @php
+                                    $rowNotes = $isArray ? ($tdr['notes'] ?? '') : ($tdr->notes ?? '');
+                                @endphp
+                                <h6>{{ $current_wo->usesStdReview()
+                                    ? collect([$groupCrossoutReason, $rowNotes])->filter()->unique()->implode('; ')
+                                    : ($groupCrossoutReason ?: $rowNotes) }}</h6>
                                 @if($bushingKitNote)
                                     <small class="prl-kit-included-note">Included in KIT</small>
                                 @endif

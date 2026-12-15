@@ -75,6 +75,12 @@ class TdrPrintFormController extends Controller
     public function prlPrintRows(Workorder $workorder)
     {
         $rows = $this->prlRows($workorder);
+        if ($workorder->usesStdReview()) {
+            $positions = $this->prlReviewCandidates($workorder)->keyBy('id');
+
+            return $rows->reject(fn ($row): bool => $this->orderBelongsToPrlReview($row, $positions))
+                ->values();
+        }
         if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
             return $rows;
         }
@@ -337,9 +343,116 @@ class TdrPrintFormController extends Controller
 
     public function kitRows(Workorder $workorder, bool $includeExtraBushings = false)
     {
-        $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)
+        $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)->where('form_type', 'kit')
             ->pluck('component_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
         return $this->buildKitPrlRows($workorder, $crossouts, $includeExtraBushings);
+    }
+
+    public function prlReview(Request $request, Workorder $workorder)
+    {
+        abort_unless($workorder->usesStdReview() && $request->user()?->can('workorders.view', $workorder), 403);
+
+        return $this->renderPrlForm(
+            $workorder,
+            $this->prlReviewRows($workorder),
+            showPrintMarkQr: false,
+            printSettingsProfile: 'kit',
+            kitInteractive: $workorder->canEditStdReview($request->user()),
+            prlReview: true,
+        );
+    }
+
+    public function updateReviewBulletin(Request $request, Workorder $workorder, Tdr $tdr)
+    {
+        abort_unless($workorder->canEditStdReview($request->user()) && (int) $tdr->workorder_id === (int) $workorder->id, 403);
+        abort_unless($this->prlRows($workorder)->contains(fn ($row): bool => $row instanceof Tdr && $row->id === $tdr->id), 422);
+        $validated = $request->validate(['manual_service_bulletin_id' => ['nullable', 'integer',
+            \Illuminate\Validation\Rule::exists('manual_service_bulletins', 'id')
+                ->whereIn('manual_id', $workorder->usedManualIds())->whereNull('deleted_at'),
+        ]]);
+        $tdr->update(['manual_service_bulletin_id' => $validated['manual_service_bulletin_id'] ?? null]);
+
+        return back();
+    }
+
+    public function prlReviewCandidates(Workorder $workorder): \Illuminate\Support\Collection
+    {
+        $components = $this->filterKitComponentsForUnit(Component::whereIn('manual_id', $workorder->usedManualIds())
+            ->where(fn ($query) => $query->where('kit', true)->orWhere(fn ($query) => $query->bushingCandidates()))
+            ->with('manual:id,number')->get(), $workorder);
+        $families = BushingPrlGrouping::groups(BushingPrlGrouping::candidates($components), $this->partsGrouping);
+        $bushings = $families->filter(fn ($family): bool => $family->contains('kit', true))->flatten(1);
+
+        return $components->where('kit', true)->concat($bushings)->unique('id')->values();
+    }
+
+    private function orderBelongsToPrlReview($row, \Illuminate\Support\Collection $positions): bool
+    {
+        if ($row instanceof Tdr) {
+            return $positions->has((int) $row->component_id) || $positions->has((int) $row->order_component_id);
+        }
+        $active = collect($row['prl_part_numbers'] ?? [])->reject(fn (array $option): bool => ! empty($option['crossed_out']));
+        if ($active->isNotEmpty()) {
+            return $active->every(fn (array $option): bool => $positions->has((int) $option['component_id']));
+        }
+
+        return $positions->has((int) data_get($row, 'component.id'));
+    }
+
+    public function prlReviewRows(Workorder $workorder): \Illuminate\Support\Collection
+    {
+        $positions = $this->prlReviewCandidates($workorder)->keyBy('id');
+        $orders = $this->prlRows($workorder)->filter(fn ($row): bool => $this->orderBelongsToPrlReview($row, $positions));
+        $orderedIds = $orders->flatMap(fn ($row) => $row instanceof Tdr
+            ? [$row->component_id, $row->order_component_id]
+            : array_merge([data_get($row, 'component.id')], collect($row['prl_part_numbers'] ?? [])->reject('crossed_out')->pluck('component_id')->all()))
+            ->filter()->map(fn ($id): int => (int) $id)->flip();
+        $manualCrossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)->where('form_type', 'rpr')
+            ->pluck('component_id')->mapWithKeys(fn ($id): array => [(int) $id => true])->all();
+        $candidates = $this->buildKitPrlRowsForComponents($positions->reject(fn ($part) => $orderedIds->has($part->id)), '',
+            $this->partGroupCrossedOutIdentities($workorder, forKit: true), $manualCrossouts);
+
+        $actual = $orders->map(function ($order) use ($positions, $manualCrossouts): array {
+            if ($order instanceof Tdr) {
+                $part = $order->orderComponent ?? $order->component;
+                $row = $this->makePrlArrayRow($part, max(1, (int) $order->qty));
+                $assembly = $order->orderComponentAssembly;
+                $row['component']['ipl_num'] = $assembly?->assy_ipl_num ?: $part->ipl_num;
+                $row['component']['part_number'] = $assembly?->assy_part_number ?: $part->part_number;
+                $row['codes']['code'] = (string) ($order->codes?->code ?? '');
+                $row['po_num'] = $order->po_num;
+                $row['receipt_key'] = 'review:tdr:'.$order->id;
+                $row['review_tdr_id'] = $order->id;
+                $row['notes'] = collect([$order->group_crossout_reason, $order->notes])
+                    ->filter()->unique()->implode('; ');
+                $reviewPositionId = $positions->has((int) $order->component_id) ? (int) $order->component_id : $part->id;
+                $row['kit_component_options'] = [[
+                    'component_id' => $reviewPositionId, 'ipl_num' => $row['component']['ipl_num'],
+                    'part_number' => $row['component']['part_number'],
+                    'qty' => (int) $order->qty,
+                ]];
+            } else {
+                $row = $order;
+                $row['kit_component_options'] ??= $row['prl_part_numbers'] ?? [[
+                    'component_id' => $row['component']['id'], 'ipl_num' => $row['component']['ipl_num'],
+                    'part_number' => $row['component']['part_number'],
+                ]];
+                unset($row['prl_part_numbers']);
+            }
+            $row['kit_component_options'] = array_map(function (array $option) use ($manualCrossouts): array {
+                if (isset($manualCrossouts[$option['component_id']])) {
+                    $option['manual_crossed_out'] = true;
+                    $option['crossed_out'] = true;
+                }
+
+                return $option;
+            }, $row['kit_component_options']);
+            $row['prl_crossed_out'] = collect($row['kit_component_options'])->every(fn ($option) => ! empty($option['crossed_out']));
+
+            return $row;
+        });
+
+        return $this->sortKitPrlRows($candidates->concat($actual));
     }
 
     private function renderPrlForm(
@@ -348,7 +461,8 @@ class TdrPrintFormController extends Controller
         string $formTitle = 'PARTS REPLACEMENT LIST',
         bool $showPrintMarkQr = true,
         string $printSettingsProfile = 'prl',
-        bool $kitInteractive = false
+        bool $kitInteractive = false,
+        bool $prlReview = false,
     )
     {
         $manual_id = $current_wo->unit->manual_id;
@@ -369,7 +483,6 @@ class TdrPrintFormController extends Controller
             return $manual !== null && $manual !== '';
         })->unique()->values()->toArray();
         $hasMultipleManuals = count($uniqueManuals) > 1;
-
         return view('admin.tdrs.prlForm', compact(
             'current_wo',
             'components',
@@ -383,7 +496,7 @@ class TdrPrintFormController extends Controller
             'formTitle',
             'showPrintMarkQr',
             'printSettingsProfile',
-            'kitInteractive'
+            'kitInteractive', 'prlReview'
         ));
     }
 
@@ -1069,7 +1182,7 @@ class TdrPrintFormController extends Controller
 
     private function partGroupCrossedOutIdentities(Workorder $workorder, bool $forKit = false, ?array $coverage = null): array
     {
-        if (! $workorder->isOverhaul()) {
+        if (! $workorder->isOverhaul() && ! ($forKit && $workorder->usesStdReview())) {
             return ['component_ids' => [], 'part_numbers' => [], 'reasons' => []];
         }
         $coverage ??= $this->coverageResolver()
@@ -1127,7 +1240,7 @@ class TdrPrintFormController extends Controller
 
     public function ndtStd(Request $request, $workorder_id)
     {
-        $current_wo = Workorder::findOrFail($workorder_id);
+        $current_wo = $this->workorderForStdPrint($workorder_id);
         $this->rebuildStdSnapshotForForm($current_wo);
         $manual = $current_wo->unit->manuals;
         $usedManuals = $this->usedManualsForWorkorder($current_wo);
@@ -1158,10 +1271,7 @@ class TdrPrintFormController extends Controller
             ->get();
 
         $ndtShowExcluded = $request->boolean('show_excluded');
-        $ndt_components = $this->stdSnapshotRowsToFormComponents(
-            app(\App\Services\WorkorderStdProcessItemsService::class)
-                ->snapshotRowsForWorkorder($current_wo, StdProcess::STD_NDT, $ndtShowExcluded)
-        );
+        $ndt_components = $this->reviewableStdFormComponents($current_wo, StdProcess::STD_NDT, $ndtShowExcluded);
         $ndtSums = $this->calcNdtSumsFromFormComponents($ndt_components);
 
         // Сортируем NDT компоненты: сначала по manual (если есть), потом по ipl_num
@@ -1219,9 +1329,8 @@ class TdrPrintFormController extends Controller
 
     public function cadStd(Request $request, $workorder_id)
     {
+        $current_wo = $this->workorderForStdPrint($workorder_id);
         try {
-            // Получаем рабочий заказ и связанные данные
-            $current_wo = Workorder::findOrFail($workorder_id);
             $this->rebuildStdSnapshotForForm($current_wo);
             $manual = $current_wo->unit->manuals;
             $usedManuals = $this->usedManualsForWorkorder($current_wo);
@@ -1254,10 +1363,7 @@ class TdrPrintFormController extends Controller
 
 
             $cadShowExcluded = $request->boolean('show_excluded');
-            $cad_components = $this->stdSnapshotRowsToFormComponents(
-                app(\App\Services\WorkorderStdProcessItemsService::class)
-                    ->snapshotRowsForWorkorder($current_wo, StdProcess::STD_CAD, $cadShowExcluded)
-            );
+            $cad_components = $this->reviewableStdFormComponents($current_wo, StdProcess::STD_CAD, $cadShowExcluded);
 
             // Сортируем CAD компоненты: сначала по manual (если есть), потом по ipl_num
             usort($cad_components, function($a, $b) {
@@ -1331,9 +1437,8 @@ class TdrPrintFormController extends Controller
 
     public function paintStd(Request $request, $workorder_id)
     {
+        $current_wo = $this->workorderForStdPrint($workorder_id);
         try {
-            // Получаем рабочий заказ и связанные данные
-            $current_wo = Workorder::findOrFail($workorder_id);
             $this->rebuildStdSnapshotForForm($current_wo);
             $manual = $current_wo->unit->manuals;
             $usedManuals = $this->usedManualsForWorkorder($current_wo);
@@ -1391,6 +1496,7 @@ class TdrPrintFormController extends Controller
                     $obj->eff_code = trim((string) ($component['eff_code'] ?? ''));
                     $obj->component_id = (int) ($component['component_id'] ?? 0);
                     $obj->variant_group_key = $component['variant_group_key'] ?? null;
+                    $obj->separate_receipt_paint = ! empty($component['separate_receipt_paint']);
 
                     return $obj;
                 })->toArray();
@@ -1463,6 +1569,19 @@ class TdrPrintFormController extends Controller
         }
     }
 
+    private function reviewableStdFormComponents(Workorder $workorder, string $type, bool $showExcluded): array
+    {
+        // Stress Relief has no automatic-exclusion preview. Its toggle reveals manual exclusions only.
+        $includeAutomaticExclusions = $showExcluded && $type !== StdProcess::STD_STRESS;
+        $rows = app(\App\Services\WorkorderStdProcessItemsService::class)
+            ->snapshotRowsForWorkorder($workorder, $type, $includeAutomaticExclusions);
+        if (! $showExcluded) {
+            $rows = array_filter($rows, fn (array $row): bool => empty($row['manual_crossed_out']));
+        }
+
+        return $this->stdSnapshotRowsToFormComponents($rows);
+    }
+
     /**
      * @param  array<int, array<string, mixed>>  $rows
      * @return array<int, \stdClass>
@@ -1476,6 +1595,7 @@ class TdrPrintFormController extends Controller
             $component->part_number = (string) ($row['part_number'] ?? '');
             $component->name = (string) ($row['description'] ?? '');
             $component->group_crossed_out = ! empty($row['group_crossed_out']);
+            $component->manual_crossed_out = ! empty($row['manual_crossed_out']);
             $component->qty = $component->group_crossed_out
                 ? 0
                 : max(1, (int) ($row['qty'] ?? 1));
@@ -1487,9 +1607,17 @@ class TdrPrintFormController extends Controller
             $component->eff_code = trim((string) ($row['eff_code'] ?? ''));
             $component->component_id = (int) ($row['component_id'] ?? 0);
             $component->variant_group_key = $row['variant_group_key'] ?? null;
+            $component->separate_receipt_paint = ! empty($row['separate_receipt_paint']);
             $component->group_covered_qty = (int) ($row['group_covered_qty'] ?? 0);
             $component->group_remaining_qty = (int) ($row['group_remaining_qty'] ?? $component->qty);
             $component->group_crossout_reason = trim((string) ($row['group_crossout_reason'] ?? ''));
+            $component->review_positions = [[
+                'id' => $component->component_id, 'ipl' => $component->ipl_num,
+                'part_number' => $component->part_number,
+                'description' => $component->name,
+                'crossed_out' => $component->manual_crossed_out,
+                'editable' => ! $component->group_crossed_out || $component->manual_crossed_out,
+            ]];
 
             return $component;
         }, $rows));
@@ -1558,6 +1686,9 @@ class TdrPrintFormController extends Controller
             $target->_part_number_values = $this->appendUniqueStdCollapsedValue($target->_part_number_values, (string) ($component->part_number ?? ''));
             $target->_description_values = $this->appendUniqueStdCollapsedValue($target->_description_values, (string) ($component->name ?? ''));
             $target->_process_values = $this->appendUniqueStdCollapsedValue($target->_process_values, (string) ($component->process_name ?? ''));
+            if (isset($component->review_positions)) {
+                $target->review_positions = array_merge($target->review_positions ?? [], $component->review_positions);
+            }
             $target->qty = max((int) ($target->qty ?? 1), (int) ($component->qty ?? 1));
 
             $this->applyCollapsedStdRowDisplay($target);
@@ -1577,6 +1708,7 @@ class TdrPrintFormController extends Controller
             'ipl_num' => $component->ipl_num ?? '',
             'process' => $component->process_name ?? '',
             'variant_group_key' => $component->variant_group_key ?? null,
+            'separate_receipt_paint' => $component->separate_receipt_paint ?? false,
             'group_crossed_out' => $component->group_crossed_out ?? false,
             'group_crossout_reason' => $component->group_crossout_reason ?? '',
         ]);
@@ -1736,9 +1868,8 @@ class TdrPrintFormController extends Controller
 
     public function stressStd(Request $request, $workorder_id)
     {
+        $current_wo = $this->workorderForStdPrint($workorder_id);
         try {
-            // Получаем рабочий заказ и связанные данные
-            $current_wo = Workorder::findOrFail($workorder_id);
             $this->rebuildStdSnapshotForForm($current_wo);
             $manual = $current_wo->unit->manuals;
             $usedManuals = $this->usedManualsForWorkorder($current_wo);
@@ -1769,9 +1900,8 @@ class TdrPrintFormController extends Controller
                 ->get();
 
 
-            $stress_components = $this->stdSnapshotRowsToFormComponents(
-                StdProcess::snapshotComponentsForWorkorder($current_wo, StdProcess::STD_STRESS)
-            );
+            $stressShowExcluded = $current_wo->usesStdReview() ? $request->boolean('show_excluded') : null;
+            $stress_components = $this->reviewableStdFormComponents($current_wo, StdProcess::STD_STRESS, $stressShowExcluded ?? false);
 
             // Сортируем Stress компоненты: сначала по manual (если есть), потом по ipl_num
             usort($stress_components, function($a, $b) {
@@ -1824,6 +1954,7 @@ class TdrPrintFormController extends Controller
                     'current_wo' => $current_wo,
                     'manual' => $manual,
                     'stress_components' => $stress_components,
+                    'stress_show_excluded' => $stressShowExcluded,
                     'stress_table_pages' => $stress_table_pages,
                     'stress_rows_per_page' => $stressRowsPerPage,
                     'stress_processes' => $stress_processes,
@@ -2591,6 +2722,9 @@ class TdrPrintFormController extends Controller
         $item = $iplNum;
         $part = (string) ($paintRow['part_number'] ?? '');
         $desc = (string) ($paintRow['description'] ?? '');
+        if (! empty($paintRow['received_for_paint'])) {
+            return [$item, $part, $desc];
+        }
 
         $componentRecord = null;
         if (! empty($paintRow['manual_id'])) {
@@ -2902,6 +3036,14 @@ class TdrPrintFormController extends Controller
                 );
             })
             ->values();
+    }
+
+    private function workorderForStdPrint($workorderId): Workorder
+    {
+        $workorder = Workorder::with('instruction')->findOrFail($workorderId);
+        abort_unless($workorder->usesStdProcesses(), 403, 'STD Processes are disabled for this work order.');
+
+        return $workorder;
     }
 
     private function rebuildStdSnapshotForForm(Workorder $workorder): void

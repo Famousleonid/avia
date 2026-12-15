@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Http\Controllers\Admin\TdrPrintFormController;
-use App\Models\{Tdr, Workorder, Necessary, Transfer};
+use App\Models\{Component, Tdr, Workorder, Necessary, Transfer};
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -42,8 +42,9 @@ class WorkorderPartsList
             ->get();
         $transfers = Transfer::where('workorder_id', $workorder->id)->get();
         $usedLegacy = [];
+        $paintReview = $workorder->usesStdReview();
         return $this->orderEntries($kit, $prl)
-            ->map(function ($entry) use ($receipts, $legacy, $transfers, &$usedLegacy) {
+            ->map(function ($entry) use ($receipts, $legacy, $transfers, $paintReview, &$usedLegacy) {
                 $row = $entry['row'];
                 $part = $entry['part'];
                 $key = $this->key($row);
@@ -58,11 +59,28 @@ class WorkorderPartsList
                     }
                 }
                 $saved = $receipts->get($key);
+                $paintCandidate = $paintReview && ! $part->crossed_out && $activeIds->unique()->count() === 1
+                    ? (int) $activeIds->first() : null;
+                if ($paintCandidate && ($assembly = $tdr?->orderComponentAssembly) && $assembly->assy_part_number) {
+                    $source = $tdr->orderComponent ?? $tdr->component;
+                    if ($assembly->assy_part_number !== $source?->part_number) {
+                        $matches = Component::where('manual_id', $source?->manual_id)->where('part_number', $assembly->assy_part_number)
+                            ->when($assembly->assy_ipl_num, fn ($query, $ipl) => $query->where('ipl_num', $ipl))->limit(2)->pluck('id');
+                        $paintCandidate = $matches->count() === 1 ? (int) $matches->first() : null;
+                    }
+                }
+                $paintQty = $paintCandidate && (int) ($saved->paint_component_id ?? 0) === $paintCandidate
+                    && trim((string) ($saved->paint_process ?? '')) !== ''
+                    ? min((int) $saved->paint_required_qty, (int) $saved->received_qty, (int) $part->qty) : 0;
                 $transfer = $transfers->first(fn ($t) => $t->receipt_row_key === $key || ($tdr && (int) $t->tdr_id === (int) $tdr->id));
                 return (object) ((array) $part + [
                     'id' => $key, 'transfer_id' => $transfer?->id, 'tdr_id' => $tdr?->id,
                     'orderComponent' => null,
                     'received_qty' => $saved?->received_qty,
+                    'paint_candidate_id' => $paintCandidate,
+                    'paint_required_qty' => $paintQty,
+                    'paint_component_id' => $paintQty ? $paintCandidate : null,
+                    'paint_process' => $paintQty ? $saved->paint_process : null,
                     'po_num' => $row instanceof Tdr ? $row->po_num : ($saved ? $saved->po_num : ($tdr?->po_num ?? data_get($row, 'po_num'))),
                     'received' => $row instanceof Tdr ? $row->received : ($saved ? $saved->received : $tdr?->received),
                 ]);

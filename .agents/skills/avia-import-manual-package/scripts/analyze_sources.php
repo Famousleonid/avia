@@ -226,7 +226,7 @@ function globFiles(string $directory, array $extensions): array
     return array_values($files);
 }
 
-$options = getopt('', ['source-dir:', 'manual-number:', 'output-dir:', 'parts-csv::', 'target-json::']);
+$options = getopt('', ['source-dir:', 'manual-number:', 'output-dir:', 'parts-csv::', 'target-json::', 'allow-no-workbook']);
 $sourceDir = isset($options['source-dir']) ? realpath((string) $options['source-dir']) : false;
 $manualNumber = clean($options['manual-number'] ?? '');
 $outputDir = isset($options['output-dir']) ? (string) $options['output-dir'] : '';
@@ -267,7 +267,7 @@ foreach (globFiles($sourceDir, ['xls', 'xlsx']) as $path) {
         $keys = array_map('sheetKey', $sheetNames);
         $hasSb = in_array('SB', $keys, true);
         $processCount = count(array_filter($keys, static fn (string $key): bool =>
-            $key === 'LLP' || $key === 'CAD' || $key === 'PAINT' || str_starts_with($key, 'PAINT (') || str_starts_with($key, 'NDT') || str_starts_with($key, 'PRL')
+            $key === 'LLP' || $key === 'LLPL' || $key === 'CAD' || $key === 'PAINT' || str_starts_with($key, 'PAINT (') || str_starts_with($key, 'NDT') || str_starts_with($key, 'PRL')
         ));
         if ($hasSb && $processCount >= 3) {
             $workbookCandidates[] = ['path' => $path, 'sheets' => $sheetNames];
@@ -276,10 +276,11 @@ foreach (globFiles($sourceDir, ['xls', 'xlsx']) as $path) {
         // Ignore unrelated/unreadable spreadsheets; ambiguity is handled below.
     }
 }
-if (count($workbookCandidates) !== 1) {
+$partsOnly = isset($options['allow-no-workbook']) && $workbookCandidates === [];
+if (count($workbookCandidates) !== 1 && ! $partsOnly) {
     fail('Expected exactly one standard process workbook; found '.count($workbookCandidates).'.');
 }
-$workbookPath = $workbookCandidates[0]['path'];
+$workbookPath = $workbookCandidates[0]['path'] ?? null;
 
 $partsRows = [];
 $partsSource = null;
@@ -411,6 +412,65 @@ foreach ($targetComponents as $component) {
     $candidateByPn[$pnKey][] = $candidate;
 }
 
+if ($partsOnly) {
+    // Explicitly authorized PDF-only package: validate Parts without inventing
+    // a workbook, process flags, bulletins, Log Card or a Check Sheet template.
+    $targetByIpl = [];
+    foreach ($targetComponents as $component) {
+        $targetByIpl[normalizeIpl($component['ipl_num'] ?? '')][] = $component;
+    }
+    $comparison = [];
+    foreach ($parts as $part) {
+        $matches = $targetByIpl[$part['ipl_num']] ?? [];
+        $row = ['ipl_num' => $part['ipl_num'], 'source_part_number' => $part['part_number']];
+        if (count($matches) > 1) {
+            $row += ['status' => 'duplicate_ipl_review', 'existing_ids' => array_column($matches, 'id')];
+            $issues[] = ['type' => 'target_duplicate_ipl'] + $row;
+        } elseif ($matches === []) {
+            $row['status'] = 'propose_create';
+        } else {
+            $existing = $matches[0];
+            $row += ['existing_id' => $existing['id'] ?? null, 'existing_part_number' => $existing['part_number'] ?? null];
+            if (! empty($existing['deleted_at'])) {
+                $row['status'] = 'retired_review';
+                $issues[] = ['type' => 'target_retired_ipl'] + $row;
+            } elseif (normalizePart($existing['part_number'] ?? '') !== normalizePart($part['part_number'])) {
+                $row['status'] = 'part_number_review';
+                $issues[] = ['type' => 'target_part_number_mismatch'] + $row;
+            } else {
+                $row['status'] = 'same_pn_keep_id';
+                if (clean($existing['units_assy'] ?? '') !== $part['units_assy']) {
+                    $row += ['previous_units_assy' => $existing['units_assy'] ?? null, 'units_assy' => $part['units_assy']];
+                    $row['status'] = 'quantity_review';
+                    $issues[] = ['type' => 'target_quantity_difference'] + $row;
+                }
+            }
+        }
+        $comparison[] = $row;
+    }
+    if ($parts === []) {
+        $issues[] = ['type' => 'no_part_rows'];
+    }
+    $analysis = [
+        'schema_version' => 1, 'mode' => 'parts_only', 'manual_number' => $manualNumber,
+        'source_dir' => $sourceDir, 'parts_source' => $partsSource, 'workbook' => null,
+        'pdf_figures' => array_keys($pdfFigures),
+        'counts' => ['parts' => count($parts), 'service_bulletins' => 0, 'flags' => [], 'issues' => count($issues)],
+        'requires_review' => $issues !== [], 'issues' => $issues, 'mappings' => [],
+        'quantity_normalizations' => $quantityNormalizations,
+        'target_comparison' => ['manual_id' => $target['id'] ?? null, 'parts' => $comparison,
+            'existing_only_ipls' => array_values(array_diff(array_keys($targetByIpl), array_keys($partsByIpl)))],
+        'process_changes' => 'NONE: existing flags, STD, SB, Log Card and Check Sheet are untouched',
+        'na_stages' => ['NDT', 'CAD', 'Paint', 'PRL/KIT', 'Stress', 'SB', 'Log Card', 'In-Process Check Sheet'],
+    ];
+    writeCsv($outputDir.DIRECTORY_SEPARATOR.'parts.csv', ['ipl_num', 'part_number', 'assy_part_number', 'name', 'assy_ipl_num', 'units_assy'], $parts);
+    file_put_contents($outputDir.DIRECTORY_SEPARATOR.'component_flags.json', "[]\n");
+    file_put_contents($outputDir.DIRECTORY_SEPARATOR.'analysis.json', json_encode($analysis, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    file_put_contents($outputDir.DIRECTORY_SEPARATOR.'report.md', '# AVIA Parts-only audit'.PHP_EOL.PHP_EOL.'Manual: '.$manualNumber.PHP_EOL.'Parts: '.count($parts).PHP_EOL.'Issues: '.count($issues).PHP_EOL.'Process/SB/Log Card/Check Sheet changes: NONE.'.PHP_EOL);
+    echo json_encode(['analysis' => $outputDir.DIRECTORY_SEPARATOR.'analysis.json', 'mode' => 'parts_only', 'parts' => count($parts), 'issues' => count($issues), 'requires_review' => $issues !== []], JSON_UNESCAPED_SLASHES).PHP_EOL;
+    exit(0);
+}
+
 $reader = IOFactory::createReaderForFile($workbookPath);
 $reader->setReadDataOnly(true);
 $workbook = $reader->load($workbookPath);
@@ -485,7 +545,17 @@ $mapProcessSheets = static function (string $sheetLabel, string $flag, callable 
             if ($manualContext !== $workbookManualNumber) {
                 continue;
             }
-            $rawItems = splitLines($row[0] ?? '');
+            $rawItems = [];
+            foreach (splitLines($row[0] ?? '') as $itemLine) {
+                $pieces = preg_split('/\s*\/\s*/u', strtoupper(normalizeDash(clean($itemLine)))) ?: [];
+                $validItems = array_filter($pieces, static fn (string $piece): bool =>
+                    preg_match('/^(?:\d+[A-Z]?-)?\d+[A-Z]?$/i', $piece) === 1
+                );
+                // e.g. 1-20/21: the existing parser carries FIG 1 to item 21.
+                // Do not split headings, CMM references, or arbitrary slash text.
+                $rawItems = array_merge($rawItems, count($pieces) > 1 && count($validItems) === count($pieces)
+                    ? $pieces : [$itemLine]);
+            }
             $partNumbers = splitLines($row[2] ?? '');
             $description = clean($row[6] ?? ($row[8] ?? ''));
             if ($rawItems === [] || $partNumbers === []) {
@@ -510,7 +580,10 @@ $mapProcessSheets = static function (string $sheetLabel, string $flag, callable 
                     }, ARRAY_FILTER_USE_BOTH);
                     if (count($matchesByItemAndPart) === 1) {
                         $ipls[] = array_key_first($matchesByItemAndPart);
-                        $currentFigure = explode('-', array_key_first($matchesByItemAndPart), 2)[0];
+                        // A bare-item list may alternate FIGs (Library59 CAD).
+                        // Only an explicit FIG establishes a carry-down context.
+                    } else {
+                        $issues[] = ['type' => 'bare_item_not_uniquely_resolved', 'sheet' => $sheets[$sheetKeyName]['name'], 'row' => $rowIndex + 1, 'item' => $rawItem, 'workbook_part_number' => $workbookPn, 'candidate_ipls' => array_keys($matchesByItemAndPart)];
                     }
                 }
             }
@@ -577,12 +650,19 @@ $mapProcessSheets('PAINT', 'paint_list', static fn (string $key): bool =>
     $key === 'PAINT' || preg_match('/^PAINT \(\d+\)$/', $key) === 1
 );
 
-if (! isset($sheets['LLP'])) {
+$llpSheets = array_values(array_filter(['LLP', 'LLPL'], static fn (string $key): bool => isset($sheets[$key])));
+if ($llpSheets === []) {
     $issues[] = ['type' => 'missing_workbook_sheet', 'sheet' => 'LLP'];
+} elseif (count($llpSheets) !== 1) {
+    $issues[] = ['type' => 'ambiguous_workbook_sheet', 'sheet' => 'LLP/LLPL', 'candidates' => $llpSheets];
 } else {
-    foreach ($sheets['LLP']['values'] as $rowIndex => $row) {
+    $llpSheetKey = $llpSheets[0];
+    foreach ($sheets[$llpSheetKey]['values'] as $rowIndex => $row) {
         $description = clean($row[0] ?? '');
         $partCell = clean($row[1] ?? '');
+        if (preg_match('/^NOTES?\s*:?$/i', $description) === 1) {
+            break; // LLPL footer text (e.g. Messier-Dowty) is not a part row.
+        }
         if ($description === '' || $partCell === '') {
             continue;
         }
@@ -602,14 +682,14 @@ if (! isset($sheets['LLP'])) {
                 $candidatesSeen[] = ['ipl_num' => $candidate['ipl_num'], 'part_number' => $candidate['part_number'], 'name' => $candidate['name'], 'score' => round($score, 3)];
                 if ($score >= 0.34) {
                     $accepted[$candidate['ipl_num']] = true;
-                    $setFlag($candidate['ipl_num'], 'log_card', ['sheet' => 'LLP', 'row' => $rowIndex + 1, 'workbook_part_number' => $workbookPn, 'description' => $description]);
+                    $setFlag($candidate['ipl_num'], 'log_card', ['sheet' => $sheets[$llpSheetKey]['name'], 'row' => $rowIndex + 1, 'workbook_part_number' => $workbookPn, 'description' => $description]);
                 }
             }
         }
         if ($candidatesSeen === [] || $accepted === []) {
             $issues[] = [
                 'type' => $candidatesSeen === [] ? 'llp_part_not_in_component_sources' : 'llp_name_not_matched',
-                'sheet' => 'LLP', 'row' => $rowIndex + 1, 'description' => $description,
+                'sheet' => $sheets[$llpSheetKey]['name'], 'row' => $rowIndex + 1, 'description' => $description,
                 'part_numbers' => $partNumbers, 'candidates' => $candidatesSeen,
             ];
         }

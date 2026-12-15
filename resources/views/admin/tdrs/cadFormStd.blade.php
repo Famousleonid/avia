@@ -222,12 +222,18 @@
                             $rowHeight = max(34, (int) ($component->row_height ?? 34));
                             $processText = (string) ($component->process_name ?? '');
                         @endphp
-                        <div class="data-row std-grid-row {{ ! empty($component->group_crossed_out) ? 'std-group-crossed-out' : '' }}" data-row-index="{{ $cadGlobalRowIndex }}" style="--std-row-min-height: {{ $rowHeight }}px;" @if(!empty($component->group_crossout_reason)) title="{{ $component->group_crossout_reason }}" @endif>
+                        <div @class(['data-row', 'std-grid-row', 'std-group-crossed-out' => !empty($component->group_crossed_out), 'std-manual-crossed-out' => !empty($component->manual_crossed_out)]) data-row-index="{{ $cadGlobalRowIndex }}"
+                             style="--std-row-min-height: {{ $rowHeight }}px;" @if(!empty($component->group_crossout_reason)) title="{{ $component->group_crossout_reason }}" @endif>
                             <div class="std-cell">
-                                <span class="std-cell--multiline">{{ $component->ipl_num }}</span>
+                                @include('admin.tdrs.partials.std-review-item')
                             </div>
-                            <div class="std-cell">{{ $component->part_number }}</div>
-                            <div class="std-cell std-cell--cad-description"><span class="cad-description-text">{{ $component->name }}</span>@if(!empty($component->group_crossout_reason))<span class="std-group-crossout-reason">{{ $component->group_crossout_reason }}</span>@endif</div>
+                            <div class="std-cell">
+                                @include('admin.tdrs.partials.std-review-item', ['stdReviewField' => 'part_number'])
+                            </div>
+                            <div class="std-cell std-cell--cad-description">
+                                @include('admin.tdrs.partials.std-review-item', ['stdReviewField' => 'description', 'stdReviewTextClass' => 'cad-description-text'])
+                                @if(!empty($component->group_crossout_reason))<span class="std-group-crossout-reason">{{ $component->group_crossout_reason }}</span>@endif
+                            </div>
                             <div class="std-cell std-process-cell">
                                 <span>{!! nl2br(e(format_process_number($processText))) !!}</span>
                             </div>

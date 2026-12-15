@@ -1,0 +1,5 @@
+Improved landscape layouts and camera previews.
+Log Card drafts restore from the server.
+Added seven-language help for Log Card and photos.
+Improved temporary-file cleanup and duplicate-safe photo upload retries.
+More reliable photo recognition requests.

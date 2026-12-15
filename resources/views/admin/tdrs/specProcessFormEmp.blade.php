@@ -502,7 +502,7 @@
                      style="width: 24px;height: 20px">
             </div>
             <div class="border-l-t-b text-center pt-0 fs-75 spec-top-count-cell {{ $isFirstPage ? '' : 'spec-top-count-cell--crossed' }}" style="width: 25px;height: 20px">
-                @if($isFirstPage && $current_wo->instruction_id == 1)
+                @if($isFirstPage && $current_wo->usesStdProcesses())
                     {{ !isset($ndtSums['mpi']) || $ndtSums['mpi'] === null ? ' ' : $ndtSums['mpi'] }}
                 @endif
             </div>
@@ -510,7 +510,7 @@
                 RO No.
             </div>
             <div class="border-all text-center pt-0 fs-75 spec-top-count-cell {{ $isFirstPage ? '' : 'spec-top-count-cell--crossed' }}" style="width: 25px;height: 20px">
-                @if($isFirstPage && $current_wo->instruction_id == 1)
+                @if($isFirstPage && $current_wo->usesStdProcesses())
                     {{ !isset($ndtSums['fpi']) || $ndtSums['fpi'] === null || $ndtSums['fpi'] === 0 ? ' ' : $ndtSums['fpi'] }}
                 @endif
             </div>
@@ -519,7 +519,7 @@
                 RO No.
             </div>
             <div class="border-all text-center pt-0 fs-75 spec-top-count-cell {{ $isFirstPage ? '' : 'spec-top-count-cell--crossed' }}" style="width: 25px;height: 20px">
-                @if($isFirstPage && $current_wo->instruction_id == 1)
+                @if($isFirstPage && $current_wo->usesStdProcesses())
                     {{ $cadTopQty > 0 ? $cadTopQty : ' ' }}
                 @elseif($isFirstPage)
                     {{ ((int) ($cadSum_ex ?? 0)) > 0 ? $cadSum_ex : ' ' }}

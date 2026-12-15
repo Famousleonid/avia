@@ -126,7 +126,7 @@ class ProcessReadyForNextReminderEvent implements EventDefinition
         if ((bool) ($subject->ignore_row ?? false)) {
             return false;
         }
-        if (! app(\App\Services\WorkorderStdApplicability::class)->appliesTo($subject)) {
+        if (! app(\App\Services\WorkorderStdApplicability::class)->appliesToActiveWork($subject)) {
             return false;
         }
 

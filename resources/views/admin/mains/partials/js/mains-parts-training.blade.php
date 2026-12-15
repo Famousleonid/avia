@@ -5,6 +5,7 @@
         partsUrl: @json(route('mains.parts', $current_workorder)),
         coverageUrl: @json(route('mains.parts', ['workorder' => $current_workorder, 'summary' => 1])),
         receiptUrl: @json(route('workorders.part-receipt.update', $current_workorder)),
+        paintReceiptUrl: @json(route('workorders.part-receipt.paint', $current_workorder)),
         transferFormUrl: @json(route('transfers.transferForm', ':id')),
         transferSourcesUrl: @json(route('workorders.log-card-transfer.sources', $current_workorder)),
         transferStoreUrl: @json(route('workorders.log-card-transfer.store', $current_workorder)),

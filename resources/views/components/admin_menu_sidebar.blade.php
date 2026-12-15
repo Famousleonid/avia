@@ -100,11 +100,7 @@
         </li>
     @endif
     @if($showEcMenu)
-        <li class="nav-item">
-            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.register.index') }}">
-                <i class="bi bi-clipboard-data me-2"></i> <span>EC</span>
-            </a>
-        </li>
+        @include('components.ec-menu-link')
     @endif
     @if($canManageWorkStages)
         @include('components.work-stages-menu-link')
@@ -304,11 +300,7 @@
         </li>
     @endif
     @if ($showEcMenu)
-        <li class="nav-item">
-            <a class="nav-link press-spinner {{ request()->routeIs('ec.*') ? 'active' : '' }}" href="{{ route('ec.register.index') }}">
-                <i class="bi bi-clipboard-data me-2"></i> <span>EC</span>
-            </a>
-        </li>
+        @include('components.ec-menu-link')
     @endif
 
     @if (auth()->user()->roleIs('Admin'))

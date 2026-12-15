@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Models\Instruction;
 use App\Models\ProcessName;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\Workorder;
 use App\Models\WorkorderStdProcess;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 
 class WorkorderStdListProcessesService
@@ -104,8 +104,7 @@ class WorkorderStdListProcessesService
      */
     public function resolveForWorkorder(Workorder $workorder): ?Collection
     {
-        $overhaulId = Instruction::overhaulId();
-        if (! $overhaulId || (int) $workorder->instruction_id !== (int) $overhaulId) {
+        if (! $workorder->usesStdProcesses()) {
             return null;
         }
 
@@ -121,22 +120,32 @@ class WorkorderStdListProcessesService
                 continue;
             }
 
-            $row = WorkorderStdProcess::query()->firstOrNew([
+            $keys = [
                 'workorder_id' => (int) $workorder->id,
                 'process_name_id' => (int) $pn->id,
-            ]);
-
-            if (! $row->exists) {
-                // TODO(tdr-refactor): Remove lazy legacy hydration after the deployment backfill is mandatory and verified.
-                $preferred = $this->findPreferredStdListProcessForWorkorder($workorder, (int) $pn->id);
-                $row->fill($preferred
-                    ? $this->workorderStdPayloadFromLegacy($preferred, $key)
-                    : ['std_type' => $key]
-                );
-                $row->save();
+            ];
+            $row = WorkorderStdProcess::query()->where($keys)->first();
+            if (! $row && $workorder->isDone()) {
+                continue;
             }
 
-            $row->load(['processName', 'updatedBy', 'dateStartUpdatedBy', 'dateFinishUpdatedBy', 'vendor:id,name', 'workorder:id,number,customer_id']);
+            if (! $row) {
+                // TODO(tdr-refactor): Remove lazy legacy hydration after the deployment backfill is mandatory and verified.
+                $preferred = $this->findPreferredStdListProcessForWorkorder($workorder, (int) $pn->id);
+                $values = $preferred ? $this->workorderStdPayloadFromLegacy($preferred, $key) : ['std_type' => $key];
+                try {
+                    $row = WorkorderStdProcess::query()->create($keys + $values);
+                } catch (QueryException $exception) {
+                    // Another request can materialize this list between the read and insert.
+                    if ((int) ($exception->errorInfo[1] ?? 0) !== 1062) {
+                        throw $exception;
+                    }
+                    $row = WorkorderStdProcess::query()->where($keys)->first() ?? throw $exception;
+                }
+            }
+
+            $row->load(['processName', 'updatedBy', 'dateStartUpdatedBy', 'dateFinishUpdatedBy', 'vendor:id,name',
+                'workorder:id,number,customer_id,instruction_id,is_draft,std_workflow_version']);
             $out->put($key, $row);
         }
 

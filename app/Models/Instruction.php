@@ -9,7 +9,8 @@ class Instruction extends Model
 {
     use HasFactory;
     public $timestamps = false;
-    protected $fillable = ['name'];
+    protected $fillable = ['name', 'use_std_processes'];
+    protected $casts = ['use_std_processes' => 'boolean'];
 
     public static function overhaulId(): ?int
     {

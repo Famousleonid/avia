@@ -14,4 +14,10 @@ return [
     '32-10-01 ELEB' => $eleb,
     // The same ELEB manual retains its original number in the local catalog.
     '32-10-01' => $eleb,
+    // Goodrich CMM32-61-01,27Apr2010: pp1007-1008 are49103,
+    // p1011/1012 is49313. Unit EFF A-H is local to each figure.
+    '32-61-01' => [
+        '49103-' => [1, 1],
+        '49313-' => [2, 2],
+    ],
 ];

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
@@ -60,24 +61,75 @@ class EcRegisterEntry extends Model
         'sent' => 'Sent',
         'approved' => 'Approved',
         'rejected' => 'Rejected',
+        'not_required' => 'Not required',
+    ];
+    public const APPROVAL_ACTIONS = ['text' => 'Display only'] + self::STATUSES;
+    public const DEFAULT_APPROVAL_CHOICES = [
+        ['label' => 'Submitted', 'action' => 'sent'],
+        ['label' => 'Approved', 'action' => 'approved'],
+        ['label' => 'Denied', 'action' => 'rejected'],
+        ['label' => 'Denied by customer', 'action' => 'rejected'],
+        ['label' => 'Denied by OEM', 'action' => 'rejected'],
+        ['label' => 'Not required', 'action' => 'not_required'],
     ];
     public const CORRESPONDENCE_FILTERS = ['waiting' => 'Sent, awaiting reply', 'received' => 'Received'];
 
     protected $fillable = [
         'workorder_id', 'tdr_process_id', 'workorder_number', 'form_line', 'type', 'description',
         'assembly_part_number', 'affected_part_number', 'applicability', 'applicability_variant',
-        'approval_number', 'issue_date', 'issue_date_text', 'sent_on', 'status', 'notes', 'sample_key', 'version', 'cell_colors',
+        'approval_number', 'approval_choice', 'issue_date', 'issue_date_text', 'sent_on', 'status', 'notes', 'sample_key', 'version', 'cell_colors',
     ];
 
-    protected $casts = ['issue_date' => 'date', 'sent_on' => 'date', 'version' => 'integer', 'cell_colors' => 'array'];
+    protected $casts = ['issue_date' => 'date', 'sent_on' => 'date', 'version' => 'integer', 'cell_colors' => 'array', 'approval_choice' => 'array'];
+
+    public static function legacyApprovalAction(?string $value): ?string
+    {
+        return match (strtolower(Str::squish($value ?? ''))) {
+            'submitted', 'sent' => 'sent',
+            'denied', 'denied by customer', 'denied by oem',
+            'declined', 'declined by customer', 'declined by oem', 'rejected' => 'rejected',
+            'not required' => 'not_required',
+            default => null,
+        };
+    }
+
+    public function approvalNotRequired(): bool
+    {
+        return $this->status === 'not_required' || self::legacyApprovalAction($this->approval_number) === 'not_required';
+    }
+
+    public function approvalLabel(): ?string
+    {
+        if ($this->approval_choice) {
+            return $this->approval_choice['label'] === $this->approval_number ? null : $this->approval_choice['label'];
+        }
+
+        return match ($this->status) {
+            'rejected' => self::legacyApprovalAction($this->approval_number) === 'rejected' ? null : 'Denied',
+            'not_required' => self::legacyApprovalAction($this->approval_number) === 'not_required' ? null : 'Not required',
+            'sent' => self::legacyApprovalAction($this->approval_number) === 'sent' ? null : 'Submitted',
+            default => null,
+        };
+    }
 
     public function scopeVisible(Builder $query): Builder
     {
         return app()->environment('local', 'testing') ? $query : $query->whereNull('sample_key');
     }
 
-    public function scopeInEntryOrder(Builder $query): Builder
+    public function scopeInEntryOrder(Builder $query, ?string $sort = null): Builder
     {
+        if ($sort !== null) {
+            [$column, $order] = explode(':', $sort, 2);
+            $direction = $order === 'desc' ? 'DESC' : 'ASC';
+            $expression = match ($column) {
+                'wo' => 'NULLIF('.self::WO_SORT.', 0)',
+                'sec' => 'NULLIF(form_line, 0)',
+                'description' => "NULLIF(TRIM(description), '')",
+            };
+            $query->orderByRaw("($expression) IS NULL, $expression $direction");
+        }
+
         $sourceRow = "CASE WHEN sample_key REGEXP ? THEN CAST(SUBSTRING_INDEX(sample_key, ':', -1) AS UNSIGNED) END";
 
         return $query->orderByRaw("($sourceRow) IS NULL, $sourceRow", [self::FORM_SOURCE_ROW_PATTERN, self::FORM_SOURCE_ROW_PATTERN])
@@ -131,6 +183,7 @@ class EcRegisterEntry extends Model
         }
 
         return $query->whereNotNull('sent_on')->whereNull('issue_date')
+            ->where('status', '!=', 'not_required')
             ->whereRaw("TRIM(COALESCE(issue_date_text, '')) = ''")
             ->whereRaw("NOT ($received)", $bindings);
     }
@@ -217,7 +270,7 @@ class EcRegisterEntry extends Model
 
         return [
             'id' => (string) $this->id, 'version' => $this->version, 'status' => $this->status,
-            'correspondence' => $this->correspondence,
+            'correspondence' => $this->correspondence, 'approvalLabel' => $this->approvalLabel(),
             'sourceRow' => $this->formSourceRow(), 'addedAt' => $this->getRawOriginal('created_at'),
             'values' => $values, 'format' => $format,
             'issueDate' => $this->issue_date?->toDateString(), 'issueDateText' => $this->issue_date_text,

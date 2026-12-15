@@ -19,9 +19,16 @@ class ProcessVendorCache
     {
         $snapshot = Cache::get($this->key('snapshot'));
         $rows = collect($snapshot['rows'] ?? []);
-        // Completed/archived WO and newly reserved items disappear immediately.
-        $active = app(ProcessVendorQueue::class)->workorders()->whereIn('id', $rows->pluck('workorder_id')->unique())->pluck('id');
-        $rows = app(ProcessVendorQueue::class)->shippingState($rows->whereIn('workorder_id', $active))
+        // Apply current release and STD eligibility even before the next cache refresh.
+        $queue = app(ProcessVendorQueue::class);
+        $active = $queue->workorders()->whereIn('id', $rows->pluck('workorder_id')->unique())
+            ->with('instruction:id,name')->get(['id', 'instruction_id', 'is_draft', 'scope_type', 'std_workflow_version'])->keyBy('id');
+        $eligible = $rows->filter(function (array $row) use ($active): bool {
+            $workorder = $active->get($row['workorder_id']);
+
+            return $workorder && (! str_starts_with((string) ($row['source'] ?? ''), 'STD ') || $workorder->usesStdProcesses());
+        });
+        $rows = $queue->shippingState($eligible)
             ->reject(fn ($row) => $row['repair_order_id'])->values();
         return ['rows' => $rows, 'cache' => ['ready' => $snapshot !== null,
             'updated_at' => $snapshot['updated_at'] ?? null,
@@ -100,7 +107,8 @@ class ProcessVendorCache
             hash_update($contexts[$wo->id], $seed.json_encode([$wo->getRawOriginal(), (bool) $wo->approve_at?->lte(now())], JSON_THROW_ON_ERROR));
         }
         $ids = array_keys($contexts);
-        foreach (['mains', 'tdrs', 'workorder_std_processes', 'workorder_std_process_items',
+        foreach (['mains', 'tdrs', 'workorder_std_processes', 'workorder_std_process_items', 'workorder_std_adjustments',
+            'workorder_part_receipts',
             'wo_bushing_lines', 'wo_bushing_batches', 'workorder_part_group_selections',
             'workorder_assy_configuration_choices', 'log_cards'] as $table) {
             foreach (DB::table($table)->whereIn('workorder_id', $ids)->orderBy('id')->get() as $row) {

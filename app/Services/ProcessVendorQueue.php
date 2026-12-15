@@ -25,7 +25,7 @@ class ProcessVendorQueue
                     ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(self::EARLY_RELEASE_PROCESS)])));
     }
 
-    public function rows(?array $workorderIds = null): Collection
+    public function rows(?array $workorderIds = null, ?Workorder $stdPreview = null): Collection
     {
         $this->specifications = Process::query()->pluck('process', 'id')->all();
         $this->processSheets = ProcessName::pluck('process_sheet_name', 'name')->all();
@@ -40,11 +40,14 @@ class ProcessVendorQueue
         $stdNames = ProcessName::whereIdentityNames(array_values(WorkorderStdListProcessesService::NAME_BY_KEY))->get()
             ->keyBy(fn ($name) => $name->identityName());
         foreach ($workorders as $wo) {
+            if ($stdPreview && $wo->is($stdPreview)) {
+                $wo->std_workflow_version = $stdPreview->stdWorkflowVersion();
+            }
             $approval = $wo->approve_at && $wo->approve_at->lte(now());
             $inspection = $wo->main->first(fn ($main) => !$main->ignore_row && $main->date_finish
                 && $main->date_finish->lte(today())
                 && preg_replace('/\s+/', ' ', mb_strtolower(trim($main->task?->name ?? ''))) === 'post disassembly inspection');
-            if (strcasecmp(trim($wo->instruction?->name ?? ''), 'Overhaul') === 0) {
+            if ($wo->usesStdProcesses()) {
                 $previousComplete = true;
                 foreach (self::STD_ORDER as $type) {
                     $name = $stdNames->get(WorkorderStdListProcessesService::NAME_BY_KEY[$type]);
@@ -76,6 +79,9 @@ class ProcessVendorQueue
                     $previousComplete = $previousComplete && $this->complete($source);
                     if (!$previousComplete) break;
                 }
+            }
+            if ($stdPreview) {
+                continue;
             }
             foreach ($wo->tdrs as $tdr) {
                 if (!$tdr->component || $tdr->result_status === 'scrapped' || (int) $tdr->qty < 1) continue;

@@ -24,11 +24,12 @@
         F: 'applicability', G: 'applicability_variant', H: 'approval_number', I: 'issue_date', J: 'workorder_number', K: 'notes',
     };
     const searchFields = ['C', 'D', 'E', 'H', 'J'];
+    const descriptionOrder = new Intl.Collator('en-CA', { sensitivity: 'base' });
     const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const stripWorkorderPrefix = value => value.replace(/^wo?\s*(?=\d)/, '');
     const records = new Map();
     const afterImportedRows = Number.MAX_SAFE_INTEGER;
-    const compareRows = (left, right) => (left.sourceRow ?? afterImportedRows) - (right.sourceRow ?? afterImportedRows)
+    const compareEntryOrder = (left, right) => (left.sourceRow ?? afterImportedRows) - (right.sourceRow ?? afterImportedRows)
         || (left.addedAt || '').localeCompare(right.addedAt || '') || Number(BigInt(left.id) - BigInt(right.id));
     const rowHeight = parseFloat(getComputedStyle(register).getPropertyValue('--ec-row-height'));
     const overscan = 12;
@@ -49,9 +50,28 @@
     let pdfMenuTarget;
     let deletingPdf = false;
 
+    function compareRows(left, right) {
+        const [column, direction] = (parameters.get('sort') ?? '').split(':');
+        if (column) {
+            const leftValue = left.sortValues[column];
+            const rightValue = right.sortValues[column];
+            const missing = Number(!leftValue) - Number(!rightValue);
+            if (missing) return missing;
+            const difference = column === 'description' ? descriptionOrder.compare(leftValue, rightValue) : leftValue - rightValue;
+            if (difference) return direction === 'desc' ? -difference : difference;
+        }
+        return compareEntryOrder(left, right);
+    }
+
     function indexRecord(record) {
         record.normalized = Object.fromEntries(Object.entries(columnFields).map(([column, field]) =>
             [column, normalize(record.values[field] || '')]));
+        if (record.approvalLabel) record.normalized.H += ' ' + normalize(record.approvalLabel);
+        record.sortValues = {
+            wo: Number(String(record.values.workorder_number ?? '').match(/\d{1,12}/)?.[0] ?? 0),
+            sec: Number(record.values.form_line) || 0,
+            description: (record.values.description ?? '').trim(),
+        };
         records.set(record.id, record);
         return record;
     }
@@ -62,24 +82,26 @@
         const bodyFont = getComputedStyle(scroll.querySelector('.ec-sheet'));
         const normal = bodyFont.fontWeight + ' ' + bodyFont.fontSize + ' ' + bodyFont.fontFamily;
         const bold = '700 ' + bodyFont.fontSize + ' ' + bodyFont.fontFamily;
-        for (const [column, widthProperty, minimum, allowance] of [
+        for (const [column, widthProperty, minimum, allowance, maximum = Infinity] of [
             ['C', '--ec-description-width', 164, 19],
             ['D', '--ec-assembly-width', 72, 9],
             ['E', '--ec-part-width', 72, 9],
             ['F', '--ec-applicability-width', 60, 19],
             ['G', '--ec-applicability-variant-width', 60, 19],
-            ['H', '--ec-approval-width', 76, 19],
+            ['H', '--ec-approval-width', 76, 19, 180],
         ]) {
             const field = columnFields[column];
             let contentWidth = 0;
             for (const record of records.values()) {
-                const text = record.values[field];
+                const text = column === 'H' && record.approvalLabel
+                    ? `${record.values[field] || ''} ${record.approvalLabel}` : record.values[field];
                 if (!text) continue;
                 const isBold = record.colors?.[field]?.bold ?? record.format?.[column]?.includes('ec-sheet-red-bold');
                 measure.font = isBold ? bold : normal;
                 contentWidth = Math.max(contentWidth, measure.measureText(text.replace(/\s+/g, ' ').trim()).width);
             }
-            register.style.setProperty(widthProperty, Math.max(minimum, Math.ceil(contentWidth + allowance)) + 'px');
+            const width = Math.min(maximum, Math.max(minimum, Math.ceil(contentWidth + allowance)));
+            register.style.setProperty(widthProperty, width + 'px');
         }
     }
 
@@ -94,7 +116,7 @@
         delete row.dataset.ecDraft;
         Object.assign(row.dataset, {
             ecEntry: id, ecVersion: record.version, ecStatus: record.status, ecAddedAt: record.addedAt || '',
-            ecSourceRow: record.sourceRow ?? '',
+            ecSourceRow: record.sourceRow ?? '', ecApprovalLabel: record.approvalLabel || '',
             ecUpdate: entryUrl(register.dataset.ecRowUpdate, id), ecColors: JSON.stringify(colors || {}),
         });
         for (const cell of row.querySelectorAll('[data-ec-field]')) {
@@ -103,7 +125,13 @@
             const display = field === 'issue_date' ? value ?? record.issueDateText : value;
             cell.dataset.ecValue = value ?? '';
             if (display !== null && display !== undefined) cell.setAttribute('aria-label', `${cell.getAttribute('aria-label')} ${display}`);
-            cell.firstElementChild.textContent = display ?? '';
+            cell.querySelector('[data-ec-cell-value]').textContent = display ?? '';
+            if (field === 'approval_number' && record.approvalLabel) {
+                const label = cell.querySelector('[data-ec-approval-label]');
+                label.textContent = label.title = record.approvalLabel;
+                label.hidden = false;
+                cell.setAttribute('aria-label', `${cell.getAttribute('aria-label')} ${record.approvalLabel}`);
+            }
             const classes = record.format[column]?.match(/\S+/g);
             if (classes) cell.classList.add(...classes);
             const style = colors?.[field];
@@ -407,7 +435,7 @@
             if (status && record.status !== status) return false;
             const received = record.correspondence === 'received';
             if (receivedOnly && !received) return false;
-            if (waitingOnly && (received || !record.sentOn || record.issueDate || record.issueDateText?.trim())) return false;
+            if (waitingOnly && (received || record.status === 'not_required' || !record.sentOn || record.issueDate || record.issueDateText?.trim())) return false;
             if (type && values.type !== type) return false;
             if (applicability && normalized.F !== applicability) return false;
             if (term && !searchFields.some(column => normalized[column].includes(term)) && !normalized.J.includes(number)) return false;
@@ -451,7 +479,7 @@
     function insertRow(row) {
         const { ecEntry: id, ecVersion: version, ecStatus: status, ecCustomerId: customerId, ecIssueDate: issueDate,
             ecIssueDateText: issueDateText, ecSentOn: sentOn, ecAddedAt: addedAt, ecSourceRow, ecFilterIds,
-            ecCorrespondence: correspondence, ecDocuments } = row.dataset;
+            ecCorrespondence: correspondence, ecDocuments, ecApprovalLabel: approvalLabel } = row.dataset;
         const values = Object.fromEntries(Array.from(row.querySelectorAll('[data-ec-field]'),
             cell => [cell.dataset.ecField, cell.dataset.ecValue]));
         const workorderCell = row.querySelector('[data-ec-field="workorder_number"]');
@@ -461,7 +489,7 @@
         } : null;
         records.get(id)?.row?.remove();
         const sourceRow = ecSourceRow ? Number(ecSourceRow) : null;
-        const record = indexRecord({ id, version, status, customerId, issueDate, issueDateText, sentOn, sourceRow, addedAt, row, values, workorder,
+        const record = indexRecord({ id, version, status, customerId, issueDate, issueDateText, sentOn, sourceRow, addedAt, row, values, workorder, approvalLabel,
             ids: JSON.parse(ecFilterIds), correspondence, documents: JSON.parse(ecDocuments || '[]') });
         record.colors = JSON.parse(row.dataset.ecColors || '{}');
         record.format = Object.fromEntries(Object.entries(columnFields).map(([column, field]) =>
@@ -490,6 +518,8 @@
             record.values.approval_number = approval.number;
             record.ids.H = approval.filterId;
             record.version = approval.version;
+            record.status = approval.status;
+            record.approvalLabel = approval.label;
             record.row?.remove();
             delete record.row;
             indexRecord(record);
@@ -563,6 +593,15 @@
         lastTop = scroll.scrollTop;
         lastLeft = scroll.scrollLeft;
         renderWindow();
+    }
+
+    function returnLocation(row) {
+        const url = new URL(register.dataset.ecRegisterUrl);
+        url.search = parameters.toString();
+        const offset = row.getBoundingClientRect().top - headings.getBoundingClientRect().bottom;
+        url.searchParams.set('worksheet_position', [row.dataset.ecEntry, Math.round(scroll.scrollTop),
+            Math.round(scroll.scrollLeft), Math.round(offset)].join(','));
+        return url;
     }
 
     function savePosition() {
@@ -643,12 +682,19 @@
         try {
             if (!(await (register.ecInline?.finishForFilter() ?? true)) || revision !== filterRevision) return false;
             capturePosition();
-            parameters = new URL(url).searchParams;
+            const destination = new URL(url);
+            destination.searchParams.delete('worksheet_position');
+            const sortChanged = parameters.get('sort') !== destination.searchParams.get('sort');
+            parameters = destination.searchParams;
             matchesFilters = buildMatcher(parameters);
+            if (sortChanged) {
+                position = null;
+                scroll.scrollTop = 0;
+            }
             drawRows(matchesFilters);
-            restorePosition();
+            if (!sortChanged) restorePosition();
             register.ecInline?.refreshGridFocus();
-            window.history.replaceState(window.history.state, '', url);
+            window.history.replaceState(window.history.state, '', destination);
             return true;
         } finally {
             if (revision === filterRevision) {
@@ -724,5 +770,5 @@
             exportButton.disabled = printButton.disabled;
         }
     });
-    register.ecWorksheet = { filter, insertRow, removeRow, updateDocuments, columnOptions, adjacentRow };
+    register.ecWorksheet = { filter, insertRow, removeRow, updateDocuments, columnOptions, adjacentRow, returnLocation };
 })();
