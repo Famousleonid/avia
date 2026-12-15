@@ -1,10 +1,6 @@
 @php($paperCountBadgeStyle = 'position: absolute; top: -5px; left: 2px; min-width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: .7rem; padding: 0 5px;')
 <div class="tdr-show-paper-extra ms-2" id="tdr-prl-paper-group">
-                            @if($current_wo->usesStdReview())
-                                <x-paper-button text="PRL Review" href="{{ route('tdrs.prl-review', $current_wo) }}"
-                                                target="_blank" color="outline-primary"/>
-                            @endif
-                            @if(($kitPrlCount ?? 0) > 0)
+                            @if($current_wo->isOverhaul() && ($kitPrlCount ?? 0) > 0)
                                 <div class="position-relative d-inline-block ">
                                     <x-paper-button text="KIT"
                                                     href="{{ route('tdrs.kitForm', ['id' => $current_wo->id]) }}"

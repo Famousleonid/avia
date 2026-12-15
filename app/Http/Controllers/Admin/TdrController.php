@@ -1829,15 +1829,12 @@ class TdrController extends Controller
         $bushingComponents = BushingPrlGrouping::candidates($components);
         $hasBushings = $bushingComponents->isNotEmpty();
         $bushingPrlCount = $tdrFragment ? 0 : app(TdrPrintFormController::class)->countBushingPrlRows($current_wo);
-        $kitComponents = $this->filterComponentsForUnit(
-            Component::query()
-                ->whereIn('manual_id', $current_wo->usedManualIds())
-                ->where('kit', true)
-                ->get(),
-            $current_wo
-        );
-        if (! $current_wo->isOverhaul() || $current_wo->scope_type === Unit::SCOPE_COMPONENT) {
-            $kitComponents = collect();
+        $kitComponents = collect();
+        if ($current_wo->isOverhaul() && $current_wo->scope_type !== Unit::SCOPE_COMPONENT) {
+            $kitComponents = $this->filterComponentsForUnit(
+                Component::query()->whereIn('manual_id', $current_wo->usedManualIds())->where('kit', true)->get(),
+                $current_wo
+            );
         }
         $kitBushingIds = BushingPrlGrouping::candidates($kitComponents)->pluck('id');
         $bushingGroupKeys = $this->showCalculation->grouping->explicitKeys($kitComponents->pluck('manual_id')->all(), 'bushing');

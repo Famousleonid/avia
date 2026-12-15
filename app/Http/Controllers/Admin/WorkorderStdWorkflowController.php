@@ -21,7 +21,6 @@ class WorkorderStdWorkflowController extends Controller
     public function preview(
         Request $request,
         Workorder $workorder,
-        TdrPrintFormController $forms,
         WorkorderStdProcessItemsService $items,
         ProcessVendorQueue $queue,
     ) {
@@ -29,13 +28,6 @@ class WorkorderStdWorkflowController extends Controller
 
         $candidate = clone $workorder;
         $candidate->std_workflow_version = Workorder::STD_REVIEW_V1;
-        $reviewRows = $forms->prlReviewRows($candidate);
-        $prl = [
-            'current' => $forms->prlPrintRows($workorder)->count(),
-            'ordinary' => $forms->prlPrintRows($candidate)->count(),
-            'review' => $reviewRows->count(),
-        ];
-        $orders = $reviewRows->whereNotNull('review_tdr_id');
         $processQty = collect(StdProcess::validStdValues())->mapWithKeys(fn (string $type): array => [
             $type => collect($items->snapshotRowsForWorkorder($candidate, $type, true))->sum('qty'),
         ]);
@@ -46,7 +38,7 @@ class WorkorderStdWorkflowController extends Controller
 
         $view = $request->boolean('fragment') ? 'admin.tdrs.partials.std-workflow-summary' : 'admin.tdrs.std-workflow-preview';
 
-        return response()->view($view, compact('workorder', 'prl', 'orders', 'processQty', 'queueRows', 'existingHistory'))
+        return response()->view($view, compact('workorder', 'processQty', 'queueRows', 'existingHistory'))
             ->header('Cache-Control', 'no-store, private');
     }
 

@@ -484,11 +484,9 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/bushingPrlForm/{id}', [TdrPrintFormController::class, 'bushingPrlForm'])->name('tdrs.bushingPrlForm');
         Route::get('tdrs/bushPrlForm/{id}', [TdrPrintFormController::class, 'bushPrlForm'])->name('tdrs.bushPrlForm');
         Route::get('tdrs/kitForm/{id}', [TdrPrintFormController::class, 'kitForm'])->name('tdrs.kitForm');
-        Route::get('tdrs/{workorder}/prl-review', [TdrPrintFormController::class, 'prlReview'])->name('tdrs.prl-review');
-        Route::patch('workorders/{workorder}/prl-review/bulletin/{tdr}', [TdrPrintFormController::class, 'updateReviewBulletin'])->name('tdrs.prl-review.bulletin');
+        Route::get('tdrs/{workorder}/prl-review', fn ($workorder) => redirect()->route('tdrs.prlForm', ['id' => $workorder]))
+            ->name('tdrs.prl-review');
         Route::patch('workorders/{workorder}/kit-prl-crossouts/{component}', [WorkorderKitPrlCrossoutController::class, 'update'])->name('tdrs.kit-crossouts.update');
-        Route::patch('workorders/{workorder}/prl-review-crossouts/{component}', [WorkorderKitPrlCrossoutController::class, 'update'])
-            ->defaults('form_type', 'rpr')->name('tdrs.prl-review.crossout');
         Route::get('workorders/{workorder}/bushing-selection', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'show'])->name('workorders.bushing-selection.show');
         Route::patch('workorders/{workorder}/bushing-selection/{component}', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'update'])->name('workorders.bushing-selection.update');
         Route::get('tdrs/specProcessForm/{id}', [TdrPrintFormController::class, 'specProcessForm'])->name('tdrs.specProcessForm');

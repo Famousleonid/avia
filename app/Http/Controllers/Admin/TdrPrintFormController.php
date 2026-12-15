@@ -75,12 +75,6 @@ class TdrPrintFormController extends Controller
     public function prlPrintRows(Workorder $workorder)
     {
         $rows = $this->prlRows($workorder);
-        if ($workorder->usesStdReview()) {
-            $positions = $this->prlReviewCandidates($workorder)->keyBy('id');
-
-            return $rows->reject(fn ($row): bool => $this->orderBelongsToPrlReview($row, $positions))
-                ->values();
-        }
         if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
             return $rows;
         }
@@ -343,116 +337,14 @@ class TdrPrintFormController extends Controller
 
     public function kitRows(Workorder $workorder, bool $includeExtraBushings = false, bool $forStdExclusions = false)
     {
+        // A detached received part does not inherit the complete unit's overhaul KIT.
+        if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
+            return collect();
+        }
+
         $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)->where('form_type', 'kit')
             ->pluck('component_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
         return $this->buildKitPrlRows($workorder, $crossouts, $includeExtraBushings, $forStdExclusions);
-    }
-
-    public function prlReview(Request $request, Workorder $workorder)
-    {
-        abort_unless($workorder->usesStdReview() && $request->user()?->can('workorders.view', $workorder), 403);
-
-        return $this->renderPrlForm(
-            $workorder,
-            $this->prlReviewRows($workorder),
-            showPrintMarkQr: false,
-            printSettingsProfile: 'kit',
-            kitInteractive: $workorder->canEditStdReview($request->user()),
-            prlReview: true,
-        );
-    }
-
-    public function updateReviewBulletin(Request $request, Workorder $workorder, Tdr $tdr)
-    {
-        abort_unless($workorder->canEditStdReview($request->user()) && (int) $tdr->workorder_id === (int) $workorder->id, 403);
-        abort_unless($this->prlRows($workorder)->contains(fn ($row): bool => $row instanceof Tdr && $row->id === $tdr->id), 422);
-        $validated = $request->validate(['manual_service_bulletin_id' => ['nullable', 'integer',
-            \Illuminate\Validation\Rule::exists('manual_service_bulletins', 'id')
-                ->whereIn('manual_id', $workorder->usedManualIds())->whereNull('deleted_at'),
-        ]]);
-        $tdr->update(['manual_service_bulletin_id' => $validated['manual_service_bulletin_id'] ?? null]);
-
-        return back();
-    }
-
-    public function prlReviewCandidates(Workorder $workorder): \Illuminate\Support\Collection
-    {
-        $components = $this->filterKitComponentsForUnit(Component::whereIn('manual_id', $workorder->usedManualIds())
-            ->where(fn ($query) => $query->where('kit', true)->orWhere(fn ($query) => $query->bushingCandidates()))
-            ->with('manual:id,number')->get(), $workorder);
-        $families = BushingPrlGrouping::groups(BushingPrlGrouping::candidates($components), $this->partsGrouping);
-        $bushings = $families->filter(fn ($family): bool => $family->contains('kit', true))->flatten(1);
-
-        return $components->where('kit', true)->concat($bushings)->unique('id')->values();
-    }
-
-    private function orderBelongsToPrlReview($row, \Illuminate\Support\Collection $positions): bool
-    {
-        if ($row instanceof Tdr) {
-            return $positions->has((int) $row->component_id) || $positions->has((int) $row->order_component_id);
-        }
-        $active = collect($row['prl_part_numbers'] ?? [])->reject(fn (array $option): bool => ! empty($option['crossed_out']));
-        if ($active->isNotEmpty()) {
-            return $active->every(fn (array $option): bool => $positions->has((int) $option['component_id']));
-        }
-
-        return $positions->has((int) data_get($row, 'component.id'));
-    }
-
-    public function prlReviewRows(Workorder $workorder): \Illuminate\Support\Collection
-    {
-        $positions = $this->prlReviewCandidates($workorder)->keyBy('id');
-        $orders = $this->prlRows($workorder)->filter(fn ($row): bool => $this->orderBelongsToPrlReview($row, $positions));
-        $orderedIds = $orders->flatMap(fn ($row) => $row instanceof Tdr
-            ? [$row->component_id, $row->order_component_id]
-            : array_merge([data_get($row, 'component.id')], collect($row['prl_part_numbers'] ?? [])->reject('crossed_out')->pluck('component_id')->all()))
-            ->filter()->map(fn ($id): int => (int) $id)->flip();
-        $manualCrossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)->where('form_type', 'rpr')
-            ->pluck('component_id')->mapWithKeys(fn ($id): array => [(int) $id => true])->all();
-        $candidates = $this->buildKitPrlRowsForComponents($positions->reject(fn ($part) => $orderedIds->has($part->id)), '',
-            $this->partGroupCrossedOutIdentities($workorder, forKit: true), $manualCrossouts);
-
-        $actual = $orders->map(function ($order) use ($positions, $manualCrossouts): array {
-            if ($order instanceof Tdr) {
-                $part = $order->orderComponent ?? $order->component;
-                $row = $this->makePrlArrayRow($part, max(1, (int) $order->qty));
-                $assembly = $order->orderComponentAssembly;
-                $row['component']['ipl_num'] = $assembly?->assy_ipl_num ?: $part->ipl_num;
-                $row['component']['part_number'] = $assembly?->assy_part_number ?: $part->part_number;
-                $row['codes']['code'] = (string) ($order->codes?->code ?? '');
-                $row['po_num'] = $order->po_num;
-                $row['receipt_key'] = 'review:tdr:'.$order->id;
-                $row['review_tdr_id'] = $order->id;
-                $row['notes'] = collect([$order->group_crossout_reason, $order->notes])
-                    ->filter()->unique()->implode('; ');
-                $reviewPositionId = $positions->has((int) $order->component_id) ? (int) $order->component_id : $part->id;
-                $row['kit_component_options'] = [[
-                    'component_id' => $reviewPositionId, 'ipl_num' => $row['component']['ipl_num'],
-                    'part_number' => $row['component']['part_number'],
-                    'qty' => (int) $order->qty,
-                ]];
-            } else {
-                $row = $order;
-                $row['kit_component_options'] ??= $row['prl_part_numbers'] ?? [[
-                    'component_id' => $row['component']['id'], 'ipl_num' => $row['component']['ipl_num'],
-                    'part_number' => $row['component']['part_number'],
-                ]];
-                unset($row['prl_part_numbers']);
-            }
-            $row['kit_component_options'] = array_map(function (array $option) use ($manualCrossouts): array {
-                if (isset($manualCrossouts[$option['component_id']])) {
-                    $option['manual_crossed_out'] = true;
-                    $option['crossed_out'] = true;
-                }
-
-                return $option;
-            }, $row['kit_component_options']);
-            $row['prl_crossed_out'] = collect($row['kit_component_options'])->every(fn ($option) => ! empty($option['crossed_out']));
-
-            return $row;
-        });
-
-        return $this->sortKitPrlRows($candidates->concat($actual));
     }
 
     private function renderPrlForm(
@@ -462,7 +354,6 @@ class TdrPrintFormController extends Controller
         bool $showPrintMarkQr = true,
         string $printSettingsProfile = 'prl',
         bool $kitInteractive = false,
-        bool $prlReview = false,
     )
     {
         $manual_id = $current_wo->unit->manual_id;
@@ -496,7 +387,7 @@ class TdrPrintFormController extends Controller
             'formTitle',
             'showPrintMarkQr',
             'printSettingsProfile',
-            'kitInteractive', 'prlReview'
+            'kitInteractive'
         ));
     }
 
@@ -813,11 +704,6 @@ class TdrPrintFormController extends Controller
         bool $forStdExclusions = false
     )
     {
-        // A detached received part does not inherit the complete unit's overhaul KIT.
-        if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
-            return collect();
-        }
-
         $manualIds = $workorder->usedManualIds();
         $kitComponents = $this->filterKitComponentsForUnit(
             Component::query()
@@ -1190,7 +1076,7 @@ class TdrPrintFormController extends Controller
 
     private function partGroupCrossedOutIdentities(Workorder $workorder, bool $forKit = false, ?array $coverage = null): array
     {
-        if (! $workorder->isOverhaul() && ! ($forKit && $workorder->usesStdReview())) {
+        if (! $workorder->isOverhaul()) {
             return ['component_ids' => [], 'part_numbers' => [], 'reasons' => []];
         }
         $coverage ??= $this->coverageResolver()

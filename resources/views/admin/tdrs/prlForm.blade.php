@@ -589,11 +589,7 @@
         ⚙️ Print Settings
     </button>
 </div>
-@if(($prlReview ?? false) && count($ordersParts ?? []) === 0)
-    <div class="alert alert-info no-print mx-3 mt-2 mb-2" role="status">
-        No KIT positions match this work order. PRL Review uses the KIT list configured in its manuals.
-    </div>
-@elseif($kitInteractive ?? false)
+@if($kitInteractive ?? false)
     <div class="mx-3 mb-2 text-secondary small no-print kit-prl-interaction-hint">
         Click an unlocked KIT position to cross it out or restore it. Automatic cross-outs are locked.
     </div>

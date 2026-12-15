@@ -51,12 +51,12 @@ class WorkorderStdReviewTest extends TestCase
             ->assertSee('data-std-workflow-preview', false)->assertSee('tdrStdWorkflowModal')
             ->assertDontSee('NDT STD');
         $this->get($ordinary)->assertOk()->assertSee($replacement->part_number);
-        $this->get(route('tdrs.prl-review', $wo))->assertForbidden();
+        $this->get(route('tdrs.prl-review', $wo))->assertRedirect($ordinary);
         $this->getJson($papers)->assertForbidden();
         $this->assertEmpty($queue->rows([$wo->id])->where('source', 'STD PAINT'));
         $beforePreview = $wo->stdProcessItems()->orderBy('id')->get()->toArray();
-        $this->get($preview)->assertOk()->assertSee($replacement->part_number);
-        $this->get($preview.'?fragment=1')->assertOk()->assertSee($replacement->part_number)
+        $this->get($preview)->assertOk()->assertSee('Standard processes after applying')->assertDontSee('Printed parts lists');
+        $this->get($preview.'?fragment=1')->assertOk()->assertSee('Standard processes after applying')
             ->assertSee('data-can-apply="1"', false)->assertDontSee('Keep current workflow');
         $this->assertSame(Workorder::STD_LEGACY, $wo->fresh()->stdWorkflowVersion());
         $this->assertSame($beforePreview, $wo->stdProcessItems()->orderBy('id')->get()->toArray());
@@ -68,9 +68,10 @@ class WorkorderStdReviewTest extends TestCase
         $groups = $this->getJson($papers)->assertOk()->json();
         $this->assertStringNotContainsString('data-std-workflow-preview', $groups['std']);
         $this->assertStringContainsString('NDT STD', $groups['std']);
-        $this->assertStringContainsString('PRL Review', $groups['prl']);
-        $this->get($ordinary)->assertOk()->assertDontSee($replacement->part_number);
-        $this->get(route('tdrs.prl-review', $wo))->assertOk()->assertSee($replacement->part_number);
+        $this->assertStringContainsString($ordinary, $groups['prl']);
+        $this->assertStringNotContainsString('PRL Review', $groups['prl']);
+        $this->get($ordinary)->assertOk()->assertSee($replacement->part_number);
+        $this->get(route('tdrs.prl-review', $wo))->assertRedirect($ordinary);
         $this->assertSame(2, $queue->rows([$wo->id])->firstWhere('component_id', $paint->id)['qty']);
         $this->assertSame('PO-HISTORICAL', $order->fresh()->po_num);
         $this->assertSame(Workorder::STD_LEGACY, $closed->fresh()->stdWorkflowVersion());
@@ -139,7 +140,7 @@ class WorkorderStdReviewTest extends TestCase
             $this->patch(route('workorders.std-workflow.apply', $wo))->assertForbidden();
 
             $wo->forceFill(['std_workflow_version' => Workorder::STD_REVIEW_V1])->saveQuietly();
-            $this->get(route('tdrs.prl-review', $wo))->assertForbidden();
+            $this->get(route('tdrs.prl-review', $wo))->assertRedirect(route('tdrs.prlForm', $wo->id));
             $this->getJson(route('workorders.std-review.parts', [$wo, 'ndt']).'?ipl='.$part->ipl_num)->assertForbidden();
             foreach (['ndt', 'cad', 'stress', 'paint'] as $type) {
                 $this->get(route('tdrs.'.$type.'Std', $wo->id))->assertForbidden();
@@ -229,7 +230,7 @@ class WorkorderStdReviewTest extends TestCase
         $overhaul = $this->createOverhaulInstruction();
         $wo->update(['instruction_id' => $overhaul->id]);
         $this->patchJson($update, ['action' => 'crossout', 'crossed_out' => true])->assertForbidden();
-        $this->get(route('tdrs.prl-review', $wo))->assertForbidden();
+        $this->get(route('tdrs.prl-review', $wo))->assertRedirect(route('tdrs.prlForm', $wo->id));
     }
 
     /** @dataProvider manuallyReviewableStdSheets */
@@ -240,10 +241,19 @@ class WorkorderStdReviewTest extends TestCase
         $before = $this->createComponent($manual, ['ipl_num' => '1-70', $flag => true]);
         $part = $this->createComponent($manual, ['ipl_num' => '1-80', $flag => true]);
         $after = $this->createComponent($manual, ['ipl_num' => '1-90', $flag => true]);
+        $ordered = $this->createComponent($manual, ['ipl_num' => '1-100', $flag => true]);
+        $repair = $this->createComponent($manual, ['ipl_num' => '1-110', $flag => true]);
+        $this->createOrder($wo, $ordered, $ordered, 1);
+        Tdr::create([
+            'workorder_id' => $wo->id, 'component_id' => $repair->id, 'qty' => 1,
+            'necessaries_id' => Necessary::firstOrCreate(['name' => 'Repair'])->id,
+            'codes_id' => Code::firstOrCreate(['name' => 'Damaged'], ['code' => 'DMG'])->id,
+        ]);
         $form = route('tdrs.'.$type.'Std', $wo->id);
         $update = route('workorders.std-review.update', [$wo, $type, $part]);
         $expectedOrder = [$before->part_number, $part->part_number, $after->part_number];
-        $this->get($form)->assertOk()->assertSeeInOrder($expectedOrder)->assertSee('Show crossed-out rows');
+        $this->get($form)->assertOk()->assertSeeInOrder($expectedOrder)->assertSee('Show crossed-out rows')
+            ->assertDontSee($ordered->part_number)->assertDontSee($repair->part_number);
         $this->patchJson($update, ['action' => 'crossout', 'crossed_out' => true])->assertOk();
         $this->get($form)->assertOk()->assertDontSee($part->part_number);
         $hidden = $this->get($form.'?show_excluded=1')->assertOk()->assertSeeInOrder($expectedOrder)
@@ -251,34 +261,37 @@ class WorkorderStdReviewTest extends TestCase
             ->assertSee('data-std-review-field="part_number"', false)
             ->assertSee('data-std-review-field="description"', false)
             ->assertSee('title="Restore this position"', false)->assertDontSee('std-hidden-positions');
-        $this->assertSame([false, true, false], array_column($hidden->viewData($type.'_components'), 'manual_crossed_out'));
+        $visibleFixtureRows = fn ($response) => collect($response->viewData($type.'_components'))
+            ->whereIn('part_number', $expectedOrder)->pluck('manual_crossed_out')->all();
+        $this->assertSame([false, true, false], $visibleFixtureRows($hidden));
 
         $this->patchJson($update, ['action' => 'crossout', 'crossed_out' => false])->assertOk();
         $restored = $this->get($form.'?show_excluded=1')->assertOk()->assertSeeInOrder($expectedOrder);
-        $this->assertSame([false, false, false], array_column($restored->viewData($type.'_components'), 'manual_crossed_out'));
+        $this->assertSame([false, false, false], $visibleFixtureRows($restored));
+        $this->get($form)->assertOk()->assertSeeInOrder($expectedOrder)
+            ->assertDontSee($ordered->part_number)->assertDontSee($repair->part_number);
     }
 
     public static function manuallyReviewableStdSheets(): array
     {
         return [
             'NDT' => ['ndt', 'ndt_list', 'data-row-ndt'],
+            'CAD' => ['cad', 'cad_list', 'data-row'],
             'Stress Relief' => ['stress', 'stress_relief_list', 'data-row'],
         ];
     }
 
-    public function test_review_keeps_orders_on_their_printed_list_and_never_cancels_receipts(): void
+    public function test_repair_prints_actual_orders_in_ordinary_prl_without_kit_candidates(): void
     {
         $wo = $this->openReviewWorkorder('Repair');
         $manual = $wo->unit->manuals;
-        $review = route('tdrs.prl-review', $wo);
-        $this->get($review)->assertOk()->assertSee('No KIT positions match this work order');
+        $prl = route('tdrs.prlForm', $wo->id);
         $kit = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-30', 'units_assy' => 3, 'ndt_list' => true]);
         $blank = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-40', 'units_assy' => 2, 'ndt_list' => true]);
         $replacement = $this->createComponent($manual, ['ipl_num' => '1-31', 'units_assy' => 3]);
         $extra = $this->createComponent($manual, ['ipl_num' => '1-50', 'units_assy' => 2]);
-        $initial = $this->get($review)->assertOk()->assertSee($kit->part_number)->assertSee($blank->part_number);
-        $this->assertEqualsCanonicalizing([$kit->id, $blank->id], collect($initial->viewData('ordersParts'))->pluck('component.id')->all());
-        $this->assertSame(['', ''], collect($initial->viewData('ordersParts'))->pluck('codes.code')->all());
+        $this->get($prl)->assertOk()->assertDontSee($kit->part_number)->assertDontSee($blank->part_number)
+            ->assertViewHas('ordersParts', fn ($rows): bool => $rows->isEmpty());
 
         $order = $this->createOrder($wo, $kit, $replacement, 2);
         $extraOrder = $this->createOrder($wo, $extra, $extra, 1);
@@ -288,35 +301,67 @@ class WorkorderStdReviewTest extends TestCase
         $order->update(['manual_service_bulletin_id' => $bulletin->id]);
         $extraOrder->update(['manual_service_bulletin_id' => $bulletin->id]);
 
-        $printed = $this->get($review)->assertOk()
+        \App\Models\WorkorderKitPrlCrossout::create([
+            'workorder_id' => $wo->id, 'component_id' => $kit->id, 'form_type' => 'rpr',
+            'created_by_user_id' => $wo->user_id,
+        ]);
+        Tdr::create([
+            'workorder_id' => $wo->id, 'component_id' => $blank->id, 'qty' => 1,
+            'necessaries_id' => Necessary::firstOrCreate(['name' => 'Repair'])->id,
+            'codes_id' => Code::firstOrCreate(['name' => 'Damaged'], ['code' => 'DMG'])->id,
+        ]);
+
+        $printed = $this->get($prl)->assertOk()
             ->assertSee('<title>PARTS REPLACEMENT LIST</title>', false)
             ->assertSee('<strong>PARTS REPLACEMENT LIST</strong>', false)
-            ->assertSee($replacement->part_number)->assertDontSee($extra->part_number)
+            ->assertSee($replacement->part_number)->assertSee($extra->part_number)->assertDontSee($blank->part_number)
             ->assertDontSee('TEST-321')->assertDontSee('Save SB');
-        $rows = collect($printed->viewData('ordersParts'))->keyBy('component.part_number');
-        $this->assertSame('', $rows[$blank->part_number]['codes']['code']);
-        $this->assertSame($order->codes->code, $rows[$replacement->part_number]['codes']['code']);
-        $this->assertSame(2, (int) $rows[$replacement->part_number]['qty']);
+        $rows = collect($printed->viewData('ordersParts'))->keyBy('id');
+        $this->assertEqualsCanonicalizing([$order->id, $extraOrder->id], $rows->keys()->all());
+        $this->assertSame($order->codes->code, $rows[$order->id]->codes->code);
+        $this->assertSame(2, (int) $rows[$order->id]->qty);
         $ndt = $this->get(route('tdrs.ndtStd', $wo->id))->assertOk();
         $ndtByPart = collect($ndt->viewData('ndt_components'))->keyBy('part_number');
         $this->assertSame(1, $ndtByPart[$kit->part_number]->qty);
-        $this->assertSame(2, $ndtByPart[$blank->part_number]->qty);
-        $this->get(route('tdrs.prlForm', $wo->id))->assertOk()
-            ->assertSee($extra->part_number)->assertDontSee($replacement->part_number)
-            ->assertDontSee('TEST-321')->assertDontSee('Save SB');
+        $this->assertSame(1, $ndtByPart[$blank->part_number]->qty);
+        $page = $this->get(route('tdrs.show', $wo->id))->assertOk()->assertSee($prl)
+            ->assertDontSee('PRL Review')->assertDontSee(route('tdrs.kitForm', $wo->id));
+        $this->assertSame(3, $page->viewData('prlPartsCount'));
+        $this->get(route('tdrs.kitForm', $wo->id))->assertRedirect($prl);
+        $this->get(route('tdrs.prl-review', $wo))->assertRedirect($prl);
         $this->assertSame($bulletin->id, (int) $order->fresh()->manual_service_bulletin_id);
         $this->assertSame($bulletin->id, (int) $extraOrder->fresh()->manual_service_bulletin_id);
-
-        $crossout = route('tdrs.prl-review.crossout', [$wo, $kit]);
-        $this->patchJson($crossout, ['crossed_out' => true])->assertOk();
         $this->assertDatabaseHas('workorder_kit_prl_crossouts', [
             'workorder_id' => $wo->id, 'component_id' => $kit->id, 'form_type' => 'rpr',
         ]);
-        $rows = collect($this->get($review)->assertOk()->assertSee($replacement->part_number)->viewData('ordersParts'));
-        $this->assertTrue($rows->firstWhere('component.part_number', $replacement->part_number)['prl_crossed_out']);
         $this->assertCount(2, app(WorkorderPartsList::class)->rows($wo));
         $this->assertDatabaseHas('tdrs', ['id' => $order->id, 'qty' => 2]);
-        $this->patchJson($crossout, ['crossed_out' => false])->assertOk();
+    }
+
+    public function test_overhaul_keeps_a_separate_kit_alongside_the_prl_and_std_sheets(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $this->actingAs($admin)->withSession([
+            'auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword(),
+        ]);
+        $overhaul = $this->createOverhaulInstruction();
+        $overhaul->update(['use_std_processes' => true]);
+        $wo = $this->createWorkorder(['user_id' => $admin->id, 'instruction_id' => $overhaul->id]);
+        $manual = $wo->unit->manuals;
+        $kitPart = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-10', 'ndt_list' => true]);
+        $ordered = $this->createComponent($manual, ['ipl_num' => '1-20']);
+        $this->createOrder($wo, $ordered, $ordered, 1);
+        $kitForm = route('tdrs.kitForm', $wo->id);
+        $prl = route('tdrs.prlForm', $wo->id);
+
+        $this->get(route('tdrs.show', $wo->id))->assertOk()->assertSee($kitForm)->assertSee($prl)
+            ->assertSee('NDT STD')->assertDontSee('PRL Review');
+        $this->get($kitForm)->assertOk()->assertSee($kitPart->part_number)->assertDontSee($ordered->part_number);
+        $this->get($prl)->assertOk()->assertSee($ordered->part_number)->assertDontSee($kitPart->part_number);
+        $this->get(route('tdrs.ndtStd', $wo->id))->assertOk()->assertDontSee($kitPart->part_number);
+        $preview = $this->get(route('tdrs.ndtStd', ['workorder_id' => $wo->id, 'show_excluded' => 1]))->assertOk();
+        $row = collect($preview->viewData('ndt_components'))->firstWhere('part_number', $kitPart->part_number);
+        $this->assertSame('KIT', $row?->group_crossout_reason);
     }
 
     public function test_paint_keeps_repair_qty_and_uses_actual_received_part_for_paint_exception(): void
@@ -359,7 +404,8 @@ class WorkorderStdReviewTest extends TestCase
         $printed = $this->get(route('tdrs.paintStd', $wo->id))->assertOk()->assertSee($replacement->part_number)
             ->assertDontSee('Add by IPL');
         $this->assertSame(5, $printed->viewData('paintSum')['total_qty']);
-        $tdr = $this->get(route('tdrs.show', $wo->id))->assertOk()->assertSee('PRL Review');
+        $tdr = $this->get(route('tdrs.show', $wo->id))->assertOk()->assertSee(route('tdrs.prlForm', $wo->id))
+            ->assertDontSee('PRL Review');
         $this->assertSame(5, $tdr->viewData('stdFormCounts')['paint']);
         $this->postJson($receipt, ['row_key' => $row->id, 'field' => 'received_qty', 'value' => '0'])->assertUnprocessable();
         $this->patchJson($paint, $data + ['qty' => 0])->assertOk();
