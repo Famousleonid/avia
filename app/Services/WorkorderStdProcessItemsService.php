@@ -258,11 +258,11 @@ class WorkorderStdProcessItemsService
             ->orderBy('id')
             ->get();
         $exclusionReasons = $includeExcluded ? $this->tdrExclusionReasons($workorder, $std, $items) : [];
-        $kitQuantities = in_array($std, self::KIT_TYPES, true) && $items->isNotEmpty()
-            ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
-            : [];
+        [$kitQuantities, $mandatoryKitQuantities] = in_array($std, self::KIT_TYPES, true) && $items->isNotEmpty()
+            ? $this->kitQuantities($workorder)
+            : [[], []];
         $rows = $items
-            ->map(function (WorkorderStdProcessItem $item) use ($coverage, $exclusionReasons, $kitQuantities): array {
+            ->map(function (WorkorderStdProcessItem $item) use ($coverage, $exclusionReasons, $kitQuantities, $mandatoryKitQuantities): array {
                 $row = $item->toSnapshotRow();
                 $covered = $coverage[(int) $item->component_id] ?? null;
                 $assyPartNumber = trim((string) ($covered['assy_part_number'] ?? ''));
@@ -277,7 +277,8 @@ class WorkorderStdProcessItemsService
                     return $row;
                 }
                 $kitQty = min((int) $item->base_qty, $kitQuantities[(int) $item->component_id] ?? 0);
-                if ($kitQty > 0 && $kitQty >= (int) $item->base_qty) {
+                $mandatoryKitQty = $mandatoryKitQuantities[(int) $item->component_id] ?? 0;
+                if ($mandatoryKitQty > 0 && $mandatoryKitQty >= (int) $item->base_qty) {
                     $row['group_required_qty'] = (int) $item->base_qty;
                     $row['group_crossed_out'] = true;
                     $row['kit_excluded'] = true;
@@ -351,21 +352,42 @@ class WorkorderStdProcessItemsService
 
         $isSnapshot = $this->snapshotWorkorder === $workorder;
         $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
-        $kit = $candidates->keys()->intersect(self::KIT_TYPES)->isNotEmpty()
-            ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
-            : [];
+        [$kit, $mandatoryKit] = $candidates->keys()->intersect(self::KIT_TYPES)->isNotEmpty()
+            ? $this->kitQuantities($workorder)
+            : [[], []];
 
-        return $candidates->filter(function (Collection $rows, string $type) use ($workorder, $resolver, $kit) {
+        return $candidates->filter(function (Collection $rows, string $type) use ($workorder, $resolver, $kit, $mandatoryKit) {
             $coverage = $resolver->coverageForWorkorder($workorder, $type);
-            $kit = in_array($type, self::KIT_TYPES, true) ? $kit : [];
+            $usesKit = in_array($type, self::KIT_TYPES, true);
 
-            return $rows->contains(function (array $row) use ($coverage, $kit) {
+            return $rows->contains(function (array $row) use ($coverage, $kit, $mandatoryKit, $usesKit) {
                 $id = (int) $row['component_id'];
-                $qty = $this->quantityAfterKit($row['remaining_qty'], $row['base_qty'], $kit[$id] ?? 0);
+                $qty = $this->quantityAfterKit($row['remaining_qty'], $row['base_qty'], $usesKit ? ($kit[$id] ?? 0) : 0);
 
-                return $qty > ($coverage[$id]['covered_qty'] ?? 0);
+                return $qty > ($coverage[$id]['covered_qty'] ?? 0)
+                    && (! $usesKit || ($mandatoryKit[$id] ?? 0) < $row['base_qty']);
             });
         })->keys()->all();
+    }
+
+    private function kitQuantities(Workorder $workorder): array
+    {
+        $isSnapshot = $this->snapshotWorkorder === $workorder;
+        $parts = app(WorkorderPartsList::class);
+        $active = $isSnapshot ? ($this->snapshotKitQuantities)(false) : $parts->kitReplacementQuantities($workorder);
+        if (! $workorder->isOverhaul() || ! $workorder->isCompleteUnitScope()) {
+            return [$active, $active];
+        }
+        $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
+        if ($resolver->coverageForKit($workorder) === $resolver->coverageForKit($workorder, forStdExclusions: true)) {
+            return [$active, $active];
+        }
+
+        // Keep partial quantities based on actual supply so the same parts are not deducted twice.
+        $mandatory = $isSnapshot ? ($this->snapshotKitQuantities)(true)
+            : $parts->kitReplacementQuantities($workorder, forStdExclusions: true);
+
+        return [$active, $mandatory];
     }
 
     private function quantityAfterKit(int $remainingQty, int $baseQty, int $kitQty): int

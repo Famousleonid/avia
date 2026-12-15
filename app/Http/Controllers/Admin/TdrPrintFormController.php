@@ -341,11 +341,11 @@ class TdrPrintFormController extends Controller
         })->values();
     }
 
-    public function kitRows(Workorder $workorder, bool $includeExtraBushings = false)
+    public function kitRows(Workorder $workorder, bool $includeExtraBushings = false, bool $forStdExclusions = false)
     {
         $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $workorder->id)->where('form_type', 'kit')
             ->pluck('component_id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
-        return $this->buildKitPrlRows($workorder, $crossouts, $includeExtraBushings);
+        return $this->buildKitPrlRows($workorder, $crossouts, $includeExtraBushings, $forStdExclusions);
     }
 
     public function prlReview(Request $request, Workorder $workorder)
@@ -806,7 +806,12 @@ class TdrPrintFormController extends Controller
             ->values();
     }
 
-    private function buildKitPrlRows(Workorder $workorder, array $manualCrossedOutComponentIds = [], bool $includeExtraBushings = false)
+    private function buildKitPrlRows(
+        Workorder $workorder,
+        array $manualCrossedOutComponentIds = [],
+        bool $includeExtraBushings = false,
+        bool $forStdExclusions = false
+    )
     {
         // A detached received part does not inherit the complete unit's overhaul KIT.
         if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
@@ -833,7 +838,8 @@ class TdrPrintFormController extends Controller
         $regularKitComponents = $kitComponents
             ->whereNotIn('id', $allBushings->pluck('id'))
             ->values();
-        $partGroupCrossouts = $this->partGroupCrossedOutIdentities($workorder, forKit: true);
+        $coverage = $this->coverageResolver()->coverageForKit($workorder, forStdExclusions: $forStdExclusions);
+        $partGroupCrossouts = $this->partGroupCrossedOutIdentities($workorder, forKit: true, coverage: $coverage);
 
         $regularRows = $this->buildKitPrlRowsForComponents(
             $regularKitComponents,
@@ -852,7 +858,7 @@ class TdrPrintFormController extends Controller
 
         $rows = $this->sortKitPrlRows($regularRows->concat($bushingRows));
         if (! $includeExtraBushings) {
-            return $this->applySharedBushingSelection($workorder, $rows);
+            return $this->applySharedBushingSelection($workorder, $rows, $forStdExclusions);
         }
 
         // Extra bushings are printed for review, but are not KIT supply in the
@@ -984,9 +990,11 @@ class TdrPrintFormController extends Controller
         });
     }
 
-    private function applySharedBushingSelection(Workorder $workorder, $rows)
+    private function applySharedBushingSelection(Workorder $workorder, $rows, bool $forStdExclusions = false)
     {
-        $selection = app(\App\Services\WorkorderBushingSelection::class)->snapshot($workorder, $this->partsCoverageResolver, $this->partsGrouping);
+        $selection = app(\App\Services\WorkorderBushingSelection::class)->snapshot(
+            $workorder, $this->partsCoverageResolver, $this->partsGrouping, $forStdExclusions
+        );
         $selectionOptions = collect($selection['groups'])->flatMap(fn ($group) => $group['options'])->keyBy('id');
         return $rows->map(function ($row) use ($selectionOptions) {
             if (!isset($row['prl_bushing_group'])) return $row;

@@ -9,11 +9,10 @@ use Illuminate\Support\Facades\DB;
 
 class WorkorderPartsList
 {
-    /** Mandatory replacements from the active KIT, excluding Extra Parts and crossed options. */
-    public function kitReplacementQuantities(Workorder $workorder, ?Collection $kitRows = null): array
+    public function kitReplacementQuantities(Workorder $workorder, ?Collection $kitRows = null, bool $forStdExclusions = false): array
     {
         $quantities = [];
-        foreach ($kitRows ?? app(TdrPrintFormController::class)->kitRows($workorder) as $row) {
+        foreach ($kitRows ?? app(TdrPrintFormController::class)->kitRows($workorder, forStdExclusions: $forStdExclusions) as $row) {
             if (! empty($row['prl_crossed_out'])) {
                 continue;
             }

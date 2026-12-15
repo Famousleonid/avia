@@ -1084,11 +1084,14 @@ class PartGroupsTest extends TestCase
                 );
             }
         }
-        $wo->update(['instruction_id' => $this->createOverhaulInstruction()->id]);
+        $overhaul = $this->createOverhaulInstruction();
+        $overhaul->update(['use_std_processes' => true]);
+        $wo->update(['instruction_id' => $overhaul->id]);
         $selection = WorkorderPartGroupSelection::query()->create([
             'workorder_id' => $wo->id, 'manual_part_group_id' => $group->id,
             'manual_part_group_option_id' => $option->id, 'qty' => 1, 'selected_by_user_id' => $admin->id,
         ]);
+        $stdItems = app(WorkorderStdProcessItemsService::class);
         foreach ([1, 2] as $orderedQty) {
             $selection->update(['qty' => $orderedQty]);
             foreach ($scopes as $scope) {
@@ -1100,17 +1103,25 @@ class PartGroupsTest extends TestCase
                     $this->assertArrayNotHasKey($part->id, $coverage);
                 }
             }
-            foreach ($flags as $std => $flag) {
-                $rows = collect(app(WorkorderStdProcessItemsService::class)->snapshotRowsForWorkorder($wo, $std));
+            $calculation = new \App\Services\WorkorderFormCalculation($wo);
+            $this->assertSame($orderedQty === 1 ? ['stress'] : [], $calculation->applicableStdTypes(array_keys($flags)));
+            foreach (array_keys($flags) as $std) {
+                $rows = collect($stdItems->snapshotRowsForWorkorder($wo, $std))->keyBy('component_id');
+                $preview = collect($stdItems->snapshotRowsForWorkorder($wo, $std, true))->keyBy('component_id');
+                $this->assertSame($rows->values()->all(), $calculation->stdRows($std));
                 foreach ($family as $part) {
-                    $row = $rows->firstWhere('component_id', $part->id);
-                    if ($orderedQty === 2) {
-                        $this->assertNull($row);
-                        continue;
+                    $result = $preview->get($part->id);
+                    $this->assertNotNull($result);
+                    if ($std === 'stress' && $orderedQty === 1) {
+                        $this->assertSame(1, $rows->get($part->id)['qty'] ?? null);
+                        $this->assertFalse($result['group_crossed_out']);
+                    } else {
+                        $this->assertFalse($rows->has($part->id));
+                        $this->assertTrue($result['group_crossed_out']);
+                        $this->assertSame(0, $result['qty']);
+                        $this->assertSame(2, $result['group_required_qty']);
+                        $this->assertSame($std === 'stress' ? 'ASSY ASSY-100' : 'KIT', $result['group_crossout_reason']);
                     }
-                    $this->assertNotNull($row);
-                    $this->assertFalse($row['group_crossed_out']);
-                    $this->assertSame(2 - $orderedQty, $row['qty']);
                 }
             }
             $html = $this->actingAs($admin)->get(route('tdrs.kitForm', ['id' => $wo->id]))->assertOk()->getContent();
@@ -1118,7 +1129,56 @@ class PartGroupsTest extends TestCase
                 $this->assertMatchesRegularExpression('/data-kit-prl-component-id="'.$part->id.'".*?data-kit-prl-controller-crossed-out="'.($orderedQty === 2 ? '1' : '0').'"/s', $html);
             }
         }
+        foreach (['ndt', 'cad', 'paint'] as $std) {
+            $form = route('tdrs.'.$std.'Std', $wo->id);
+            $this->get($form)->assertOk()->assertDontSee($member->part_number);
+            $this->get($form.'?show_excluded=1')->assertOk()
+                ->assertSee($member->part_number)
+                ->assertSee('<span class="std-group-crossout-reason">KIT</span>', false);
+        }
+        \App\Models\WorkorderKitPrlCrossout::create([
+            'workorder_id' => $wo->id, 'component_id' => $member->id, 'created_by_user_id' => $admin->id,
+        ]);
+        $this->assertSame('ASSY ASSY-100', collect($stdItems->snapshotRowsForWorkorder($wo, 'ndt', true))
+            ->firstWhere('component_id', $member->id)['group_crossout_reason'] ?? null);
         $this->assertSame(1, ManualPartGroup::where('manual_id', $member->manual_id)->count());
+    }
+
+    public function test_assy_supplied_kit_bushing_is_counted_once_and_retains_kit_priority(): void
+    {
+        [$admin, $wo, $member, $group, $option] = $this->bundleFixture(['prl', 'ndt'], 2);
+        $overhaul = $this->createOverhaulInstruction();
+        $overhaul->update(['use_std_processes' => true]);
+        $wo->update(['instruction_id' => $overhaul->id]);
+        $member->update([
+            'is_bush' => true, 'bush_ipl_num' => $member->ipl_num,
+            'kit' => true, 'ndt_list' => true, 'units_assy' => 3,
+        ]);
+        $ndt = StdProcess::query()->updateOrCreate(
+            ['manual_id' => $member->manual_id, 'component_id' => $member->id, 'std' => 'ndt'],
+            ['process' => '1', 'qty' => 3]
+        );
+        $bushing = WoBushing::create(['workorder_id' => $wo->id]);
+        $line = WoBushingLine::create([
+            'workorder_id' => $wo->id, 'wo_bushing_id' => $bushing->id, 'component_id' => $member->id,
+            'qty' => 2, 'qty_remaining' => 2, 'selection_active' => true,
+        ]);
+        WorkorderPartGroupSelection::query()->create([
+            'workorder_id' => $wo->id, 'manual_part_group_id' => $group->id,
+            'manual_part_group_option_id' => $option->id, 'qty' => 1, 'selected_by_user_id' => $admin->id,
+        ]);
+
+        $service = app(WorkorderStdProcessItemsService::class);
+        $preview = fn () => collect($service->snapshotRowsForWorkorder($wo, 'ndt', true))->firstWhere('component_id', $member->id);
+        $this->assertSame(1, $preview()['qty']);
+
+        $ndt->update(['qty' => 2]);
+        $covered = $preview();
+        $this->assertSame(0, $covered['qty']);
+        $this->assertSame('KIT', $covered['group_crossout_reason']);
+
+        $line->update(['do_not_order' => true]);
+        $this->assertSame('ASSY ASSY-100', $preview()['group_crossout_reason']);
     }
 
     public function test_nested_assy_letter_family_counts_once_per_position_and_respects_scopes(): void

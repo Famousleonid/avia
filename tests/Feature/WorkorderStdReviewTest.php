@@ -272,8 +272,8 @@ class WorkorderStdReviewTest extends TestCase
         $manual = $wo->unit->manuals;
         $review = route('tdrs.prl-review', $wo);
         $this->get($review)->assertOk()->assertSee('No KIT positions match this work order');
-        $kit = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-30', 'units_assy' => 3]);
-        $blank = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-40', 'units_assy' => 2]);
+        $kit = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-30', 'units_assy' => 3, 'ndt_list' => true]);
+        $blank = $this->createComponent($manual, ['kit' => true, 'ipl_num' => '1-40', 'units_assy' => 2, 'ndt_list' => true]);
         $replacement = $this->createComponent($manual, ['ipl_num' => '1-31', 'units_assy' => 3]);
         $extra = $this->createComponent($manual, ['ipl_num' => '1-50', 'units_assy' => 2]);
         $initial = $this->get($review)->assertOk()->assertSee($kit->part_number)->assertSee($blank->part_number);
@@ -297,6 +297,10 @@ class WorkorderStdReviewTest extends TestCase
         $this->assertSame('', $rows[$blank->part_number]['codes']['code']);
         $this->assertSame($order->codes->code, $rows[$replacement->part_number]['codes']['code']);
         $this->assertSame(2, (int) $rows[$replacement->part_number]['qty']);
+        $ndt = $this->get(route('tdrs.ndtStd', $wo->id))->assertOk();
+        $ndtByPart = collect($ndt->viewData('ndt_components'))->keyBy('part_number');
+        $this->assertSame(1, $ndtByPart[$kit->part_number]->qty);
+        $this->assertSame(2, $ndtByPart[$blank->part_number]->qty);
         $this->get(route('tdrs.prlForm', $wo->id))->assertOk()
             ->assertSee($extra->part_number)->assertDontSee($replacement->part_number)
             ->assertDontSee('TEST-321')->assertDontSee('Save SB');

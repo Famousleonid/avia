@@ -45,6 +45,21 @@ class PartGroupCoverageResolver
             fn () => $this->calculateCoverage($workorder, $scope, $excludeSelectedHead, $includeBushingChoices));
     }
 
+    public function coverageForKit(Workorder $workorder, bool $includeBushingChoices = true, bool $forStdExclusions = false): array
+    {
+        $coverage = $this->coverageForWorkorder(
+            $workorder, ManualPartGroup::SCOPE_PRL, excludeSelectedHead: true, includeBushingChoices: $includeBushingChoices
+        );
+        if (! $forStdExclusions) {
+            return $coverage;
+        }
+
+        // ASSY supply satisfies purchasing but preserves the mandatory KIT replacement in STD.
+        // Unlimited coverage marks an unselected IPL alternative, which still stays excluded.
+        return array_filter($coverage, static fn (array $entry): bool =>
+            ! isset($entry['assy_part_number']) || $entry['covered_qty'] === PHP_INT_MAX);
+    }
+
     /** Excluded IPL alternatives when a TDR replacement or Log Card variant is selected. */
     public function unselectedIplVariants(Workorder $workorder): array
     {
