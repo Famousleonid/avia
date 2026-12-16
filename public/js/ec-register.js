@@ -345,6 +345,44 @@
     let edited = false;
     form.addEventListener('input', () => { edited = true; });
     form.addEventListener('submit', () => { edited = false; });
+
+    if (typeof window.flatpickr === 'function') {
+        form.querySelectorAll('[data-ec-date-picker]').forEach(input => {
+            // A separate input lets Flatpickr open without changing manual entries on blur.
+            const calendarInput = document.createElement('input');
+            const picker = window.flatpickr(calendarInput, {
+                dateFormat: 'd/M/Y',
+                clickOpens: false,
+                disableMobile: true,
+                positionElement: input,
+                ignoredFocusElements: [input],
+                onChange(_dates, value) {
+                    if (input.value !== value) {
+                        input.value = value;
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    input.focus({ preventScroll: true });
+                },
+            });
+            picker.calendarContainer.classList.add('ec-cell-calendar');
+
+            const open = () => {
+                const value = input.value.trim().replaceAll('.', '/');
+                const format = /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'Y-m-d' : 'd/M/Y';
+                picker.setDate(value || [], false, format);
+                picker.open();
+            };
+            input.addEventListener('dblclick', open);
+            input.setAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
+            input.addEventListener('keydown', event => {
+                if (event.key !== 'ArrowDown' || !event.altKey) return;
+                event.preventDefault();
+                open();
+                picker.calendarContainer.querySelector('.flatpickr-day.selected, .flatpickr-day.today')?.focus();
+            });
+        });
+    }
+
     document.querySelector('.page-layout').addEventListener('click', async event => {
         const link = event.target.closest('a[href]');
         if (!edited || !link || link.target === '_blank' || link.hasAttribute('download')

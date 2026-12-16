@@ -83,7 +83,8 @@
                         </select>
                     </label>
                     <label>Sent on
-                        <input name="sent_on" class="form-control" placeholder="dd/Mmm/yyyy" value="{{ old('sent_on', format_project_date($entry->sent_on)) }}">
+                        <input name="sent_on" class="form-control" placeholder="dd/Mmm/yyyy" data-ec-date-picker
+                               value="{{ old('sent_on', format_project_date($entry->sent_on)) }}">
                     </label>
                     <label>Approval / EC No.
                         <input name="approval_number" class="form-control" maxlength="100" value="{{ old('approval_number', $entry->approval_number) }}">
@@ -92,7 +93,8 @@
                         @endif
                     </label>
                     <label>Issue Date
-                        <input name="issue_date" class="form-control" placeholder="dd/Mmm/yyyy" value="{{ old('issue_date', format_project_date($entry->issue_date)) }}">
+                        <input name="issue_date" class="form-control" placeholder="dd/Mmm/yyyy" data-ec-date-picker
+                               value="{{ old('issue_date', format_project_date($entry->issue_date)) }}">
                     </label>
                     <label class="ec-field-wide">Notes
                         <textarea name="notes" class="form-control" maxlength="4000" rows="3">{{ old('notes', $entry->notes) }}</textarea>
