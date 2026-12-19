@@ -679,7 +679,8 @@
         ];
 
         return collect($items)
-            ->filter(fn ($item): bool => is_array($item) && ($item['row_type'] ?? '') !== 'manual')
+            ->filter(fn ($item): bool => is_array($item) && (($item['row_type'] ?? '') !== 'manual'
+                || \App\Services\LogCardChildPositions::missing($item)))
             ->map(function ($item, $index) use ($components, $codes, $twoLineAssyValue, $formatLogCardDate) {
                 $component = $components->firstWhere('id', $item['component_id'] ?? null);
                 $hasSerial = !empty($item['serial_number']);
@@ -718,9 +719,14 @@
 
                 $qaPartNumber = trim((string) ($item['qa_part_number'] ?? ''));
                 $qaSerialNumber = trim((string) ($item['qa_serial_number'] ?? ''));
+                $positionStatus = \App\Services\LogCardChildPositions::missing($item)
+                    && ! \App\Services\LogCardChildPositions::hasOutgoingReplacement($item)
+                    ? \App\Services\LogCardChildPositions::label($item) : '';
 
                 return [
                     'source_index' => $index,
+                    'row_reference' => \App\Services\LogCardChildPositions::reference($item),
+                    'log_card_position' => (string) ($item['log_card_position'] ?? ''),
                     'description' => $item['qa_description'] ?? ($item['name'] ?? $item['description'] ?? ($component->name ?? '')),
                     'part_number' => $twoLineAssyValue($qaPartNumber !== '' ? $qaPartNumber : $partNumber),
                     'serial_number' => $twoLineAssyValue($qaSerialNumber !== '' ? $qaSerialNumber : $serialNumber),
@@ -730,7 +736,7 @@
                     'removed_date' => $formatLogCardDate($item['qa_removed_date'] ?? ($item['removed_date'] ?? '')),
                     'removed_cso' => $item['qa_removed_cso'] ?? ($item['removed_cso'] ?? ''),
                     'removed_csn' => $item['qa_removed_csn'] ?? ($item['removed_csn'] ?? ''),
-                    'reason' => $item['qa_reason'] ?? ($reasonCode?->name ?? ($item['reason'] ?? '')),
+                    'reason' => $item['qa_reason'] ?? ($reasonCode?->name ?? ($item['reason'] ?? $positionStatus)),
                     'cell_colors' => is_array($item['qa_cell_colors'] ?? null) ? $item['qa_cell_colors'] : [],
                 ];
             })
@@ -839,34 +845,8 @@
         return max(1, min(4, $lines));
     };
 
-    $paginatePrimaryRows = function ($rows) use ($primaryRowUnits) {
-        $pages = collect();
-        $pageRows = collect();
-        $usedUnits = 0;
-        $maxUnits = 14;
-
-        foreach ($rows as $row) {
-            $units = $primaryRowUnits($row);
-            if ($pageRows->isNotEmpty() && $usedUnits + $units > $maxUnits) {
-                $pages->push([
-                    'rows' => $pageRows,
-                    'blank_count' => max(0, $maxUnits - $usedUnits),
-                ]);
-                $pageRows = collect();
-                $usedUnits = 0;
-            }
-
-            $pageRows->push($row);
-            $usedUnits += $units;
-        }
-
-        $pages->push([
-            'rows' => $pageRows,
-            'blank_count' => max(0, $maxUnits - $usedUnits),
-        ]);
-
-        return $pages;
-    };
+    $paginatePrimaryRows = fn ($rows) => collect(app(\App\Support\LogCardPrintPagination::class)
+        ->paginate($rows, 14, 14, $primaryRowUnits));
 
     $cardSides = [
         'left' => [
@@ -1063,6 +1043,7 @@
                                     data-side="{{ $side }}"
                                     data-section="primary"
                                     data-row="{{ $row['source_index'] }}"
+                                    @if($row['row_reference']) data-row-reference="{{ $row['row_reference'] }}" @endif
                                     data-field="{{ $field }}">{{ $row[$field] }}</td>
                             @endforeach
                         </tr>
@@ -1269,9 +1250,12 @@
                 return null;
             }
 
+            const rowSelector = cell.dataset.rowReference
+                ? `[data-row-reference="${cssEscape(cell.dataset.rowReference)}"]`
+                : `[data-row="${cssEscape(cell.dataset.row || '0')}"]`;
             return document.querySelector(
                 `[data-qa-color-cell][data-side="right"][data-section="${cssEscape(cell.dataset.section || '')}"]` +
-                `[data-row="${cssEscape(cell.dataset.row || '0')}"][data-field="${cssEscape(cell.dataset.field || '')}"]`
+                `${rowSelector}[data-field="${cssEscape(cell.dataset.field || '')}"]`
             );
         };
 
@@ -1299,6 +1283,7 @@
                         side: cell.dataset.side,
                         section: cell.dataset.section,
                         row: Number(cell.dataset.row || 0),
+                        ...(cell.dataset.rowReference ? { row_reference: cell.dataset.rowReference } : {}),
                         field: cell.dataset.field,
                         value,
                     }),
@@ -1338,6 +1323,7 @@
                         side: cell.dataset.side,
                         section: cell.dataset.section,
                         row: Number(cell.dataset.row || 0),
+                        ...(cell.dataset.rowReference ? { row_reference: cell.dataset.rowReference } : {}),
                         field: cell.dataset.field,
                         style: 'background',
                         value: color || '',

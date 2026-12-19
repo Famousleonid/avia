@@ -771,6 +771,7 @@ class QualityAssuranceController extends Controller
             'side' => ['required', 'in:left,right'],
             'section' => ['required', 'in:aircraft,primary,note,header'],
             'row' => ['required', 'integer', 'min:0', 'max:200'],
+            'row_reference' => ['nullable', 'string', 'size:64'],
             'field' => ['required', 'string', 'max:60'],
             'value' => ['nullable', 'string', 'max:255'],
             'style' => ['nullable', 'in:text,background'],
@@ -829,6 +830,11 @@ class QualityAssuranceController extends Controller
 
         if ($rows === [] && $sourceRows !== []) {
             $rows = $sourceRows;
+        }
+
+        if ($data['section'] === 'primary') {
+            $reference = \App\Services\LogCardChildPositions::reference($rows[(int) $data['row']] ?? []);
+            abort_if($reference !== ($data['row_reference'] ?? null), 409, __('Log Card changed. Reload it before saving.'));
         }
 
         $style = $data['style'] ?? 'text';

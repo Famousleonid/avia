@@ -22,7 +22,7 @@ class ManualLogCardOrder
         $components = Component::with('manual')->whereIn('id', collect($rows)->pluck('component_id')->filter())->get()->keyBy('id');
         $slots = [];
         foreach ($rows as $key => $row) {
-            if (!is_array($row) || ($row['row_type'] ?? '') === 'manual') continue;
+            if (!is_array($row) || ($row['row_type'] ?? '') === 'manual' || LogCardChildPositions::rowKey($row)) continue;
             $component = $components->get((int) ($row['component_id'] ?? 0));
             if ($component?->manual?->log_card_order) $slots[$component->manual_id][] = $key;
         }

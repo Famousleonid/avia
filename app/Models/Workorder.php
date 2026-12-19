@@ -247,6 +247,12 @@ class Workorder extends Model implements HasMedia
         return strcasecmp(trim((string) $this->instruction?->name), 'Overhaul') === 0;
     }
 
+    public function isCompleteUnitScope(): bool
+    {
+        // Older workorders represent Complete Unit with a null Work Scope.
+        return ($this->scope_type ?? Unit::SCOPE_FULL_UNIT) === Unit::SCOPE_FULL_UNIT;
+    }
+
     /**
      * Overhaul requires orig (factory) limits; everything else uses wear limits.
      * Instructions: Overhaul → false, Repair/Test & inspect/60M/96M → true.

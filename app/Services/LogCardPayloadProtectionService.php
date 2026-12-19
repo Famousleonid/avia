@@ -27,12 +27,16 @@ class LogCardPayloadProtectionService
         'assy_option_id',
         'unit_index',
         'units_assy',
+        'log_card_position',
     ];
 
     private const MANUAL_WRITABLE_FIELDS = [
         'row_type',
         'manual_id',
         'manual_label',
+        'log_card_layout',
+        'log_card_position',
+        'log_card_missing',
     ];
 
     public function protectCreate(array $incomingRows): array
@@ -126,6 +130,10 @@ class LogCardPayloadProtectionService
 
     private function rowKey(array $row, int $fallback): string
     {
+        if ($key = LogCardChildPositions::rowKey($row)) {
+            return $key;
+        }
+
         if (($row['row_type'] ?? '') === 'manual') {
             return 'manual:'.(string) ($row['manual_id'] ?? $row['manual_label'] ?? $fallback);
         }

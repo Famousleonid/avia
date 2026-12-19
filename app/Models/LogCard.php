@@ -35,19 +35,23 @@ class LogCard extends Model
         }
 
         $serials = [];
+        $positionCounts = [];
         foreach ($rows as $row) {
             if (! is_array($row) || ($row['row_type'] ?? '') === 'manual') {
                 continue;
             }
 
             $componentId = (int) ($row['component_id'] ?? 0);
+            if ($componentId > 0 && filled($row['log_card_position'] ?? null)) {
+                $positionCounts[$componentId] = ($positionCounts[$componentId] ?? 0) + 1;
+            }
             $serial = trim((string) ($row['serial_number'] ?? ''));
             if ($componentId > 0 && $serial !== '' && ! isset($serials[$componentId])) {
                 $serials[$componentId] = $serial;
             }
         }
 
-        return $serials;
+        return array_diff_key($serials, array_filter($positionCounts, fn (int $count) => $count > 1));
     }
 
     public function workorder(): BelongsTo

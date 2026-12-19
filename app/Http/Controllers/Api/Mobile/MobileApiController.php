@@ -160,6 +160,9 @@ class MobileApiController extends Controller
         $access = app(LogCardTdrAccessService::class)->forWorkorder($workorder, $request->user());
         $logCard = LogCard::query()->where('workorder_id', $workorder->id)->first();
         $rows = $this->decodeMobileLogCardRows($logCard);
+        if ($this->usesDesktopLogCardPositions($workorder, $logCard)) {
+            $access = ['read_only' => true, 'message' => __('Use the desktop Log Card to edit child positions.')];
+        }
 
         $componentIds = collect($rows)
             ->filter(fn ($r) => is_array($r) && ! empty($r['component_id']))
@@ -207,7 +210,8 @@ class MobileApiController extends Controller
                 return [
                     'index' => $index,
                     'kind' => 'manual',
-                    'label' => (string) ($row['manual_label'] ?? ''),
+                    'label' => \App\Services\LogCardChildPositions::missing($row)
+                        ? \App\Services\LogCardChildPositions::label($row) : (string) ($row['manual_label'] ?? ''),
                 ];
             }
             $component = $components->get((int) ($row['component_id'] ?? 0));
@@ -240,10 +244,15 @@ class MobileApiController extends Controller
                 }
             }
 
+            $componentPayload = $component ? $this->mobileLogCardComponentPayload($component) : null;
+            if ($componentPayload && filled($row['log_card_position'] ?? null)) {
+                $componentPayload['name'] = \App\Services\LogCardChildPositions::description($row, (string) $componentPayload['name']);
+            }
+
             return [
                 'index' => $index,
                 'kind' => 'component',
-                'component' => $component ? $this->mobileLogCardComponentPayload($component) : null,
+                'component' => $componentPayload,
                 'manual_id' => (int) ($row['manual_id'] ?? ($component?->manual_id ?? 0)) ?: null,
                 'ipl_group' => $iplGroup,
                 'included' => (string) ($row['included'] ?? '1') === '1',
@@ -284,7 +293,11 @@ class MobileApiController extends Controller
         ]);
         $workorder = $this->findWorkorder($workorderId, ['unit.manual']);
         $access = app(LogCardTdrAccessService::class)->forWorkorder($workorder, $request->user());
-        $exists = LogCard::query()->where('workorder_id', $workorder->id)->exists();
+        $logCard = LogCard::query()->where('workorder_id', $workorder->id)->first();
+        $exists = (bool) $logCard;
+        if ($this->usesDesktopLogCardPositions($workorder, $logCard)) {
+            $access = ['read_only' => true, 'message' => __('Use the desktop Log Card to edit child positions.')];
+        }
 
         $primaryManualId = (int) ($workorder->unit->manual_id ?? 0);
         $manualId = (int) ($data['manual_id'] ?? $primaryManualId);
@@ -479,6 +492,7 @@ class MobileApiController extends Controller
         return DB::transaction(function () use ($logCard, $row, $data) {
             $logCard = LogCard::query()->lockForUpdate()->findOrFail($logCard->id);
             $rows = $this->decodeMobileLogCardRows($logCard);
+            abort_if(\App\Services\LogCardChildPositions::active($rows), 423, __('Use the desktop Log Card to edit child positions.'));
             abort_unless(
                 isset($rows[$row])
                 && is_array($rows[$row])
@@ -528,6 +542,7 @@ class MobileApiController extends Controller
         return DB::transaction(function () use ($logCard, $row, $data, $workorder) {
             $logCard = LogCard::query()->lockForUpdate()->findOrFail($logCard->id);
             $rows = $this->decodeMobileLogCardRows($logCard);
+            abort_if(\App\Services\LogCardChildPositions::active($rows), 423, __('Use the desktop Log Card to edit child positions.'));
             abort_unless(
                 isset($rows[$row])
                 && is_array($rows[$row])
@@ -601,6 +616,7 @@ class MobileApiController extends Controller
         return DB::transaction(function () use ($logCard, $row, $data) {
             $logCard = LogCard::query()->lockForUpdate()->findOrFail($logCard->id);
             $rows = $this->decodeMobileLogCardRows($logCard);
+            abort_if(\App\Services\LogCardChildPositions::active($rows), 423, __('Use the desktop Log Card to edit child positions.'));
             abort_unless(
                 isset($rows[$row])
                 && is_array($rows[$row])
@@ -644,6 +660,8 @@ class MobileApiController extends Controller
 
     private function persistMobileLogCard(Request $request, Workorder $workorder, ?LogCard $logCard): JsonResponse
     {
+        abort_if($this->usesDesktopLogCardPositions($workorder, $logCard), 423, __('Use the desktop Log Card to edit child positions.'));
+
         $access = app(LogCardTdrAccessService::class)->forWorkorder($workorder, $request->user());
         abort_if(($access['read_only'] ?? false), 423, $access['message'] ?? 'Log Card editing is locked.');
 
@@ -1109,6 +1127,15 @@ class MobileApiController extends Controller
         return is_array($rows)
             ? app(LogCardAssemblyIdentity::class)->cleanRows(array_values($rows), $logCard->workorder)
             : [];
+    }
+
+    private function usesDesktopLogCardPositions(Workorder $workorder, ?LogCard $logCard): bool
+    {
+        if (! $logCard) {
+            return app(\App\Services\LogCardChildPositions::class)->configuration($workorder) !== null;
+        }
+
+        return \App\Services\LogCardChildPositions::active($this->decodeMobileLogCardRows($logCard));
     }
 
     /** Desktop grouping rule: base "FIG-ITEM" prefix of the ipl number. */

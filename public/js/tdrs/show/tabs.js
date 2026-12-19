@@ -562,6 +562,15 @@ document.addEventListener('DOMContentLoaded', function() {
         return data.length ? data : null;
     }
 
+    function selectedLogCardDraftPart(tr) {
+        return tr.querySelector('input[name^="lc_selected_component"]:checked')
+            || tr.querySelector('input[name^="lc_selected_component"]:not([type="radio"]), select[name^="lc_selected_component"]');
+    }
+
+    function logCardDraftParentPosition(tr, part) {
+        return (part && part.dataset.lcChoicePosition) || tr.dataset.lcParentPosition || '';
+    }
+
     function logCardTabBuildPayload() {
         var metaEl = document.getElementById('log-card-tab-meta');
         var root = document.getElementById('log-card-partial-shell');
@@ -570,7 +579,7 @@ document.addEventListener('DOMContentLoaded', function() {
             return logCardTabSavedPayload(root);
         }
         var missingChoice = Array.from(root.querySelectorAll('tr')).find(function(row) {
-            return row.querySelector('.lc-include-checkbox:checked')
+            return !row.hidden && row.querySelector('.lc-include-checkbox:checked')
                 && row.querySelector('.lc-assy-group-radio[type="radio"]')
                 && !row.querySelector('.lc-assy-group-radio:checked');
         });
@@ -586,19 +595,36 @@ document.addEventListener('DOMContentLoaded', function() {
             : (Array.isArray(meta.original_component_data) ? meta.original_component_data : []);
         var data = [];
         var emittedManuals = new Set();
+        if (meta.position_layout) {
+            var primaryId = String(meta.position_primary_manual);
+            data.push({row_type: 'manual', manual_id: primaryId, log_card_layout: meta.position_layout});
+            emittedManuals.add(primaryId);
+        }
         root.querySelectorAll('tr').forEach(function(rowEl) {
+            if (rowEl.hidden) return;
+            var componentInput = selectedLogCardDraftPart(rowEl);
+            var position = logCardDraftParentPosition(rowEl, componentInput) || rowEl.dataset.lcChildPosition || '';
             var include = rowEl.querySelector ? rowEl.querySelector('.lc-include-checkbox:checked') : null;
-            if (!include) return;
+            if (!include) {
+                if (rowEl.dataset.lcParentPosition) {
+                    var recordedMissing = originalRows.find(function(row) {
+                        return row && row.row_type === 'manual' && row.log_card_position === position
+                            && String(row.log_card_missing) === '1';
+                    });
+                    if (recordedMissing) {
+                        var originalStatus = Object.assign({}, recordedMissing);
+                        delete originalStatus._storage_index;
+                        data.push(originalStatus);
+                    }
+                }
+                return;
+            }
             var tr = include.closest('tr');
-            var componentInput = tr ? (
-                tr.querySelector('input[name^="lc_selected_component"]:checked')
-                || tr.querySelector('input[name^="lc_selected_component"]:not([type="radio"]), select[name^="lc_selected_component"]')
-            ) : null;
             if (!componentInput || !componentInput.value) return;
 
             var manualId = (tr && tr.dataset.manualId) || '';
             var manualLabel = (tr && tr.dataset.manualLabel) || '';
-            if (manualId && !emittedManuals.has(manualId)) {
+            if (manualId && !rowEl.dataset.lcChildPosition && !emittedManuals.has(manualId)) {
                 var originalManualRow = originalRows.find(function(candidate) {
                     return candidate
                         && candidate.row_type === 'manual'
@@ -619,6 +645,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var originalRow = originalRows.find(function(candidate) {
                 if (!candidate || candidate.row_type === 'manual') return false;
                 if (String(candidate.component_id || '') !== String(componentInput.value)) return false;
+                if ((candidate.log_card_position || '') !== position) return false;
 
                 var candidateUnit = String(candidate.unit_index || '');
                 var selectedUnit = String(componentInput.dataset.unitIndex || '');
@@ -642,6 +669,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 row.new_serial_number = '';
             }
             delete row._storage_index;
+            if (position) row.log_card_position = position;
+            if (rowEl.dataset.lcTdrMissing) {
+                row.serial_number = '';
+                row.assy_serial_number = '';
+            }
             if (manualId) row.manual_id = manualId;
             if (!isSeparate && componentInput.dataset.iplGroup) row.ipl_group = componentInput.dataset.iplGroup;
             if (componentInput.dataset.unitIndex) row.unit_index = componentInput.dataset.unitIndex;
@@ -694,11 +726,23 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             data.push(row);
         });
-        return data.length ? data : null;
+        return data.length > (meta.position_layout ? 1 : 0) ? data : null;
     }
 
     function syncLogCardDraftAssyChoices(root) {
         if (!root || root.dataset.state !== 'draft') return;
+
+        var shownPositions = new Set();
+        root.querySelectorAll('tr[data-lc-parent-position], tr[data-lc-parent-choices]').forEach(function(row) {
+            var selected = selectedLogCardDraftPart(row);
+            var position = logCardDraftParentPosition(row, selected);
+            if (selected && position && row.querySelector('.lc-include-checkbox:checked')) {
+                shownPositions.add(position);
+            }
+        });
+        root.querySelectorAll('tr[data-lc-child-position]').forEach(function(row) {
+            row.hidden = !shownPositions.has(row.dataset.lcChildPosition);
+        });
 
         root.querySelectorAll('.lc-group-assy-choice').forEach(function(choice) {
             var selected = choice.closest('tr').querySelector('.lc-assy-group-radio:checked, .lc-assy-group-radio[type="hidden"]');
@@ -2729,6 +2773,7 @@ document.addEventListener('DOMContentLoaded', function() {
         fd.append('_token', logCardTabCsrfToken());
         fd.append('workorder_id', String(meta.workorder_id || ''));
         fd.append('component_data', JSON.stringify(payload));
+        if (meta.position_revision) fd.append('position_revision', meta.position_revision);
         if (meta.log_card_id) fd.append('_method', 'PUT');
 
         var url = meta.log_card_id
@@ -2770,7 +2815,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
     }
 
-    function logCardTabPersistInlineField(rowIndex, fieldName, fieldValue) {
+    function logCardTabPersistInlineField(rowIndex, fieldName, fieldValue, rowReference) {
         var metaEl = document.getElementById('log-card-tab-meta');
         var meta;
         try { meta = metaEl ? JSON.parse(metaEl.textContent) : {}; } catch (e2) { meta = {}; }
@@ -2783,6 +2828,7 @@ document.addEventListener('DOMContentLoaded', function() {
         fd.append('_token', logCardTabCsrfToken());
         fd.append('_method', 'PATCH');
         fd.append('row', String(rowIndex));
+        if (rowReference) fd.append('row_reference', rowReference);
         fd.append('field', String(fieldName || ''));
         fd.append('value', fieldValue == null ? '' : String(fieldValue));
 
@@ -2826,7 +2872,7 @@ document.addEventListener('DOMContentLoaded', function() {
         var nextUpdate = logCardInlineQueuedUpdates.shift();
         logCardInlineSaveInFlight = true;
 
-        logCardTabPersistInlineField(nextUpdate.rowIndex, nextUpdate.fieldName, nextUpdate.fieldValue).finally(function() {
+        logCardTabPersistInlineField(nextUpdate.rowIndex, nextUpdate.fieldName, nextUpdate.fieldValue, nextUpdate.rowReference).finally(function() {
             logCardInlineSaveInFlight = false;
             if (logCardInlineQueuedUpdates.length) {
                 logCardScheduleNextInlineSave();
@@ -2834,7 +2880,7 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    function logCardEnqueueInlineSave(rowIndex, fieldName, fieldValue) {
+    function logCardEnqueueInlineSave(rowIndex, fieldName, fieldValue, rowReference) {
         var updateKey = String(rowIndex) + '::' + String(fieldName);
         var replaced = false;
 
@@ -2843,6 +2889,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 replaced = true;
                 return {
                     rowIndex: rowIndex,
+                    rowReference: rowReference,
                     fieldName: fieldName,
                     fieldValue: fieldValue
                 };
@@ -2854,6 +2901,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!replaced) {
             logCardInlineQueuedUpdates.push({
                 rowIndex: rowIndex,
+                rowReference: rowReference,
                 fieldName: fieldName,
                 fieldValue: fieldValue
             });
@@ -2996,7 +3044,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             logCardInlineSaveTimer = setTimeout(function() {
                 logCardInlineSaveTimer = null;
-                logCardEnqueueInlineSave(rowIndex, fieldName, fieldValue);
+                logCardEnqueueInlineSave(rowIndex, fieldName, fieldValue, row.dataset.rowReference);
             }, 350);
         }
 
@@ -3034,7 +3082,7 @@ document.addEventListener('DOMContentLoaded', function() {
             clearTimeout(logCardInlineSaveTimer);
             var row = field.closest('.lc-saved-row');
             if (row) {
-                logCardEnqueueInlineSave(row.dataset.rowIndex, field.name || '', field.value);
+                logCardEnqueueInlineSave(row.dataset.rowIndex, field.name || '', field.value, row.dataset.rowReference);
             }
             if (typeof field.blur === 'function') field.blur();
         });

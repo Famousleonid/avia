@@ -341,6 +341,10 @@ class PartGroupCoverageResolver
             ->pluck('order_component_id')->map(fn ($id) => (int) $id)->all();
         $logCardData = \App\Models\LogCard::where('workorder_id', $workorder->id)->value('component_data');
         $logCardRows = is_string($logCardData) ? json_decode($logCardData, true) : $logCardData;
+        $positionedManuals = collect(is_array($logCardRows) ? $logCardRows : [])
+            ->filter(fn ($row) => is_array($row) && filled($row['log_card_position'] ?? null) && ! empty($row['component_id']))
+            ->pluck('manual_id')->map(fn ($id) => (int) $id)->unique();
+        $positionedManuals = $positionedManuals->diff([(int) ($workorder->unit?->manual_id ?? 0)]);
         $logCardIds = collect(is_array($logCardRows) ? $logCardRows : [])
             ->filter(fn ($row): bool => is_array($row) && ! empty($row['included']) && ! empty($row['component_id']))
             ->pluck('component_id')->map(fn ($id) => (int) $id)->unique()->all();
@@ -352,6 +356,11 @@ class PartGroupCoverageResolver
             ->get(['id', 'manual_id', 'ipl_num', 'part_number']);
         $coverage = [];
         foreach ($parts->groupBy(fn ($p) => $p->manual_id.'|'.PartVariantGrouping::iplFamily($p->ipl_num)) as $family) {
+            // This resolver subtracts variants globally. A replacement in one child position
+            // cannot establish which variants remain valid in the other position.
+            if ($positionedManuals->contains((int) $family->first()->manual_id)) {
+                continue;
+            }
             $selected = $family->whereIn('id', $orderedIds);
             // A replacement ordered in TDR takes precedence over the received
             // Log Card variant. Otherwise use the actual installed variant.
