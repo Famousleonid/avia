@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'show_tdr_assy_composition' => false,
+
     /*
     |--------------------------------------------------------------------------
     | Workorder role-based visibility

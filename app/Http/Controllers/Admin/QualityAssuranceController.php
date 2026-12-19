@@ -1431,7 +1431,7 @@ class QualityAssuranceController extends Controller
 
     private function requiresStdProcesses(Workorder $workorder): bool
     {
-        return $workorder->isCompleteUnitScope() && $workorder->isOverhaul();
+        return $workorder->isOverhaul() && $workorder->usesStdProcesses();
     }
 
     private function mainTaskTargetUrl(?Workorder $workorder, array $target, string $field): string

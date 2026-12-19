@@ -372,12 +372,13 @@ class WorkorderStdProcessItemsService
 
     private function kitQuantities(Workorder $workorder): array
     {
+        if (! $workorder->isOverhaul() || (! $workorder->isCompleteUnitScope() && ! $workorder->usesAssemblyOverhaulStd())) {
+            return [[], []];
+        }
+
         $isSnapshot = $this->snapshotWorkorder === $workorder;
         $parts = app(WorkorderPartsList::class);
         $active = $isSnapshot ? ($this->snapshotKitQuantities)(false) : $parts->kitReplacementQuantities($workorder);
-        if (! $workorder->isOverhaul() || ! $workorder->isCompleteUnitScope()) {
-            return [$active, $active];
-        }
         $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
         if ($resolver->coverageForKit($workorder) === $resolver->coverageForKit($workorder, forStdExclusions: true)) {
             return [$active, $active];

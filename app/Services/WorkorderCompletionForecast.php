@@ -79,7 +79,7 @@ class WorkorderCompletionForecast
     {
         // STD lists travel as one list, not once per member/quantity.
         $rows = $rows->filter(fn ($row) => !$row->ignore_row && in_array($row->std_type, ['ndt', 'cad'], true));
-        if ($rows->isNotEmpty() && ! $workorder->usesStdProcesses()) {
+        if ($rows->isNotEmpty() && ($workorder->isRepair() || ! $workorder->usesStdProcesses())) {
             $rows = $rows->filter(fn ($row) => $row->date_start || $row->date_finish);
         }
         if ($rows->isEmpty()) return $rows;

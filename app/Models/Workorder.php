@@ -251,17 +251,49 @@ class Workorder extends Model implements HasMedia
         return strcasecmp(trim((string) $this->instruction?->name), 'Overhaul') === 0;
     }
 
+    public function isRepair(): bool
+    {
+        return strcasecmp(trim((string) $this->instruction?->name), 'Repair') === 0;
+    }
+
     public function usesStdProcesses(): bool
     {
-        if ($this->is_draft || ! $this->isCompleteUnitScope()) {
+        if ($this->is_draft || ! $this->hasStdProcessScope()) {
             return false;
         }
 
-        return match ($this->stdWorkflowVersion()) {
-            self::STD_LEGACY => $this->isOverhaul(),
-            self::STD_REVIEW_V1 => true,
-            default => false,
-        };
+        return $this->isOverhaul() || $this->stdWorkflowVersion() === self::STD_REVIEW_V1;
+    }
+
+    public function usesAssemblyOverhaulStd(): bool
+    {
+        return ! $this->is_draft && $this->scope_type === Unit::SCOPE_PART_GROUP_OPTION
+            && $this->isOverhaul()
+            && $this->hasStdProcessScope();
+    }
+
+    public function hasStdProcessScope(): bool
+    {
+        if ($this->isCompleteUnitScope()) {
+            return true;
+        }
+
+        if ($this->scope_type === Unit::SCOPE_COMPONENT && $this->isRepair()) {
+            $part = $this->scopeComponent;
+
+            return $part && ! $part->trashed() && in_array((int) $part->manual_id, $this->usedManualIds(), true);
+        }
+
+        if ($this->scope_type !== Unit::SCOPE_PART_GROUP_OPTION || (! $this->isOverhaul() && ! $this->isRepair())) {
+            return false;
+        }
+
+        $option = $this->modified_scope_part_group_option_id
+            ? $this->modifiedScopePartGroupOption : $this->scopePartGroupOption;
+        $group = $option?->group;
+        return $option !== null && ! $option->trashed() && (bool) $option->component_id
+            && $group?->type === ManualPartGroup::TYPE_ASSY
+            && in_array((int) $group->manual_id, $this->usedManualIds(), true);
     }
 
     public function stdWorkflowVersion(): string
@@ -286,8 +318,8 @@ class Workorder extends Model implements HasMedia
 
     public function canApplyStdReview(?User $user): bool
     {
-        return ! $this->is_draft && ! $this->isOverhaul() && $this->isCompleteUnitScope() && ! $this->usesStdReview()
-            && $this->hasStdReviewEditAccess($user) && $this->instructionAllowsStd();
+        return ! $this->is_draft && ! $this->isOverhaul() && $this->hasStdProcessScope() && ! $this->usesStdReview()
+            && $this->hasStdReviewEditAccess($user) && ($this->isRepair() || $this->instructionAllowsStd());
     }
 
     public function isCompleteUnitScope(): bool
@@ -318,9 +350,9 @@ class Workorder extends Model implements HasMedia
     private function assignStdWorkflowVersion(): void
     {
         $this->std_workflow_version = match (true) {
-            ! $this->instructionAllowsStd() => self::STD_DISABLED,
             $this->isOverhaul() => self::STD_LEGACY,
-            $this->isCompleteUnitScope() => self::STD_REVIEW_V1,
+            ! $this->instructionAllowsStd() => self::STD_DISABLED,
+            $this->hasStdProcessScope() => self::STD_REVIEW_V1,
             default => self::STD_DISABLED,
         };
     }
@@ -520,7 +552,7 @@ class Workorder extends Model implements HasMedia
                 $workorder->assignStdWorkflowVersion();
             } elseif (! $workorder->is_draft && $workorder->isDirty('instruction_id')
                 && $workorder->std_workflow_version === self::STD_DISABLED
-                && $workorder->instructionAllowsStd() && $workorder->isOverhaul()) {
+                && $workorder->isOverhaul()) {
                 // An explicit change of Instruction to Overhaul uses the standard Overhaul path.
                 $workorder->std_workflow_version = self::STD_LEGACY;
             }

@@ -125,7 +125,7 @@
                                                   ariaLabel="Group Process Forms" data-bs-toggle="modal"
                                                   data-bs-target="#extraGroupFormsModal"/>
                         </div>
-                        @if($current_wo->isCompleteUnitScope())
+                        @if($current_wo->isCompleteUnitScope() || $current_wo->usesStdProcesses() || $current_wo->canApplyStdReview(auth()->user()))
                             <div class="tdr-show-paper-divider" aria-hidden="true"></div>
                             @include('admin.tdrs.partials.std-paper-group')
                         @endif
@@ -444,7 +444,9 @@
 
     {{-- Modals and scripts: reuse from show via stack or include show's modals section --}}
     @include('admin.tdrs.partials.show-modals')
-    @include('admin.tdrs.partials.assy-configuration-modal')
+    @if(config('workorders.show_tdr_assy_composition'))
+        @include('admin.tdrs.partials.assy-configuration-modal')
+    @endif
     @include('admin.tdrs.partials.group-process-modal')
     @if($current_wo->canApplyStdReview(auth()->user()))
         @include('admin.tdrs.partials.std-workflow-modal')

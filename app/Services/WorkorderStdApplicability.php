@@ -10,7 +10,7 @@ class WorkorderStdApplicability
 {
     public function exclusionReason(Workorder $workorder, string $type, ?WorkorderStdProcess $process = null): ?string
     {
-        if (! $workorder->isCompleteUnitScope()) {
+        if (! $workorder->hasStdProcessScope()) {
             return 'Not applicable to Part / Assembly';
         }
 

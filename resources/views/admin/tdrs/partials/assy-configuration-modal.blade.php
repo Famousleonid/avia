@@ -16,9 +16,10 @@
 </div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const tile = document.getElementById('woAssyConfigurationTile');
     const openButton = document.getElementById('woAssyConfigurationOpen');
     const modalElement = document.getElementById('woAssyConfigurationModal');
-    if (!openButton || !modalElement) return;
+    if (!tile || !openButton || !modalElement) return;
     const list = document.getElementById('woAssyConfigurationSlots');
     const error = document.getElementById('woAssyConfigurationError');
     const pending = document.getElementById('woAssyConfigurationPending');
@@ -35,12 +36,11 @@ document.addEventListener('DOMContentLoaded', function () {
     function render() {
         list.replaceChildren();
         const outstanding = slots.filter(slot => !slot.selected_coverage_id).length;
-        pending.textContent = `${outstanding} {{ __('pending') }}`;
+        pending.textContent = outstanding;
+        pending.setAttribute('aria-label', `${outstanding} {{ __('pending') }}`);
         pending.classList.toggle('d-none', outstanding === 0);
         pendingAlert.classList.toggle('d-none', outstanding === 0);
-        openButton.classList.toggle('btn-outline-warning', outstanding > 0);
-        openButton.classList.toggle('btn-outline-info', outstanding === 0);
-        openButton.classList.toggle('d-none', slots.length === 0);
+        tile.classList.toggle('d-none', slots.length === 0);
         slots.forEach(slot => {
             const card = document.createElement('div');
             card.className = 'border rounded p-3';
@@ -53,7 +53,10 @@ document.addEventListener('DOMContentLoaded', function () {
             const empty = new Option('{{ __('Choose installed variant') }}', '');
             select.add(empty);
             slot.candidates.forEach(candidate => {
-                select.add(new Option(`${candidate.ipl} · ${candidate.part_number}`, String(candidate.coverage_id)));
+                const groupName = candidate.group_name?.trim();
+                const label = [candidate.ipl, candidate.part_number,
+                    groupName !== candidate.part_number ? groupName : null].filter(Boolean).join(' · ');
+                select.add(new Option(label, String(candidate.coverage_id)));
             });
             select.value = slot.selected_coverage_id ? String(slot.selected_coverage_id) : '';
             select.disabled = openButton.dataset.locked === '1';
@@ -104,7 +107,7 @@ document.addEventListener('DOMContentLoaded', function () {
     fetch(openButton.dataset.indexUrl, {headers: {'Accept': 'application/json'}})
         .then(response => response.ok ? response.json() : Promise.reject(response))
         .then(result => { slots = result.slots || []; render(); })
-        .catch(() => { openButton.classList.remove('d-none'); showError('{{ __('Unable to load ASSY composition.') }}'); });
+        .catch(() => { tile.classList.remove('d-none'); showError('{{ __('Unable to load ASSY composition.') }}'); });
     openButton.addEventListener('click', () => {
         error.classList.add('d-none');
         if (window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modalElement).show();

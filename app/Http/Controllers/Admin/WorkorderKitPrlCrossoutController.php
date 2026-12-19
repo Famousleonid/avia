@@ -28,17 +28,13 @@ class WorkorderKitPrlCrossoutController extends Controller
         ]);
 
         $workorder->loadMissing('unit');
-        $available = app(WorkorderPartScopeResolver::class)->filterComponents(
-            Component::whereIn('manual_id', $workorder->usedManualIds())->get(), $workorder
-        )->filter(fn (Component $part): bool => $branchRules->allowsComponentForUnit(
-            $workorder->unit, (string) $part->ipl_num, (int) $part->manual_id
-        ));
-        $isBushing = BushingPrlGrouping::candidates($available)->contains('id', $component->id);
+        $quantities = app(WorkorderPartScopeResolver::class)->kitComponentQuantities($workorder);
+        $isBushing = BushingPrlGrouping::candidates(collect([$component]))->isNotEmpty();
+        $standalonePart = $workorder->scope_type === Unit::SCOPE_COMPONENT && ! $workorder->modified_scope_part_group_option_id;
         $belongsToKit = $workorder->isOverhaul()
-            && $workorder->scope_type !== Unit::SCOPE_COMPONENT
             && StdProcess::stdRowEffMatchesUnit($component->eff_code, (string) ($workorder->unit->eff_code ?? ''))
-            && $available->contains('id', $component->id)
-            && ((bool) $component->kit || (bool) $component->kit_e || $isBushing)
+            && ($quantities === null || isset($quantities[$component->id]))
+            && ((bool) $component->kit || $isBushing || (! $standalonePart && $component->kit_e))
             && in_array((int) $component->manual_id, $workorder->usedManualIds(), true)
             && $branchRules->allowsComponentForUnit(
                 $workorder->unit,
@@ -58,11 +54,13 @@ class WorkorderKitPrlCrossoutController extends Controller
             $selection = app(\App\Services\WorkorderBushingSelection::class);
             $state = $selection->snapshot($workorder);
             $option = collect($state['groups'])->flatMap(fn ($group) => $group['options'])->firstWhere('id', $component->id);
-            $selection->update($workorder, $component, [$component->id => [
-                'selected' => !$crossedOut, 'qty' => $option['qty'],
-                'do_not_order' => $crossedOut ? $option['do_not_order'] : false,
-            ]], $state['revision']);
-            return response()->json(['component_id' => $component->id, 'crossed_out' => $crossedOut]);
+            if ($option) {
+                $selection->update($workorder, $component, [$component->id => [
+                    'selected' => !$crossedOut, 'qty' => $option['qty'],
+                    'do_not_order' => $crossedOut ? $option['do_not_order'] : false,
+                ]], $state['revision']);
+                return response()->json(['component_id' => $component->id, 'crossed_out' => $crossedOut]);
+            }
         }
 
         $identity = ['workorder_id' => $workorder->id, 'component_id' => $component->id, 'form_type' => 'kit'];

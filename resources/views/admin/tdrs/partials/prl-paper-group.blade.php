@@ -18,11 +18,17 @@
                                           style="{{ $paperCountBadgeStyle }}">{{ $prlPartsCount }}</span>
                                 </div>
                             @endif
-                            <button type="button" id="woAssyConfigurationOpen"
-                                    class="btn btn-outline-info btn-sm d-none align-self-center"
-                                    data-index-url="{{ route('workorders.assy-configuration.index', $current_wo) }}"
-                                    data-update-url="{{ route('workorders.assy-configuration.update', $current_wo) }}"
-                                    data-locked="{{ $current_wo->done_at ? '1' : '0' }}">
-                                {{ __('ASSY composition') }} <span id="woAssyConfigurationPending" class="badge bg-warning text-dark d-none"></span>
-                            </button>
+                            @if(config('workorders.show_tdr_assy_composition'))
+                                <div class="position-relative d-none" id="woAssyConfigurationTile">
+                                    <x-paper-button text="{{ __('ASSY composition') }}" font-size="24px" color="outline-primary"
+                                                    type="button" id="woAssyConfigurationOpen"
+                                                    title="{{ __('Choose the assembly configuration for this workorder') }}"
+                                                    aria-haspopup="dialog" aria-controls="woAssyConfigurationModal"
+                                                    data-index-url="{{ route('workorders.assy-configuration.index', $current_wo) }}"
+                                                    data-update-url="{{ route('workorders.assy-configuration.update', $current_wo) }}"
+                                                    data-locked="{{ $current_wo->done_at ? '1' : '0' }}" />
+                                    <span id="woAssyConfigurationPending" class="badge bg-warning text-dark rounded-pill d-none"
+                                          style="{{ $paperCountBadgeStyle }}" aria-live="polite"></span>
+                                </div>
+                            @endif
                         </div>

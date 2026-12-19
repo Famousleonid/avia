@@ -18,12 +18,14 @@
                 'option_kind' => $option->option_kind,
                 'is_default' => (bool) $option->is_default,
                 'coverages' => $option->coverages->map(fn ($coverage) => [
+                    'id' => (int) $coverage->id,
                     'component_id' => $coverage->component_id ? (int) $coverage->component_id : null,
                     'covered_option_id' => $coverage->covered_manual_part_group_option_id
                         ? (int) $coverage->covered_manual_part_group_option_id
                         : null,
                     'qty' => (int) $coverage->qty,
                     'choice_slot' => $coverage->choice_slot,
+                    'is_kit_default' => (bool) $coverage->is_kit_default,
                     'applies_to' => $coverage->applies_to,
                     'part_number' => $coverage->component?->part_number,
                     'manual_id' => $coverage->component?->manual_id,
@@ -623,15 +625,30 @@ document.addEventListener('DOMContentLoaded', function () {
         const option = group.options[0] || {};
         document.getElementById('manual-part-group-order-pn').value = isKit() ? (option.part_number || '') : '';
         document.getElementById('manual-part-group-order-ipl').value = isKit() ? (option.ipl_num || '') : '';
-        const conditional = (option.coverages || []).filter(function (coverage) { return Boolean(coverage.choice_slot); });
-        conditionalMembers.textContent = conditional.length
-            ? '{{ __('Conditional members are preserved on save and selected by the technician in the workorder:') }} ' +
-                conditional.map(function (coverage) {
-                    return coverage.choice_slot.replaceAll('_', ' ') + ': ' +
-                        (coverage.covered_option?.part_number || coverage.part_number || '');
-                }).join('; ')
-            : '';
-        conditionalMembers.classList.toggle('d-none', conditional.length === 0);
+        const slots = new Map();
+        for (const coverage of option.coverages || []) {
+            if (!coverage.choice_slot || (coverage.applies_to?.length && !coverage.applies_to.includes('prl'))) continue;
+            const slot = coverage.choice_slot.trim();
+            if (!slots.has(slot)) slots.set(slot, []);
+            slots.get(slot).push(coverage);
+        }
+        for (const [slot, candidates] of slots) {
+            const label = document.createElement('label');
+            label.className = 'form-label d-block';
+            label.textContent = '{{ __('Base KIT') }} · ' + slot.replaceAll('_', ' ');
+            const select = document.createElement('select');
+            select.className = 'form-select form-select-sm';
+            select.add(new Option('{{ __('Use saved WO selection') }}', ''));
+            for (const coverage of candidates) {
+                const member = coverage.covered_option || coverage;
+                const groupName = member.group_name === member.part_number ? null : member.group_name;
+                select.add(new Option([member.ipl_num, member.part_number, groupName].filter(Boolean).join(' · '),
+                    String(coverage.id), false, coverage.is_kit_default));
+            }
+            label.append(select);
+            conditionalMembers.append(label);
+        }
+        conditionalMembers.classList.toggle('d-none', slots.size === 0);
         members = isBundle() ? (option.coverages || []).filter(function (coverage) { return Number(coverage.component_id) > 0 && !coverage.choice_slot; }).map(function (coverage) { return Object.assign({}, coverage); }) : group.options.map(function (item) {
             const row = partsTable.querySelector('.manual-part-select[data-component-id="' + item.component_id + '"]')?.closest('tr');
             const cells = row?.querySelectorAll('td') || [];
@@ -693,6 +710,10 @@ document.addEventListener('DOMContentLoaded', function () {
             order_ipl_num: isKit() ? (document.getElementById('manual-part-group-order-ipl').value.trim() || null) : null,
             member_qty: memberQty,
             member_applies_to: memberScopes,
+            ...(conditionalMembers.childElementCount && isBundle() ? {
+                kit_default_coverage_ids: Array.from(conditionalMembers.querySelectorAll('select'), select => select.value)
+                    .filter(Boolean).map(Number),
+            } : {}),
         };
     }
 

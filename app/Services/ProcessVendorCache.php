@@ -22,11 +22,17 @@ class ProcessVendorCache
         // Apply current release and STD eligibility even before the next cache refresh.
         $queue = app(ProcessVendorQueue::class);
         $active = $queue->workorders()->whereIn('id', $rows->pluck('workorder_id')->unique())
-            ->with('instruction:id,name')->get(['id', 'instruction_id', 'is_draft', 'scope_type', 'std_workflow_version'])->keyBy('id');
+            ->with('instruction:id,name')
+            ->get(['id', 'unit_id', 'instruction_id', 'is_draft', 'scope_type', 'std_workflow_version',
+                'scope_component_id', 'scope_part_group_option_id', 'modified_scope_part_group_option_id', 'not_used_manual_ids'])->keyBy('id');
+        $active->where('scope_type', \App\Models\Unit::SCOPE_PART_GROUP_OPTION)
+            ->load(['unit.manuals', 'scopePartGroupOption.group', 'modifiedScopePartGroupOption.group']);
+        $active->where('scope_type', \App\Models\Unit::SCOPE_COMPONENT)->load(['unit.manuals', 'scopeComponent']);
         $eligible = $rows->filter(function (array $row) use ($active): bool {
             $workorder = $active->get($row['workorder_id']);
 
-            return $workorder && (! str_starts_with((string) ($row['source'] ?? ''), 'STD ') || $workorder->usesStdProcesses());
+            return $workorder && (! str_starts_with((string) ($row['source'] ?? ''), 'STD ')
+                || ($workorder->usesStdProcesses() && ($row['std_work_scope'] ?? null) === ProcessVendorQueue::stdWorkScope($workorder)));
         });
         $rows = $queue->shippingState($eligible)
             ->reject(fn ($row) => $row['repair_order_id'])->values();

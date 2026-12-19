@@ -32,6 +32,13 @@ class WorkorderFormCalculation
         );
     }
 
+    public function kitCount(): int
+    {
+        return $this->print->kitRows($this->workorder, includeExtraBushings: true)
+            ->reject(fn (array $row): bool => ! empty($row['kit_extra_part']) || ! empty($row['kit_extra_bushing']))
+            ->count();
+    }
+
     public function stdRows(string $scope): array
     {
         return $this->std->snapshotRowsForWorkorder($this->workorder, $scope);

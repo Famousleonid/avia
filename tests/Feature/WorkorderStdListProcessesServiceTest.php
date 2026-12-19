@@ -44,7 +44,7 @@ class WorkorderStdListProcessesServiceTest extends TestCase
         $this->actingAs($admin)->withSession([
             'auth.version' => (int) $admin->auth_version,
             'password_hash_web' => $admin->getAuthPassword(),
-        ])->get(route('instructions.index'))->assertOk()->assertSee('Use STD Processes');
+        ])->get(route('instructions.index'))->assertOk()->assertSee('Enable STD Review by default');
         $this->get($form)->assertForbidden();
         $this->assertNull($this->get(route('mains.show', $workorder))->assertOk()->viewData('stdListTdrProcesses'));
 

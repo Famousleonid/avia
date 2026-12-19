@@ -38,7 +38,6 @@ use App\Services\TdrInspectionLinesBuilder;
 use App\Services\WorkorderPartScopeResolver;
 use App\Services\WorkorderStdListProcessesService;
 use App\Support\BushingPrlGrouping;
-use App\Support\KitPrlGrouping;
 use App\Support\LogCardDestructionCertificate;
 use App\Support\WoBushingProcessColumnKey;
 use Illuminate\Contracts\Foundation\Application;
@@ -1829,21 +1828,7 @@ class TdrController extends Controller
         $bushingComponents = BushingPrlGrouping::candidates($components);
         $hasBushings = $bushingComponents->isNotEmpty();
         $bushingPrlCount = $tdrFragment ? 0 : app(TdrPrintFormController::class)->countBushingPrlRows($current_wo);
-        $kitComponents = collect();
-        if ($current_wo->isOverhaul() && $current_wo->scope_type !== Unit::SCOPE_COMPONENT) {
-            $kitComponents = $this->filterComponentsForUnit(
-                Component::query()->whereIn('manual_id', $current_wo->usedManualIds())->where('kit', true)->get(),
-                $current_wo
-            );
-        }
-        $kitBushingIds = BushingPrlGrouping::candidates($kitComponents)->pluck('id');
-        $bushingGroupKeys = $this->showCalculation->grouping->explicitKeys($kitComponents->pluck('manual_id')->all(), 'bushing');
-        $kitPrlCount = $this->countKitPrlGroups(
-            $kitComponents->whereNotIn('id', $kitBushingIds)
-        ) + $kitComponents
-            ->whereIn('id', $kitBushingIds)
-            ->groupBy(fn (Component $component): string => BushingPrlGrouping::groupKeyForComponent($component, $bushingGroupKeys))
-            ->count();
+        $kitPrlCount = $tdrFragment ? 0 : $this->showCalculation->kitCount();
         $stdFormCounts = ! $tdrFragment && $current_wo->usesStdProcesses() ? $this->stdFormCounts($current_wo) : [];
         $spFormColumnsCount = $tdrFragment ? 0 : $this->countSpecProcessFormColumns($current_wo);
         $bushingSpFormColumnsCount = $tdrFragment ? 0 : $this->countBushingSpecProcessColumns($woBushing);
@@ -2747,7 +2732,7 @@ class TdrController extends Controller
 
     private function countPaintStdFormQty(Workorder $workorder): int
     {
-        if ($workorder->usesStdReview()) {
+        if ($workorder->usesStdReview() || $workorder->usesAssemblyOverhaulStd()) {
             return $this->countStdFormQty($workorder, StdProcess::STD_PAINT);
         }
 
@@ -2821,14 +2806,6 @@ class TdrController extends Controller
     private function stdSuffixVariantCountGroupKey(array $row): ?string
     {
         return \App\Services\PartVariantGrouping::stdKey($row);
-    }
-
-    private function countKitPrlGroups($components): int
-    {
-        $keys = ($this->showCalculation?->grouping ?? app(\App\Services\PartVariantGrouping::class))->componentKeys($components);
-        return collect($components)
-            ->groupBy(fn ($component): string => KitPrlGrouping::groupKeyForComponent($component, $keys))
-            ->count();
     }
 
     private function countSpecProcessFormColumns(Workorder $workorder): int

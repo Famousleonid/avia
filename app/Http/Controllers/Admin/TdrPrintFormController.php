@@ -337,8 +337,7 @@ class TdrPrintFormController extends Controller
 
     public function kitRows(Workorder $workorder, bool $includeExtraBushings = false, bool $forStdExclusions = false)
     {
-        // A detached received part does not inherit the complete unit's overhaul KIT.
-        if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
+        if (! $workorder->isOverhaul()) {
             return collect();
         }
 
@@ -467,7 +466,7 @@ class TdrPrintFormController extends Controller
      */
     private function kitBushingCrossedOutIdentities(Workorder $workorder, int $manualId): array
     {
-        if (! $workorder->isOverhaul() || $manualId <= 0 || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
+        if (! $workorder->isOverhaul() || $manualId <= 0) {
             return [
                 'component_ids' => [],
                 'part_numbers' => [],
@@ -747,6 +746,12 @@ class TdrPrintFormController extends Controller
             return $this->applySharedBushingSelection($workorder, $rows, $forStdExclusions);
         }
 
+        // Extra orders on a standalone Part remain on the ordinary PRL.
+        if ($workorder->scope_type === Unit::SCOPE_COMPONENT && ! $workorder->modified_scope_part_group_option_id) {
+            return $this->applyKitEffectivityCrossouts($workorder,
+                $this->applySharedBushingSelection($workorder, $rows), $kitComponents->concat($allBushings));
+        }
+
         // Extra bushings are printed for review, but are not KIT supply in the
         // parts/receipts list. Reuse KIT crossouts, including pending choices.
         $extraBushings = $bushingFamilies
@@ -996,21 +1001,23 @@ class TdrPrintFormController extends Controller
 
     private function removeKitSupplyFromPrlRows(Workorder $workorder, $rows)
     {
-        if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
+        if (! $workorder->isOverhaul()) {
             return collect($rows)->values();
         }
 
+        $scopedKit = ! $workorder->isCompleteUnitScope() || $workorder->modified_scope_part_group_option_id;
         $kitSupply = $this->filterKitComponentsForUnit(
             Component::query()
                 ->whereIn('manual_id', $workorder->usedManualIds())
-                ->where(fn ($query) => $query->where('kit', true)->orWhere('kit_e', true))
+                ->where(fn ($query) => $query->where('kit', true)->when($workorder->scope_type !== Unit::SCOPE_COMPONENT,
+                    fn ($kit) => $kit->orWhere('kit_e', true)))
                 ->get(),
             $workorder
         )
-            ->groupBy(function (Component $component): string {
+            ->groupBy(function (Component $component) use ($scopedKit): string {
                 $partNumber = $this->normalizePrlPartNumber($component->part_number);
 
-                return $partNumber !== ''
+                return ! $scopedKit && $partNumber !== ''
                     ? 'part-number|' . $partNumber
                     : 'component|' . (int) $component->id;
             })
@@ -1020,7 +1027,7 @@ class TdrPrintFormController extends Controller
             ->all();
 
         return collect($rows)
-            ->map(function ($row) use (&$kitSupply) {
+            ->map(function ($row) use (&$kitSupply, $scopedKit) {
                 if ($row instanceof Tdr && ! empty($row->prl_crossed_out)) {
                     return $row;
                 }
@@ -1040,7 +1047,7 @@ class TdrPrintFormController extends Controller
                     : (is_array($component) ? ($component['part_number'] ?? '') : ($component->part_number ?? ''));
                 $normalizedPartNumber = $this->normalizePrlPartNumber($partNumber);
                 $componentId = (int) (is_array($component) ? ($component['id'] ?? 0) : ($component->id ?? 0));
-                $identity = $normalizedPartNumber !== ''
+                $identity = ! $scopedKit && $normalizedPartNumber !== ''
                     ? 'part-number|' . $normalizedPartNumber
                     : 'component|' . $componentId;
                 $availableQty = (int) ($kitSupply[$identity] ?? 0);
@@ -2905,12 +2912,23 @@ class TdrPrintFormController extends Controller
     {
         // Supply excludes mismatched EFF; the full KIT form keeps these options
         // for automatic crossouts after shared selection and Kit_E rules.
-        return $this->filterComponentsForUnit($components, $workorder)
-            ->filter(fn (Component $component): bool => $includeExcluded || StdProcess::stdRowEffMatchesUnit(
-                $component->eff_code,
-                (string) ($workorder->unit->eff_code ?? '')
-            ))
-            ->values();
+        $quantities = app(WorkorderPartScopeResolver::class)->kitComponentQuantities($workorder);
+        $branches = app(ManualIplBranchRuleResolver::class);
+        $rows = collect($components)->filter(fn (Component $component): bool =>
+            ($quantities === null || isset($quantities[$component->id]))
+            && $branches->allowsComponentForUnit($workorder->unit, (string) $component->ipl_num, (int) $component->manual_id)
+            && ($includeExcluded || StdProcess::stdRowEffMatchesUnit($component->eff_code, (string) ($workorder->unit->eff_code ?? '')))
+        )->values();
+
+        if ($quantities === null) {
+            return $rows;
+        }
+
+        return $rows->map(function (Component $component) use ($quantities): Component {
+            $scoped = clone $component;
+            $scoped->units_assy = $quantities[$component->id];
+            return $scoped;
+        });
     }
 
     private function filterComponentsForUnit($components, Workorder $workorder)

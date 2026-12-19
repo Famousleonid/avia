@@ -145,6 +145,8 @@ class ManualPartGroupController extends Controller
             'included_group_option_ids.*' => ['integer', 'distinct', 'exists:manual_part_group_options,id'],
             'included_group_qty' => ['nullable', 'array'],
             'included_group_qty.*' => ['nullable', 'integer', 'min:1', 'max:9999'],
+            'kit_default_coverage_ids' => ['sometimes', 'array'],
+            'kit_default_coverage_ids.*' => ['integer', 'distinct'],
             'order_part_number' => ['nullable', 'string', 'max:100'],
             'order_ipl_num' => ['nullable', 'string', 'max:50'],
             'member_qty' => ['nullable', 'array'],
@@ -370,6 +372,20 @@ class ManualPartGroupController extends Controller
         }
 
         $option->coverages()->whereNotIn('id', $keptCoverageIds)->delete();
+
+        if (array_key_exists('kit_default_coverage_ids', $data)) {
+            $defaults = $option->coverages()->whereNotNull('choice_slot')->whereIn('id', $data['kit_default_coverage_ids'])->get();
+            if ($defaults->count() !== count($data['kit_default_coverage_ids'])
+                || $defaults->unique(fn ($coverage) => trim($coverage->choice_slot))->count() !== $defaults->count()
+                || $defaults->contains(fn ($coverage): bool => ! $coverage->appliesTo(ManualPartGroup::SCOPE_PRL))) {
+                throw ValidationException::withMessages([
+                    'kit_default_coverage_ids' => 'Select at most one PRL member per KIT choice in this group.',
+                ]);
+            }
+
+            $option->coverages()->where('is_kit_default', true)->whereNotIn('id', $defaults->modelKeys())->update(['is_kit_default' => false]);
+            $option->coverages()->whereIn('id', $defaults->modelKeys())->where('is_kit_default', false)->update(['is_kit_default' => true]);
+        }
     }
 
     private function removeUnusedOptions(ManualPartGroup $group, array $keptOptionIds): void
@@ -488,12 +504,14 @@ class ManualPartGroupController extends Controller
                 'option_kind' => $option->option_kind,
                 'is_default' => (bool) $option->is_default,
                 'coverages' => $option->coverages->map(fn ($coverage): array => [
+                    'id' => (int) $coverage->id,
                     'component_id' => $coverage->component_id ? (int) $coverage->component_id : null,
                     'covered_option_id' => $coverage->covered_manual_part_group_option_id
                         ? (int) $coverage->covered_manual_part_group_option_id
                         : null,
                     'qty' => (int) $coverage->qty,
                     'choice_slot' => $coverage->choice_slot,
+                    'is_kit_default' => (bool) $coverage->is_kit_default,
                     'applies_to' => $coverage->applies_to,
                     'part_number' => $coverage->component?->part_number,
                     'manual_id' => $coverage->component?->manual_id,

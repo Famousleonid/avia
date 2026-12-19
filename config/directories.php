@@ -180,7 +180,7 @@ return [
                 'rules' => ['required', 'string', 'max:255', 'unique:instructions,name'],
             ],
             'use_std_processes' => [
-                'label' => 'Use STD Processes for new WOs',
+                'label' => 'Enable STD Review by default',
                 'rules' => ['sometimes', 'boolean'],
                 'type' => 'boolean',
             ],

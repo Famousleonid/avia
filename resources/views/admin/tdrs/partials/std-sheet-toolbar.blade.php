@@ -26,7 +26,7 @@
 @if($stdReviewEditable)
     <div class="no-print px-3 mb-2">
         <p id="std-review-error" class="text-danger mb-1" role="alert" hidden></p>
-        <div id="std-review-editor" hidden data-csrf="{{ csrf_token() }}"
+        <div id="std-review-editor" hidden data-csrf="{{ csrf_token() }}" data-workorder-id="{{ $current_wo->id }}"
              data-search-url="{{ route('workorders.std-review.parts', [$current_wo, $stdReviewType]) }}"
              data-update-url="{{ route('workorders.std-review.update', [$current_wo, $stdReviewType, '__part__']) }}">
             <form id="std-review-search" class="d-flex flex-wrap align-items-end gap-2">
@@ -44,5 +44,5 @@
             <p id="std-review-status" class="my-1" role="status"></p>
         </div>
     </div>
-    <script src="{{ asset('js/tdrs/forms/common/std-review.js') }}?v={{ filemtime(public_path('js/tdrs/forms/common/std-review.js')) }}" defer></script>
+    <script src="{{ asset('js/tdrs/forms/common/std-review.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/forms/common/std-review.js')) }}" defer></script>
 @endif

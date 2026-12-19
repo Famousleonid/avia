@@ -56,6 +56,11 @@
             writing = false;
             return;
         }
+        if (typeof BroadcastChannel === 'function') {
+            const channel = new BroadcastChannel(`avia.std-papers.${editor.dataset.workorderId}`);
+            channel.postMessage('saved');
+            channel.close();
+        }
         if (data.action === 'crossout' && typeof window.refreshStdSheetRows === 'function') {
             try {
                 await window.refreshStdSheetRows();
