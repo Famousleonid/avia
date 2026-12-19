@@ -36,8 +36,6 @@ if (typeof window.processesFormScriptInitialized === 'undefined') {
             }
         });
     }
-    window.addEventListener('beforeprint', fitProcessBlankRows);
-    window.addEventListener('afterprint', restoreProcessBlankRows);
 
     const PRINT_SETTINGS_KEY = '{{ $storageKey }}';
     const IS_TRAVEL_FORM = @json($isTravelForm);
@@ -217,96 +215,90 @@ if (typeof window.processesFormScriptInitialized === 'undefined') {
         container.appendChild(row);
     }
 
-    function applyTableRowLimits(settings, container) {
-        if (!settings) settings = loadPrintSettings();
-        setTimeout(function() {
-            try {
-                const searchContainer = container || document;
-                const ndtMaxRows = parseInt(settings.ndtTableRows) || 17;
-                const stressMaxRows = parseInt(settings.stressTableRows) || 21;
-                const otherMaxRows = parseInt(settings.otherTableRows) || 21;
+    function applyTableRowLimits(settings, container, printing) {
+        const block = container.querySelector('.form-page-block-first');
+        const dataContainer = block?.querySelector('.ndt-data-container, .data-page');
+        if (!dataContainer) return;
 
-                const processRows = function(rows, maxRows, callback) {
-                    if (!rows || rows.length === 0) { if (callback) setTimeout(() => callback(0, 0), 0); return; }
-                    const rowsArray = Array.from(rows);
-                    let maxIndex = 0;
-                    let dataRows = 0;
-                    for (const row of rowsArray) {
-                        const ri = parseInt(row.getAttribute('data-row-index')) || 0;
-                        if (ri > maxIndex) maxIndex = ri;
-                        if (!row.classList.contains('empty-row')) dataRows++;
-                        row.classList.remove('print-hide-row');
-                    }
-                    if (callback) setTimeout(() => callback(maxIndex, dataRows), 0);
-                };
+        const isNdt = dataContainer.classList.contains('ndt-data-container');
+        const isStress = Boolean(dataContainer.querySelector('[data-stress="true"]'));
+        const dataSelector = isNdt ? '.ndt-data-container' : '.data-page';
+        const rowSelector = isNdt ? '.data-row-ndt[data-row-index]' : '.data-row[data-row-index]';
+        const configuredLimit = isNdt ? settings.ndtTableRows : isStress ? settings.stressTableRows : settings.otherTableRows;
+        const parsedLimit = parseInt(configuredLimit, 10) || (isNdt ? 17 : 21);
+        const continuations = Array.from(block.parentElement.children)
+            .filter(page => page.classList.contains('form-page-block-continuation'));
+        const pages = [block, ...continuations];
+        const rows = pages.flatMap(page =>
+            Array.from(page.querySelectorAll(rowSelector + ':not(.empty-row)')));
+        const pageContainer = block.parentElement;
+        const total = pageContainer.querySelector('[data-bushing-batch-total]');
+        const totalRows = total ? 1 : 0;
+        const maxRows = Math.max(1 + totalRows, parsedLimit);
 
-                const createFullPageBlocks = function(block, dataContainer, rowSelector, maxRows) {
-                    block.parentNode.querySelectorAll('.form-page-block-continuation').forEach(el => el.remove());
-                    const rows = Array.from(dataContainer.querySelectorAll(rowSelector));
-                    if (rows.length <= maxRows) return;
-                    const chunks = [];
-                    for (let i = 0; i < rows.length; i += maxRows) chunks.push(rows.slice(i, i + maxRows));
-                    dataContainer.innerHTML = '';
-                    chunks[0].forEach(r => dataContainer.appendChild(r));
-                    const containerClass = dataContainer.classList.contains('ndt-data-container') ? '.ndt-data-container' : '.data-page';
-                    for (let c = 1; c < chunks.length; c++) {
-                        const blockClone = block.cloneNode(true);
-                        blockClone.classList.remove('form-page-block-first');
-                        blockClone.classList.add('form-page-block-continuation');
-                        const cloneContainer = blockClone.querySelector(containerClass);
-                        if (cloneContainer) {
-                            cloneContainer.innerHTML = '';
-                            chunks[c].forEach(r => cloneContainer.appendChild(r));
-                        }
-                        block.parentNode.insertBefore(blockClone, block.nextSibling);
-                    }
-                };
+        // Read the rows and total off the continuation pages before rebuilding them.
+        total?.remove();
+        continuations.forEach(page => page.remove());
+        dataContainer.replaceChildren();
 
-                const ndtContainer = searchContainer.querySelector('.ndt-data-container');
-                if (ndtContainer) {
-                    const ndtRows = ndtContainer.querySelectorAll('.data-row-ndt[data-row-index]');
-                    processRows(ndtRows, ndtMaxRows, function(maxIndex, dataRows) {
-                        ndtRows.forEach(r => { if (r.classList.contains('empty-row') && (parseInt(r.getAttribute('data-row-index')) || 0) > ndtMaxRows) r.remove(); });
-                        const remaining = ndtContainer.querySelectorAll('.data-row-ndt[data-row-index]');
-                        let lastIdx = 0;
-                        remaining.forEach(r => { const ri = parseInt(r.getAttribute('data-row-index')) || 0; if (ri > lastIdx) lastIdx = ri; });
-                        if (lastIdx < ndtMaxRows) for (let i = lastIdx + 1; i <= ndtMaxRows; i++) addEmptyRowNDT(i, ndtContainer);
-                        const block = searchContainer.querySelector('.form-page-block');
-                        if (block) createFullPageBlocks(block, ndtContainer, '.data-row-ndt[data-row-index]', ndtMaxRows);
-                    });
-                }
+        let heightLimit = Infinity;
+        let totalHeight = 0;
+        const rowHeights = new Map();
+        if (total && printing) {
+            pageContainer.classList.add('bushing-print-measure');
+            dataContainer.append(...rows);
+            dataContainer.after(total);
+            const pageHeight = parseFloat(getComputedStyle(pageContainer).maxHeight);
+            totalHeight = total.getBoundingClientRect().height;
+            const headerAndFooter = block.getBoundingClientRect().height
+                - dataContainer.getBoundingClientRect().height - totalHeight;
+            // Leave room for print layout rounding.
+            heightLimit = pageHeight - headerAndFooter - 3;
+            rows.forEach(row => rowHeights.set(row, row.getBoundingClientRect().height));
+            dataContainer.replaceChildren();
+            total.remove();
+            pageContainer.classList.remove('bushing-print-measure');
+        }
 
-                const stressRows = searchContainer.querySelectorAll('.data-page .data-row[data-stress="true"][data-row-index]');
-                const stressContainer = stressRows.length ? stressRows[0].closest('.data-page') : null;
-                if (stressContainer) {
-                    processRows(stressRows, stressMaxRows, function(maxIndex, dataRows) {
-                        stressRows.forEach(r => { if (r.classList.contains('empty-row') && (parseInt(r.getAttribute('data-row-index')) || 0) > stressMaxRows) r.remove(); });
-                        const remaining = stressContainer.querySelectorAll('.data-row[data-stress="true"][data-row-index]');
-                        let lastIdx = 0;
-                        remaining.forEach(r => { const ri = parseInt(r.getAttribute('data-row-index')) || 0; if (ri > lastIdx) lastIdx = ri; });
-                        if (lastIdx < stressMaxRows) for (let i = lastIdx + 1; i <= stressMaxRows; i++) addEmptyRowRegular(i, stressContainer, true);
-                        const block = searchContainer.querySelector('.form-page-block');
-                        if (block) createFullPageBlocks(block, stressContainer, '.data-row[data-stress="true"][data-row-index]', stressMaxRows);
-                    });
-                }
+        const rowsHeight = [...rowHeights.values()].reduce((sum, height) => sum + height, 0);
+        const spareHeight = heightLimit - rowsHeight - totalHeight;
+        if (rows.length <= maxRows - totalRows && spareHeight >= 0) {
+            dataContainer.append(...rows);
+            const lastBlank = Math.min(maxRows - totalRows, rows.length + Math.floor(spareHeight / 32));
+            for (let index = rows.length + 1; index <= lastBlank; index++) {
+                if (isNdt) addEmptyRowNDT(index, dataContainer);
+                else addEmptyRowRegular(index, dataContainer, isStress);
+            }
+            if (total) dataContainer.after(total);
+            return;
+        }
 
-                const allOtherRows = searchContainer.querySelectorAll('.data-page .data-row[data-row-index]');
-                const otherRows = Array.from(allOtherRows).filter(r => r.getAttribute('data-stress') !== 'true');
-                const otherContainer = otherRows.length ? otherRows[0].closest('.data-page') : null;
-                if (otherContainer) {
-                    processRows(otherRows, otherMaxRows, function(maxIndex, dataRows) {
-                        otherRows.forEach(r => { if (r.classList.contains('empty-row') && (parseInt(r.getAttribute('data-row-index')) || 0) > otherMaxRows) r.remove(); });
-                        const remaining = Array.from(otherContainer.querySelectorAll('.data-row[data-row-index]')).filter(r => r.getAttribute('data-stress') !== 'true');
-                        let lastIdx = 0;
-                        remaining.forEach(r => { const ri = parseInt(r.getAttribute('data-row-index')) || 0; if (ri > lastIdx) lastIdx = ri; });
-                        if (lastIdx < otherMaxRows) for (let i = lastIdx + 1; i <= otherMaxRows; i++) addEmptyRowRegular(i, otherContainer, false);
-                        const block = searchContainer.querySelector('.form-page-block');
-                        if (block) createFullPageBlocks(block, otherContainer, '.data-row[data-row-index]:not([data-stress="true"])', otherMaxRows);
-                    });
-                }
-            } catch (e) { console.error('Error in applyTableRowLimits:', e); }
-        }, 0);
+        let previousPage = block;
+        for (let offset = 0; offset < rows.length;) {
+            const chunk = [];
+            let pageHeight = 0;
+            for (const row of rows.slice(offset, offset + maxRows)) {
+                const lastDetail = offset + chunk.length === rows.length - 1;
+                const height = rowHeights.get(row) ?? 0;
+                // Keep the last detail row with the total when either limit is reached.
+                if (chunk.length && (pageHeight + height + (lastDetail ? totalHeight : 0) > heightLimit
+                    || (lastDetail && total && chunk.length + 1 === maxRows))) break;
+                chunk.push(row);
+                pageHeight += height;
+            }
+            const page = offset === 0 ? block : block.cloneNode(true);
+            const pageData = page.querySelector(dataSelector);
+            pageData.replaceChildren(...chunk);
+            if (page !== block) {
+                page.classList.replace('form-page-block-first', 'form-page-block-continuation');
+                previousPage.after(page);
+                previousPage = page;
+            }
+            offset += chunk.length;
+            if (total && offset === rows.length) pageData.after(total);
+        }
     }
+
 
     function loadSettingsToForm(settings) {
         const parseNum = (v) => parseFloat(String(v).replace(/[^\d.-]/g, '')) || 0;
@@ -343,6 +335,12 @@ if (typeof window.processesFormScriptInitialized === 'undefined') {
         }
     }
 
+    function paginateProcessForms(settings, printing = false) {
+        const wrappers = document.querySelectorAll('.form-wrapper');
+        const containers = wrappers.length ? wrappers : document.querySelectorAll('.container-fluid');
+        containers.forEach(container => applyTableRowLimits(settings, container, printing));
+    }
+
     if (!window.processesFormDOMInitialized) {
         window.processesFormDOMInitialized = true;
         document.addEventListener('DOMContentLoaded', function() {
@@ -354,30 +352,20 @@ if (typeof window.processesFormScriptInitialized === 'undefined') {
                     applyTravelerTableRows(event.target.value);
                 });
             }
-            // Применяем лимиты строк при загрузке (из Print Settings), не только при печати
-            setTimeout(function() {
-                const wrappers = document.querySelectorAll('.form-wrapper');
-                const containers = wrappers.length ? wrappers : document.querySelectorAll('.container-fluid');
-                containers.forEach(function(formContainer) {
-                    const ndtContainer = formContainer.querySelector('.ndt-data-container');
-                    const dataPages = formContainer.querySelectorAll('.data-page');
-                    if (ndtContainer || dataPages.length) applyTableRowLimits(settings, formContainer);
-                });
-            }, 50);
+            paginateProcessForms(settings);
             const modal = document.getElementById('printSettingsModal');
             if (modal) modal.addEventListener('show.bs.modal', () => loadSettingsToForm(loadPrintSettings()));
         });
     }
 
     window.addEventListener('beforeprint', function() {
-        const wrappers = document.querySelectorAll('.form-wrapper');
-        const containers = wrappers.length ? wrappers : document.querySelectorAll('.container-fluid');
+        paginateProcessForms(loadPrintSettings(), true);
+        fitProcessBlankRows();
+    });
+    window.addEventListener('afterprint', function() {
+        restoreProcessBlankRows();
         const settings = loadPrintSettings();
-        containers.forEach(function(formContainer) {
-            const ndtContainer = formContainer.querySelector('.ndt-data-container');
-            const dataPages = formContainer.querySelectorAll('.data-page');
-            if (ndtContainer || dataPages.length) applyTableRowLimits(settings, formContainer);
-        });
+        document.querySelectorAll('.bushing-process-form').forEach(container => applyTableRowLimits(settings, container, false));
     });
 }
 </script>

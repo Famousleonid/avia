@@ -1252,14 +1252,9 @@ class WoBushingController extends Controller
         }
 
         $manual_id = $current_wo->unit->manual_id;
-        $manualIds = $current_wo->usedManualIds();
-        $components = Component::whereIn('manual_id', $manualIds)->get();
-        $manualProcesses = \App\Models\ManualProcess::whereIn('manual_id', $manualIds)
-            ->pluck('processes_id');
 
         $viewData = [
             'current_wo' => $current_wo,
-            'components' => $components,
             'wo_bushing' => $woBushing,
             'manuals' => \App\Models\Manual::where('id', $manual_id)->get(),
             'manual_id' => $manual_id,
@@ -1270,197 +1265,81 @@ class WoBushingController extends Controller
                 : [],
         ];
 
-        $bushData = $this->woBushingSync->resolveBushDataForViews($woBushing);
         $processKey = $this->resolveProcessKey($processName->identityName(), $processName->process_sheet_name);
-        $batchLabelsByProcess = $this->batchLabelsByProcessForWorkorder((int) $current_wo->id);
-        $batchMetaByComponentAndProcess = [];
-        $lineComponentIds = $woBushing->lines()
-            ->pluck('component_id', 'id')
-            ->mapWithKeys(fn ($componentId, $lineId) => [(int) $lineId => (int) $componentId])
-            ->all();
+        $batchIds = (array) $request->input('bushing_batch_ids', []);
+        $batchId = (int) (array_values(array_filter(array_map('intval', $batchIds)))[0] ?? 0);
+        $batchLabel = $this->batchLabelsByProcessForWorkorder((int) $current_wo->id)[$processKey][$batchId] ?? null;
+        $viewData['formHeaderRepairOrder'] = $batchLabel ?? '';
 
-        foreach ($this->buildProcessAssignments($woBushing) as $lineId => $assignments) {
-            $componentId = $lineComponentIds[(int) $lineId] ?? 0;
-            if ($componentId <= 0 || ! is_array($assignments)) {
+        $lines = collect();
+        if ($batchLabel !== null) {
+            $linesQuery = $woBushing->lines()
+                ->with('component')
+                ->withWhereHas('processes', fn ($query) => $query->where('batch_id', $batchId)->with('process.process_name'))
+                ->orderBy('id');
+
+            if ($request->has('bushing_component_ids')) {
+                $linesQuery->whereIn('component_id', array_map('intval', (array) $request->input('bushing_component_ids')));
+            }
+
+            $lines = $linesQuery->get();
+        }
+
+        $isNdt = $processName->process_sheet_name === 'NDT';
+        $getNdtNumber = static function (ProcessName $name): string {
+            return match ($name->identityName()) {
+                'Eddy Current Test' => '6',
+                'BNI' => '5',
+                default => str_starts_with($name->identityName(), 'NDT-')
+                    ? substr($name->identityName(), 4)
+                    : substr($name->identityName(), -1),
+            };
+        };
+
+        $tableData = [];
+        foreach ($lines as $line) {
+            $assignments = $line->processes->filter(
+                fn (WoBushingProcess $assignment) => WoBushingProcessColumnKey::fromProcess($assignment->process) === $processKey
+            );
+            if (! $line->component || $assignments->isEmpty()) {
                 continue;
             }
 
-            foreach ($assignments as $assignmentKey => $assignment) {
-                $batchId = (int) ($assignment['batch_id'] ?? 0);
-                if ($batchId <= 0) {
-                    continue;
-                }
-
-                $batchMetaByComponentAndProcess[$componentId][$assignmentKey] = [
-                    'batch_id' => $batchId,
-                    'batch_label' => $batchLabelsByProcess[$assignmentKey][$batchId] ?? 'B?',
-                ];
-            }
-        }
-
-        $rawBatchIds = $request->input('bushing_batch_ids', []);
-        $filterBushingBatchIds = array_values(array_unique(array_filter(array_map(
-            'intval',
-            is_array($rawBatchIds) ? $rawBatchIds : [$rawBatchIds]
-        ))));
-        $filterBushingBatchIds = array_slice($filterBushingBatchIds, 0, 1);
-        $allowedBatchIds = array_flip($filterBushingBatchIds);
-
-        $filterBushingComponentIds = null;
-        if ($request->has('bushing_component_ids')) {
-            $raw = $request->input('bushing_component_ids', []);
-            $filterBushingComponentIds = array_values(array_unique(array_filter(array_map('intval', is_array($raw) ? $raw : [$raw]))));
-        }
-
-        $selectedBatchLabels = [];
-        foreach ($filterBushingBatchIds as $batchId) {
-            $label = $batchLabelsByProcess[$processKey][$batchId] ?? null;
-            if ($label) {
-                $selectedBatchLabels[] = $label;
-            }
-        }
-        $viewData['formHeaderRepairOrder'] = implode(', ', array_values(array_unique($selectedBatchLabels)));
-
-        $applyBushingBatchFilter = function (array $rows) use (
-            $processKey,
-            $batchMetaByComponentAndProcess,
-            $allowedBatchIds,
-            $filterBushingComponentIds
-        ) {
-            $allowedComponentIds = $filterBushingComponentIds === null
-                ? null
-                : array_flip($filterBushingComponentIds);
-
-            $filtered = [];
-            foreach ($rows as $row) {
-                $c = $row['component'] ?? null;
-                if (! $c) {
-                    continue;
-                }
-
-                if ($allowedComponentIds !== null && ! isset($allowedComponentIds[(int) $c->id])) {
-                    continue;
-                }
-
-                $batchMeta = $batchMetaByComponentAndProcess[(int) $c->id][$processKey] ?? null;
-                if (! $batchMeta) {
-                    continue;
-                }
-
-                if (! isset($allowedBatchIds[(int) $batchMeta['batch_id']])) {
-                    continue;
-                }
-
-                $row['batch_id'] = (int) $batchMeta['batch_id'];
-                $row['batch_label'] = $batchMeta['batch_label'];
-                $filtered[] = $row;
-            }
-
-            return array_values($filtered);
-        };
-
-        if ($processName->process_sheet_name == 'NDT') {
-            $processNames = ProcessName::whereIdentityNames([
-                'NDT-1',
-                'NDT-4',
-                'Eddy Current Test',
-                'BNI'
-            ])->where('print_form', true)->pluck('id', 'identity_name');
-
-            $ndt_ids = [
-                'ndt1_name_id' => $processNames['NDT-1'] ?? null,
-                'ndt4_name_id' => $processNames['NDT-4'] ?? null,
-                'ndt6_name_id' => $processNames['Eddy Current Test'] ?? null,
-                'ndt5_name_id' => $processNames['BNI'] ?? null
+            $assignment = $isNdt ? $assignments->first() : $assignments->sortBy('id')->last();
+            $process = $assignment->process;
+            $row = [
+                'component' => $line->component,
+                'wo_bushing' => $woBushing,
+                'process' => $process,
+                'process_name' => $process->process_name,
+                // Multiple NDT specifications in the same batch can apply to the same pieces.
+                'qty' => $isNdt ? (int) $assignments->max('qty') : $assignment->qty,
+                'batch_id' => $batchId,
+                'batch_label' => $batchLabel,
             ];
 
-            $getNdtNumber = function($processName) {
-                if (strpos($processName->identityName(), 'NDT-') === 0) {
-                    return substr($processName->identityName(), 4);
-                } elseif ($processName->identityName() === 'Eddy Current Test') {
-                    return '6';
-                } elseif ($processName->identityName() === 'BNI') {
-                    return '5';
-                }
-                return substr($processName->identityName(), -1);
-            };
-
-            $tableData = [];
-            $componentNdtMap = [];
-
-            if ($bushData && is_array($bushData)) {
-                foreach ($bushData as $bushItem) {
-                    if (isset($bushItem['bushing']) && isset($bushItem['processes']['ndt']) && !empty($bushItem['processes']['ndt'])) {
-                        $component = Component::find($bushItem['bushing']);
-                        if ($component) {
-                            $componentId = $component->id;
-
-                            if (!isset($componentNdtMap[$componentId])) {
-                                $componentNdtMap[$componentId] = [
-                                    'component' => $component,
-                                    'qty' => $bushItem['qty'] ?? 1,
-                                    'ndt_numbers' => [],
-                                    'processes' => []
-                                ];
-                            }
-
-                            $ndtProcessIds = is_array($bushItem['processes']['ndt'])
-                                ? $bushItem['processes']['ndt']
-                                : [$bushItem['processes']['ndt']];
-
-                            foreach ($ndtProcessIds as $ndtProcessId) {
-                                $process = Process::find($ndtProcessId);
-                                if ($process) {
-                                    $specificProcessName = ProcessName::find($process->process_names_id);
-                                    if ($specificProcessName) {
-                                        $ndtNumber = $getNdtNumber($specificProcessName);
-                                        if (!in_array($ndtNumber, $componentNdtMap[$componentId]['ndt_numbers'])) {
-                                            $componentNdtMap[$componentId]['ndt_numbers'][] = $ndtNumber;
-                                        }
-                                        $componentNdtMap[$componentId]['processes'][$process->id] = $process;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if ($isNdt) {
+                $specifications = $assignments->pluck('process')->unique('id')->values();
+                $row['ndt_selected_processes'] = $specifications->all();
+                $row['combined_ndt_number'] = $specifications
+                    ->map(fn (Process $specification) => $getNdtNumber($specification->process_name))
+                    ->unique()->sort(SORT_NUMERIC)->implode(' / ');
             }
 
-            foreach ($componentNdtMap as $componentData) {
-                if (empty($componentData['ndt_numbers'])) {
-                    continue;
-                }
+            $tableData[] = $row;
+        }
 
-                $ndtNumbers = $componentData['ndt_numbers'];
-                usort($ndtNumbers, function($a, $b) {
-                    return (int)$a <=> (int)$b;
-                });
+        $viewData['bushing_batch_total_qty'] = $tableData === [] ? null : array_sum(array_column($tableData, 'qty'));
 
-                $combinedNdtNumber = implode(' / ', $ndtNumbers);
+        if ($isNdt) {
+            $processNames = ProcessName::whereIdentityNames(['NDT-1', 'NDT-4', 'Eddy Current Test', 'BNI'])
+                ->where('print_form', true)->pluck('id', 'identity_name');
 
-                $firstProcess = collect($componentData['processes'])->first();
-
-                $tableData[] = [
-                    'component' => $componentData['component'],
-                    'wo_bushing' => $woBushing,
-                    'qty' => $componentData['qty'],
-                    'combined_ndt_number' => $combinedNdtNumber,
-                    'ndt_selected_processes' => array_values($componentData['processes']),
-                    'process' => $firstProcess,
-                    'process_name' => $firstProcess ? ProcessName::find($firstProcess->process_names_id) : null
-                ];
-            }
-
-            $tableData = $applyBushingBatchFilter($tableData);
-            // Print only specifications saved on the bushings actually included
-            // in this batch/component selection, not the manual's whole catalog.
-            $ndt_processes = collect($tableData)->flatMap(fn ($row) => $row['ndt_selected_processes'])
+            $ndtProcesses = collect($tableData)->flatMap(fn ($row) => $row['ndt_selected_processes'])
                 ->unique('id')->values();
-            $multipleSpecs = $ndt_processes->groupBy('process_names_id')
+            $multipleSpecs = $ndtProcesses->groupBy('process_names_id')
                 ->filter(fn ($specs) => $specs->count() > 1)->keys()->all();
             foreach ($tableData as &$row) {
-                // Keep the standard NDT method number; disambiguate different
-                // specifications of that method beside the affected part.
                 $row['ndt_specification_text'] = collect($row['ndt_selected_processes'])
                     ->filter(fn ($spec) => in_array($spec->process_names_id, $multipleSpecs))
                     ->map(fn ($spec) => $getNdtNumber($spec->process_name).': '.$spec->process)
@@ -1468,73 +1347,19 @@ class WoBushingController extends Controller
             }
             unset($row);
 
-            return view('admin.wo_bushings.processesForm', array_merge($viewData, [
-                'ndt_processes' => $ndt_processes,
+            $viewData = array_merge($viewData, [
+                'ndt1_name_id' => $processNames['NDT-1'] ?? null,
+                'ndt4_name_id' => $processNames['NDT-4'] ?? null,
+                'ndt5_name_id' => $processNames['BNI'] ?? null,
+                'ndt6_name_id' => $processNames['Eddy Current Test'] ?? null,
+                'ndt_processes' => $ndtProcesses,
                 'ndt_use_selected_specifications' => true,
-                'table_data' => $tableData
-            ], $ndt_ids));
+            ]);
+        } else {
+            $viewData['process_components'] = collect($tableData)->pluck('process')->unique('id')->values();
         }
 
-        $process_components = Process::whereIn('id', $manualProcesses)
-            ->where('process_names_id', $processNameId)
-            ->get();
-
-        $tableData = [];
-        if ($bushData) {
-            foreach ($bushData as $bushItem) {
-                if (isset($bushItem['bushing']) && isset($bushItem['processes'])) {
-                    $component = Component::find($bushItem['bushing']);
-                    if ($component) {
-                        $processes = $bushItem['processes'];
-                        $processId = null;
-
-                        switch ($processName->identityName()) {
-                            case 'Machining':
-                            case 'Machining (AT)':
-                                $processId = data_get($processes, 'machining');
-                                break;
-                            case 'Bake (Stress relief)':
-                            case 'Stress Relief':
-                                $processId = data_get($processes, 'stress_relief');
-                                break;
-                            case 'Passivation':
-                                $processId = data_get($processes, 'passivation');
-                                break;
-                            case 'Cad plate':
-                                $processId = data_get($processes, 'cad');
-                                break;
-                            case 'Anodizing':
-                                $processId = data_get($processes, 'anodizing');
-                                break;
-                            case 'Xylan coating':
-                                $processId = data_get($processes, 'xylan');
-                                break;
-                        }
-
-                        if ($processId) {
-                            $process = Process::find($processId);
-                            if ($process) {
-                                $specificProcessName = ProcessName::find($process->process_names_id);
-                                $tableData[] = [
-                                    'process_name' => $specificProcessName,
-                                    'process' => $process,
-                                    'component' => $component,
-                                    'wo_bushing' => $woBushing,
-                                    'qty' => $bushItem['qty'] ?? 1
-                                ];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        $tableData = $applyBushingBatchFilter($tableData);
-
-        return view('admin.wo_bushings.processesForm', array_merge($viewData, [
-            'process_components' => $process_components,
-            'table_data' => $tableData
-        ]));
+        return view('admin.wo_bushings.processesForm', $viewData + ['table_data' => $tableData]);
     }
 
     /**
