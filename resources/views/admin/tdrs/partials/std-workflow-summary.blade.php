@@ -1,5 +1,12 @@
 <div data-std-workflow-summary data-can-apply="{{ $existingHistory ? '0' : '1' }}">
-    <p class="small text-body-secondary mb-3">{{ $workorder->instruction?->name }} · Complete Unit</p>
+    @php
+        $scopeLabel = match ($workorder->scope_type) {
+            \App\Models\Unit::SCOPE_PART_GROUP_OPTION => 'Assembly',
+            \App\Models\Unit::SCOPE_COMPONENT => 'Part',
+            default => 'Complete Unit',
+        };
+    @endphp
+    <p class="small text-body-secondary mb-3">{{ $workorder->instruction?->name }} · {{ $scopeLabel }}</p>
 
     @if($existingHistory)
         <div class="alert alert-warning" role="status">
