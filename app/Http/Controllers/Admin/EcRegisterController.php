@@ -709,8 +709,9 @@ class EcRegisterController extends Controller
         ]);
         $media = null;
         $approval = null;
+        $warning = null;
         try {
-            $media = DB::transaction(function () use ($request, $library, $entry, $data, &$media, &$approval) {
+            $media = DB::transaction(function () use ($request, $library, $entry, $data, &$media, &$approval, &$warning) {
                 $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
                 $workorder = $entry->workorder;
                 if (!$workorder) {
@@ -736,15 +737,16 @@ class EcRegisterController extends Controller
                 $source = isset($data['library_pdf_id']) ? $library->file($workorder, $data['library_pdf_id']) : null;
                 $file = $source ? $source->getPath() : $data['pdf'];
                 $originalName = $source ? $library->originalName($source) : $data['pdf']->getClientOriginalName();
-                $hash = hash_file('sha256', $source ? $file : $file->getRealPath());
-                abort_if($hash === false, 422, 'The PDF could not be read.');
-                $duplicate = $entry->documents()
-                    ->where('custom_properties->direction', $data['direction'])
-                    ->where('custom_properties->sha256', $hash)->first();
-                if ($submitted !== null && $this->receivedApprovalNumber($entry->approval_number) === '') {
-                    if ($duplicate) {
-                        throw ValidationException::withMessages(['pdf' => 'This PDF is already attached. Enter its number in Approval No. in the worksheet.']);
+                $hash = $library->fingerprint($source ? $file : $file->getPathname());
+                $duplicate = $library->duplicate($entry->documents(), $data['direction'], $hash);
+                if ($duplicate) {
+                    $warning = $library->duplicateMessage($data['direction']);
+                    if ($submitted !== null && $this->receivedApprovalNumber($entry->approval_number) === '') {
+                        $warning .= ' Enter its number in Approval No. in the worksheet.';
                     }
+                    return $duplicate;
+                }
+                if ($submitted !== null && $this->receivedApprovalNumber($entry->approval_number) === '') {
                     $entry->approval_number = $number;
                     $this->applyApprovalWorkflow($entry);
                     $changed = $entry->getDirty();
@@ -763,10 +765,6 @@ class EcRegisterController extends Controller
                         'label' => $entry->approvalLabel(),
                     ];
                 }
-                if ($duplicate) {
-                    return $duplicate;
-                }
-
                 $name = match ($data['direction']) {
                     'preparation' => 'Preparation',
                     'send' => 'Send',
@@ -802,7 +800,7 @@ class EcRegisterController extends Controller
             throw $error;
         }
 
-        return $this->worksheetDocumentResponse($media, $entry, $approval);
+        return $this->worksheetDocumentResponse($media, $entry, $approval, $warning);
     }
 
     private function receivedApprovalNumber(?string $value): string
@@ -812,7 +810,7 @@ class EcRegisterController extends Controller
         return EcRegisterEntry::legacyApprovalAction($number) ? '' : $number;
     }
 
-    public function updateDocument(Request $request, int $entry)
+    public function updateDocument(Request $request, EcDocumentLibrary $library, int $entry)
     {
         $revisionId = $request->route('revision');
         $data = $request->validate([
@@ -821,7 +819,7 @@ class EcRegisterController extends Controller
             'version' => $revisionId !== null ? 'required|integer|min:1' : 'prohibited',
         ]);
 
-        return DB::transaction(function () use ($entry, $revisionId, $request, $data) {
+        return DB::transaction(function () use ($entry, $revisionId, $request, $data, $library) {
             $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
             $revision = null;
             if ($revisionId !== null) {
@@ -843,16 +841,7 @@ class EcRegisterController extends Controller
                     if (!$revision && $after === 'received' && $this->receivedApprovalNumber($record->approval_number) === '') {
                         throw ValidationException::withMessages(['direction' => 'Enter the concession number in Approval No. first.']);
                     }
-                    $hash = $media->getCustomProperty('sha256');
-                    $source = $media->getCustomProperty('library_media_id');
-                    if ($hash || $source) {
-                        $duplicate = $documents->where('custom_properties->direction', $after)
-                            ->where(function ($query) use ($hash, $source) {
-                                if ($hash) $query->where('custom_properties->sha256', $hash);
-                                if ($source) $query->orWhere('custom_properties->library_media_id', $source);
-                            })->exists();
-                        abort_if($duplicate, 409, 'This PDF is already in that folder.');
-                    }
+                    $library->checkDestination($documents, $media, $after);
                 }
                 $media->setCustomProperty($key, $after);
                 // Keep the archive filename and the WO library source intact.
@@ -870,13 +859,13 @@ class EcRegisterController extends Controller
         });
     }
 
-    public function categorizeDocument(Request $request, int $entry, int $document)
+    public function categorizeDocument(Request $request, EcDocumentLibrary $library, int $entry, int $document)
     {
         $direction = $request->validate([
             'direction' => ['required', Rule::in(array_keys(EcRegisterEntry::DOCUMENT_DIRECTIONS))],
         ])['direction'];
 
-        $media = DB::transaction(function () use ($request, $entry, $document, $direction) {
+        $media = DB::transaction(function () use ($request, $entry, $document, $direction, $library) {
             $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
             $media = $record->documents()->where('mime_type', 'application/pdf')->lockForUpdate()->findOrFail($document);
             $previous = $media->getCustomProperty('direction');
@@ -885,6 +874,7 @@ class EcRegisterController extends Controller
             }
 
             abort_unless($previous === 'legacy', 409, 'This PDF already has a category. Refresh the worksheet.');
+            $library->checkDestination($record->documents(), $media, $direction);
             $media->setCustomProperty('direction', $direction)->save();
             $record->recordEvent('PDF categorized', [
                 'media_id' => $media->id,
@@ -918,11 +908,11 @@ class EcRegisterController extends Controller
         return response()->json(['correspondence' => $correspondence]);
     }
 
-    private function worksheetDocumentResponse(Media $media, int $entry, ?array $approval = null)
+    private function worksheetDocumentResponse(Media $media, int $entry, ?array $approval = null, ?string $warning = null)
     {
         return response()->json(EcRegisterEntry::worksheetDocumentLink($media) + [
             'correspondence' => EcRegisterEntry::query()->visible()->withCorrespondence()->find($entry)?->correspondence,
-        ] + ($approval ? ['approval' => $approval] : []));
+        ] + ($approval ? ['approval' => $approval] : []) + ($warning ? ['duplicate' => true, 'message' => $warning] : []));
     }
 
     private function sourceProcess(int $id, bool $lock = false): TdrProcess

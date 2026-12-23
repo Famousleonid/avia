@@ -410,6 +410,11 @@
                 throw new Error(result.message || (deleteUrl ? 'The revision could not be deleted.' : 'The revision could not be saved.'));
             }
             await displayRevisions(panel, response, form.id);
+            const warning = response.headers.get('X-EC-PDF-Warning');
+            if (warning) {
+                register.querySelector('[data-ec-sheet-status]').textContent = warning;
+                window.showNotification?.(warning, 'warning');
+            }
             panel.adding = false;
             if (deleteUrl && expandedRevision === panel && !revisionRows().length) {
                 expandedRevision = null;

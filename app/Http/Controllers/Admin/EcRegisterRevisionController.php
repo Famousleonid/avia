@@ -61,8 +61,9 @@ class EcRegisterRevisionController extends Controller
         $clearingChoice = $request->boolean('clear_approval_choice');
 
         $uploaded = [];
+        $warnings = [];
         try {
-            $saved = DB::transaction(function () use ($request, $library, $entry, $revision, $data, $choice, $clearingChoice, &$uploaded): EcRegisterRevision {
+            $saved = DB::transaction(function () use ($request, $library, $entry, $revision, $data, $choice, $clearingChoice, &$uploaded, &$warnings): EcRegisterRevision {
                 $entry = EcRegisterEntry::query()->visible()->where('type', 'CONC')->lockForUpdate()->findOrFail($entry);
                 $workorder = $entry->workorder;
                 abort_unless($workorder && ($revision !== null || $entry->canAddRevision()), 422,
@@ -85,7 +86,6 @@ class EcRegisterRevisionController extends Controller
                 } else {
                     $record = $entry->revisions()->findOrFail($revision);
                     abort_if($record->version !== (int) $data['version'], 409, 'The revision changed. Reload it before saving.');
-                    $record->version++;
                 }
 
                 $record->fill(Arr::only($data, ['approval_number', 'sent_on', 'issue_date', 'received_on', 'notes', 'ec_fee']));
@@ -100,7 +100,8 @@ class EcRegisterRevisionController extends Controller
                         'approval_number' => 'required', 'received_on' => 'required',
                     ])->validate();
                 }
-                $record->save();
+                if ($revision === null) $record->save();
+                $documents = $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $record->id);
                 foreach (EcRegisterEntry::DOCUMENT_DIRECTIONS as $direction => $label) {
                     $name = 'EC Sec '.$entry->form_line.' Rev '.$record->number.' '.$label;
                     $properties = [
@@ -110,24 +111,35 @@ class EcRegisterRevisionController extends Controller
                         'direction' => $direction,
                         'document_name' => $name,
                     ];
-                    foreach ($request->file($direction, []) as $file) {
-                        $uploaded[] = $workorder->addMedia($file)->usingName($name)->usingFileName($name.'.pdf')
-                            ->withCustomProperties($properties + ['original_name' => $file->getClientOriginalName()])
-                            ->toMediaCollection('pdfs', 'private');
-                    }
+                    $files = $request->file($direction, []);
                     if (isset($data['library_pdf_id']) && $direction === $data['direction']) {
-                        $source = $library->file($workorder, $data['library_pdf_id']);
-                        $alreadyAttached = $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $record->id)
-                            ->where('custom_properties->direction', $direction)->where('custom_properties->library_media_id', $source->id)->exists();
-                        if (!$alreadyAttached) {
-                            $uploaded[] = $workorder->addMedia($source->getPath())->preservingOriginal()->usingName($name)
-                                ->usingFileName($name.'.pdf')->withCustomProperties($properties + [
-                                    'original_name' => $library->originalName($source),
-                                    'ec_display_name' => $library->displayName($source),
-                                    'library_media_id' => $source->id,
-                                ])->toMediaCollection('pdfs', 'private');
-                        }
+                        $files[] = $library->file($workorder, $data['library_pdf_id']);
                     }
+                    foreach ($files as $file) {
+                        $source = $file instanceof Media ? $file : null;
+                        $path = $source ? $source->getPath() : $file->getPathname();
+                        $hash = $library->fingerprint($path);
+                        if ($library->duplicate($documents, $direction, $hash)) {
+                            $warnings[$direction] = $library->duplicateMessage($direction);
+                            continue;
+                        }
+
+                        $attachment = $workorder->addMedia($source ? $path : $file);
+                        if ($source) $attachment->preservingOriginal();
+                        $uploaded[] = $attachment->usingName($name)->usingFileName($name.'.pdf')
+                            ->withCustomProperties($properties + [
+                                'sha256' => $hash,
+                                'original_name' => $source ? $library->originalName($source) : $file->getClientOriginalName(),
+                            ] + ($source ? [
+                                'ec_display_name' => $library->displayName($source),
+                                'library_media_id' => $source->id,
+                            ] : []))->toMediaCollection('pdfs', 'private');
+                    }
+                }
+                if ($revision !== null) {
+                    if ($warnings && !$uploaded && !$record->isDirty()) return $record;
+                    $record->version++;
+                    $record->save();
                 }
                 $entry->recordEvent($revision === null ? 'Revision created' : 'Revision updated', [
                     'revision_id' => $record->id, 'number' => $record->number,
@@ -144,8 +156,12 @@ class EcRegisterRevisionController extends Controller
             throw $error;
         }
 
+        $warning = implode(' ', $warnings);
         if ($request->boolean('card_attachment')) {
-            return response()->json(['version' => $saved->version, 'documents' => array_map(EcRegisterEntry::worksheetDocumentLink(...), $uploaded)]);
+            return response()->json([
+                'version' => $saved->version,
+                'documents' => array_map(EcRegisterEntry::worksheetDocumentLink(...), $uploaded),
+            ] + ($warning ? ['duplicate' => true, 'message' => $warning] : []));
         }
         $prompt = !$saved->trashed() && ($saved->wasRecentlyCreated || $saved->wasChanged(['approval_number', 'approval_choice']))
             ? \App\Services\EcScrap::prompt(EcRegisterEntry::findOrFail($entry), $saved->fresh()) : null;
@@ -154,10 +170,11 @@ class EcRegisterRevisionController extends Controller
                 'entry' => $entry, 'revision' => $saved->trashed() ? null : $saved->id,
                 'card_window' => $request->boolean('card_window') ? 1 : null,
                 'worksheet_query' => $request->input('worksheet_query'),
-            ])->with('ec_notice', 'Revision saved.')->with('ec_scrap_prompt', (bool) $prompt);
+            ])->with('ec_notice', $warning ?: 'Revision saved.')->with('ec_scrap_prompt', (bool) $prompt);
         }
 
         $response = $this->index($entry);
+        if ($warning) $response->header('X-EC-PDF-Warning', $warning);
         if ($prompt) {
             $response->header('X-EC-Scrap', rawurlencode(json_encode($prompt, JSON_THROW_ON_ERROR)));
         }

@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\DocumentCategory;
+use App\Models\EcRegisterEntry;
 use App\Models\Workorder;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
@@ -11,6 +13,44 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 final class EcDocumentLibrary
 {
+    public function fingerprint(string $path): string
+    {
+        $hash = is_file($path) && is_readable($path) ? hash_file('sha256', $path) : false;
+        abort_if($hash === false, 422, 'The PDF could not be read.');
+
+        return $hash;
+    }
+
+    /** The caller holds the EC row lock and scopes the query to Original or one revision. */
+    public function duplicate(Builder $documents, string $direction, string $hash): ?Media
+    {
+        $candidates = (clone $documents)->where('custom_properties->direction', $direction)
+            ->where(fn ($query) => $query->where('custom_properties->sha256', $hash)
+                ->orWhereNull('custom_properties->sha256'))->get();
+        foreach ($candidates as $media) {
+            $known = $media->getCustomProperty('sha256');
+            // Older revision attachments have no fingerprint. Leave their metadata untouched.
+            if ($known === null && is_readable($media->getPath())) {
+                $known = $this->fingerprint($media->getPath());
+            }
+            if ($known === $hash) return $media;
+        }
+
+        return null;
+    }
+
+    public function duplicateMessage(string $direction): string
+    {
+        return 'This PDF already exists in '.EcRegisterEntry::DOCUMENT_GROUPS[$direction].'.';
+    }
+
+    public function checkDestination(Builder $documents, Media $media, string $direction): void
+    {
+        $hash = $media->getCustomProperty('sha256') ?? $this->fingerprint($media->getPath());
+        abort_if($this->duplicate($documents, $direction, $hash) !== null, 409, $this->duplicateMessage($direction));
+        $media->setCustomProperty('sha256', $hash);
+    }
+
     private function documents(Workorder $workorder): MorphMany
     {
         Gate::authorize('workorders.view', $workorder);

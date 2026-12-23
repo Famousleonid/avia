@@ -1105,6 +1105,8 @@ class EcRegisterTest extends TestCase
         $this->patchJson($receivedUrl, ['direction' => 'legacy'])->assertUnprocessable()->assertJsonValidationErrors('direction');
         $this->patchJson(route('ec.register.documents.category', [$entry, $sent]), ['direction' => 'send'])
             ->assertOk()->assertJsonPath('id', $sent->id)->assertJsonPath('direction', 'send')->assertJsonPath('correspondence', null);
+        $this->patchJson($receivedUrl, ['direction' => 'send'])->assertConflict()
+            ->assertJsonPath('message', 'This PDF already exists in Sent Package.');
         $this->patchJson(route('ec.register.documents.category', [$entry, $preparation]), ['direction' => 'preparation'])
             ->assertOk()->assertJsonPath('id', $preparation->id)->assertJsonPath('direction', 'preparation')
             ->assertJsonPath('correspondence', null);
@@ -1127,6 +1129,74 @@ class EcRegisterTest extends TestCase
         $this->assertSame(['send', 'preparation', 'received'], $events->pluck('details.after.direction')->all());
         $this->assertSame([$user->id, $user->id, $user->id], $events->pluck('user_id')->all());
         $this->get($url)->assertOk();
+    }
+
+    public function test_duplicate_pdfs_from_computer_and_wo_are_scoped_to_folder_and_revision(): void
+    {
+        Storage::fake('private');
+        $this->actingAs($this->createUserWithRole('Admin', ['ec_access' => true]));
+        $wo = $this->createWorkorder();
+        $entry = EcRegisterEntry::create(['type' => 'CONC', 'workorder_id' => $wo->id, 'description' => 'Rod']);
+        $pdf = fn ($name, $content = 'A') => UploadedFile::fake()->createWithContent($name, "%PDF-1.4\n%".$content."\n");
+        $source = $wo->addMedia($pdf('scan.pdf'))->withCustomProperties(['document_name' => 'WO drawing'])
+            ->toMediaCollection('pdfs', 'private');
+        $library = ['library_pdf_id' => $source->id, 'direction' => 'preparation'];
+        $original = route('ec.register.upload', $entry);
+        $upload = fn ($name, $content = 'A') => $this->postJson($original, [
+            'direction' => 'preparation', 'pdf' => $pdf($name, $content),
+        ]);
+        $message = 'This PDF already exists in Preparation.';
+        $id = $upload('first.pdf')->assertOk()->json('id');
+        foreach ([$upload('renamed.pdf'), $this->postJson($original, $library)] as $response) {
+            $response->assertOk()->assertJsonPath('duplicate', true)->assertJsonPath('message', $message)
+                ->assertJsonPath('id', $id)->assertJsonPath('displayName', 'first.pdf');
+        }
+        $this->assertSame(1, $entry->events()->where('action', 'PDF attached')->count());
+        $upload('first.pdf', 'B')->assertOk();
+        $this->postJson($original, ['direction' => 'send'] + $library)->assertOk();
+        $this->postJson($original, ['direction' => 'send', 'pdf' => $pdf('other.pdf')])
+            ->assertOk()->assertJsonPath('message', 'This PDF already exists in Sent Package.');
+        $this->assertSame(3, $entry->documents()->count());
+
+        $newRevision = function ($number) use ($entry) {
+            $record = $entry->revisions()->make();
+            $record->number = $number;
+            $record->save();
+            return route('ec.register.revisions.update', [$entry, $record]);
+        };
+        $first = $newRevision(1);
+        $second = $newRevision(2);
+        $attach = fn ($url, $version, $data) => $this->patchJson($url, [
+            'card_attachment' => true, 'version' => $version,
+        ] + $data);
+        $pc = fn () => ['preparation' => [$pdf('different-name.pdf')]];
+        $attach($first, 1, $library)->assertOk()->assertJsonPath('documents.0.displayName', 'WO drawing');
+        $attach($second, 1, $pc())->assertOk()->assertJsonCount(1, 'documents');
+        $events = $entry->events()->count();
+        foreach ([$first, $second] as $url) {
+            foreach ([$pc(), $library] as $input) {
+                $attach($url, 2, $input)->assertOk()->assertJsonPath('version', 2)->assertJsonCount(0, 'documents')
+                    ->assertJsonPath('duplicate', true)->assertJsonPath('message', $message);
+            }
+        }
+        $this->assertSame($events, $entry->events()->count());
+        $this->assertSame(2, $entry->revisionDocuments()->count());
+        $this->assertNotNull($entry->revisionDocuments()->first()->getCustomProperty('sha256'));
+        $attach($first, 2, ['direction' => 'send'] + $library)->assertOk()->assertJsonPath('version', 3)
+            ->assertJsonCount(1, 'documents');
+        $this->patch($first, ['version' => 3, 'notes' => 'Check fit',
+            'preparation' => [$pdf('scan.pdf'), $pdf('scan.pdf', 'B'), $pdf('same-again.pdf', 'B')],
+        ])->assertOk()->assertHeader('X-EC-PDF-Warning', $message);
+        $this->assertSame(4, $entry->revisionDocuments()->count());
+        $this->assertSame('Check fit', $entry->revisions()->where('number', 1)->firstOrFail()->notes);
+
+        // Simulate an attachment created before revisions recorded content fingerprints.
+        $old = $entry->revisionDocuments()->orderBy('id')->firstOrFail();
+        $old->forgetCustomProperty('sha256')->save();
+        $attach($first, 4, $pc())->assertOk()->assertJsonPath('duplicate', true)->assertJsonPath('version', 4);
+        $this->assertNull($old->fresh()->getCustomProperty('sha256'));
+        $this->assertSame(4, $entry->revisionDocuments()->count());
+        Storage::disk('private')->assertExists($source->getPathRelativeToRoot());
     }
 
     public function test_pdf_actions_use_wo_titles_and_keep_original_and_revision_files_separate(): void
@@ -1425,7 +1495,8 @@ class EcRegisterTest extends TestCase
 
         $upload(['approval_number' => 'CONFLICT', 'version' => 1])->assertUnprocessable()->assertJsonValidationErrors('approval_number');
         $upload(['approval_number' => 'CONFLICT', 'version' => 2])->assertUnprocessable()->assertJsonValidationErrors('approval_number');
-        $upload(['approval_number' => 'EC GRE 123', 'version' => 2])->assertOk()->assertJsonPath('id', $response->json('id'));
+        $upload(['approval_number' => 'EC GRE 123', 'version' => 2])->assertOk()->assertJsonPath('id', $response->json('id'))
+            ->assertJsonPath('duplicate', true)->assertJsonPath('message', 'This PDF already exists in Received Response.');
         $this->assertSame(1, $entry->documents()->count());
         $this->assertSame(2, $entry->fresh()->version);
     }

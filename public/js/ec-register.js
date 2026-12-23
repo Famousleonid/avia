@@ -229,6 +229,8 @@
             const entry = cell.parentElement.dataset.ecEntry;
             const workorder = `W ${ecUploadNumber}`;
             const uploaded = [];
+            let skipped = 0;
+            let warning = '';
             let correspondence;
             let approval;
             pending = true;
@@ -236,9 +238,14 @@
             syncControls();
             try {
                 for (const file of files) {
-                    categoryHelp.textContent = status.textContent = `Uploading ${uploaded.length + 1} of ${files.length} PDFs…`;
+                    categoryHelp.textContent = status.textContent = `Uploading ${uploaded.length + skipped + 1} of ${files.length} PDFs…`;
                     const result = await attachPdf(ecUploadUrl, token, file, direction, ecUploadWo,
                         number ? { number, version: rowVersion } : null);
+                    if (result.duplicate) {
+                        skipped++;
+                        warning = result.message;
+                        continue;
+                    }
                     correspondence = result.correspondence;
                     uploaded.push(result);
                     if (result.approval) {
@@ -247,12 +254,14 @@
                         savedApproval = approvalInput.value = approval.number;
                     }
                 }
-                status.textContent = `${uploaded.length} PDF${uploaded.length === 1 ? '' : 's'} attached to ${workorder} · EC`;
+                const success = uploaded.length ? `${uploaded.length} PDF${uploaded.length === 1 ? '' : 's'} attached to ${workorder} · EC.` : '';
+                status.textContent = [success, warning].filter(Boolean).join(' ');
                 dialog.close();
-                window.showNotification?.(status.textContent, 'success');
+                window.showNotification?.(status.textContent, warning ? 'warning' : 'success');
             } catch (error) {
-                status.textContent = uploaded.length ? `${uploaded.length} of ${files.length} PDFs attached. ${error.message}` : error.message;
-                selectFiles(files.slice(uploaded.length));
+                const progress = uploaded.length ? `${uploaded.length} of ${files.length} PDFs attached.` : '';
+                status.textContent = [progress, warning, error.message].filter(Boolean).join(' ');
+                selectFiles(files.slice(uploaded.length + skipped));
                 uploadError(status.textContent);
             } finally {
                 pending = false;
@@ -909,7 +918,7 @@
         }
         revisionVersion = result.version;
         form.elements.version.value = result.version;
-        return result.documents;
+        return result;
     }
 
     function showDocument(documentInfo, category) {
@@ -953,21 +962,35 @@
         const fileDirection = direction.value;
         direction.disabled = input.disabled = browse.disabled = chooser.disabled = true;
         const failures = [];
+        const duplicates = [];
         let saved = 0;
         for (const { file, id, name } of files) {
-            message.textContent = `Uploading ${saved + failures.length + 1} of ${files.length}…`;
+            message.textContent = `Uploading ${saved + duplicates.length + failures.length + 1} of ${files.length}…`;
             try {
-                const documents = revisionVersion !== undefined ? await attachToRevision(file, fileDirection, id)
-                    : [await attachPdf(upload.action, upload.elements._token.value, file, fileDirection, workorderId, null, id)];
-                saved++;
+                const result = revisionVersion !== undefined ? await attachToRevision(file, fileDirection, id)
+                    : await attachPdf(upload.action, upload.elements._token.value, file, fileDirection, workorderId, null, id);
+                if (result.duplicate) {
+                    duplicates.push(`${name}: ${result.message}`);
+                    continue;
+                }
+                const documents = result.documents ?? [result];
+                saved += documents.length;
                 documents.forEach(documentInfo => showDocument(documentInfo, fileDirection));
             } catch (error) {
                 failures.push(`${name}: ${error.message}`);
             }
         }
-        message.textContent = [saved ? `${saved} PDF${saved === 1 ? '' : 's'} saved.` : '', ...failures].filter(Boolean).join(' ');
-        window.showNotification?.(failures.length ? 'Some PDFs could not be attached. See the upload details.' : message.textContent,
-            failures.length ? 'error' : 'success');
+        const success = saved ? `${saved} PDF${saved === 1 ? '' : 's'} saved.` : '';
+        message.textContent = [success, ...duplicates, ...failures].filter(Boolean).join(' ');
+        if (failures.length) {
+            window.showNotification?.('Some PDFs could not be attached. See the upload details.', 'error');
+        } else if (duplicates.length) {
+            const folder = direction.selectedOptions[0].textContent.trim();
+            const notice = duplicates.length === 1 ? `This PDF already exists in ${folder}.` : `${duplicates.length} PDFs already exist in ${folder}.`;
+            window.showNotification?.([success, notice].filter(Boolean).join(' '), 'warning');
+        } else {
+            window.showNotification?.(success, 'success');
+        }
         direction.disabled = input.disabled = browse.disabled = chooser.disabled = false;
         input.value = '';
         pending = false;
