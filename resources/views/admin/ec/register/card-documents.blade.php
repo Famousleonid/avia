@@ -8,7 +8,7 @@
             $files = $documents->groupBy(fn ($file) => $file->getCustomProperty('direction', 'legacy'));
             if ($files->has('legacy')) $groups['legacy'] = 'Uncategorized PDFs';
         @endphp
-        <form data-ec-upload method="POST" enctype="multipart/form-data"
+        <form data-ec-upload data-no-spinner method="POST" enctype="multipart/form-data"
               action="{{ $revision ? route('ec.register.revisions.update', [$entry, $revision]) : route('ec.register.upload', $entry) }}"
               data-ec-library-url="{{ route('ec.register.library', $entry) }}" data-ec-workorder="{{ $entry->workorder_id }}"
               data-ec-document-url="{{ $revision
@@ -59,7 +59,7 @@
         @include('admin.ec.register.pdf-actions')
         @include('admin.ec.register.pdf-preview')
         <dialog class="ec-panel ec-card-library-dialog" aria-labelledby="ec-card-library-title" data-ec-card-library>
-            <form method="dialog" data-ec-card-library-form>
+            <form method="dialog" data-ec-card-library-form data-no-spinner>
                 <h2 id="ec-card-library-title">WO Documents</h2>
                 <p class="text-body-secondary">WO {{ $entry->workorder->number }} · Sec {{ $entry->form_line }} · {{ $correspondence }}</p>
                 <fieldset class="ec-attach-destination">
