@@ -60,10 +60,13 @@
                 const field = document.createElement('textarea');
                 field.className = 'form-control form-control-sm';
                 field.name = 'specification_descriptions[' + input.value + ']';
-                field.maxLength = 10000; field.rows = 2; field.placeholder = 'Description';
+                field.maxLength = this.config.specificationLimits?.[input.value] ?? this.config.descriptionLimit ?? 500;
+                field.rows = 2;
+                field.placeholder = 'Description';
                 field.setAttribute('aria-label', 'Description: ' + title.textContent);
                 this.descriptionDrafts ??= {...(this.config.specificationDescriptions || {})};
-                field.value = this.descriptionDrafts[input.value] ?? (document.querySelector('#editCPForm [name="description"]')?.value || '');
+                const shared = document.querySelector('#editCPForm [name="description"]')?.value || '';
+                field.value = this.descriptionDrafts[input.value] ?? (shared.length <= field.maxLength ? shared : '');
                 field.addEventListener('input', () => { this.descriptionDrafts[input.value] = field.value; });
                 const remove = this.removeSpecificationButton(input, title.textContent, () => {
                     const buttons = target.querySelectorAll('.edit-spec-remove');

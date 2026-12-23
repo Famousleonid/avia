@@ -403,9 +403,10 @@ class TdrProcessCombinedFormTest extends TestCase
         [$admin, $tdr, $name] = $this->createFormContext();
         $spec = Process::create(['process_names_id' => $name->id, 'process' => 'Description boundary']);
         ManualProcess::create(['manual_id' => $tdr->workorder->unit->manual_id, 'processes_id' => $spec->id]);
-        $text = str_repeat('Ж', 500);
+        $text = str_repeat('Ж', 249)."\n".str_repeat('Ж', 250);
+        $browserText = str_replace("\n", "\r\n", $text);
         $data = ['process_names_id' => $name->id, 'processes' => [$spec->id],
-            'description' => $text, 'specification_descriptions' => [$spec->id => $text]];
+            'description' => $browserText, 'specification_descriptions' => [$spec->id => $browserText]];
         $this->actingAs($admin)->postJson(route('tdr-processes.store'), [
             'tdrs_id' => $tdr->id, 'processes' => [$data],
         ])->assertSuccessful();

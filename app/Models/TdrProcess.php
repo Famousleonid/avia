@@ -12,6 +12,8 @@ class TdrProcess extends Model
 {
     use HasFactory, LogsActivity;
 
+    public const DESCRIPTION_LIMIT = 500;
+
     protected $fillable = [
         'tdrs_id',
         'process_names_id',
@@ -123,6 +125,26 @@ class TdrProcess extends Model
     public function machiningWorkSteps()
     {
         return $this->hasMany(MachiningWorkStep::class, 'tdr_process_id')->orderBy('step_index');
+    }
+
+    // A merge can combine multiple valid descriptions. Let each saved field
+    // retain its own length without extending that allowance to new repairs.
+    public function descriptionEditLimit(): int
+    {
+        return max(self::DESCRIPTION_LIMIT, mb_strlen((string) $this->description));
+    }
+
+    public function specificationEditLimits(): array
+    {
+        $limits = [];
+        foreach (self::normalizeStoredProcessIds($this->processes) as $id) {
+            $length = mb_strlen($this->descriptionForSpecification($id));
+            if ($length > self::DESCRIPTION_LIMIT) {
+                $limits[$id] = $length;
+            }
+        }
+
+        return $limits;
     }
 
     public function descriptionForSpecification(int $processId): string

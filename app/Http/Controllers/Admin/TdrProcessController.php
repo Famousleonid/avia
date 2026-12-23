@@ -345,6 +345,32 @@ class TdrProcessController extends Controller
     }
 
 
+    // Browser forms submit CRLF for a single line break in a textarea.
+    private static function normalizeDescriptionLines(array $data, ?TdrProcess $saved = null): array
+    {
+        $normalize = static function ($value, $original) {
+            if (!is_string($value)) {
+                return $value;
+            }
+            $text = str_replace(["\r\n", "\r"], "\n", $value);
+            if (is_string($original) && str_replace(["\r\n", "\r"], "\n", $original) === $text) {
+                return $original;
+            }
+
+            return $text;
+        };
+        if (isset($data['description'])) {
+            $data['description'] = $normalize($data['description'], $saved?->description);
+        }
+        if (is_array($data['specification_descriptions'] ?? null)) {
+            foreach ($data['specification_descriptions'] as $id => $value) {
+                $data['specification_descriptions'][$id] = $normalize($value, $saved?->specification_descriptions[$id] ?? null);
+            }
+        }
+
+        return $data;
+    }
+
     /**
      * Store a newly created resource in storage.
      *
@@ -368,11 +394,17 @@ class TdrProcessController extends Controller
             $processesData = $processesInput;
         }
 
-        // Если processesData пустой, возвращаем ошибку
+        if (is_array($processesData)) {
+            foreach ($processesData as $index => $row) {
+                if (is_array($row)) {
+                    $processesData[$index] = self::normalizeDescriptionLines($row);
+                }
+            }
+        }
         validator(['rows' => $processesData], [
-            'rows.*.description' => 'nullable|string|max:500',
+            'rows.*.description' => 'nullable|string|max:'.TdrProcess::DESCRIPTION_LIMIT,
             'rows.*.specification_descriptions' => 'nullable|array',
-            'rows.*.specification_descriptions.*' => 'nullable|string|max:500',
+            'rows.*.specification_descriptions.*' => 'nullable|string|max:'.TdrProcess::DESCRIPTION_LIMIT,
         ])->validate();
         if (empty($processesData)) {
             Log::warning('No processes selected', ['tdrs_id' => $tdrId]);
@@ -2052,6 +2084,10 @@ class TdrProcessController extends Controller
         }
 
         // Валидация данных
+        $request->merge(self::normalizeDescriptionLines(
+            $request->only(['description', 'specification_descriptions']), $current_tdr_processes
+        ));
+        $specificationLimits = $current_tdr_processes->specificationEditLimits();
         $validated = $request->validate([
             'tdrs_id' => ['required', 'integer', 'exists:tdrs,id', \Illuminate\Validation\Rule::in([$current_tdr_processes->tdrs_id])],
             'processes' => 'required|array',
@@ -2060,9 +2096,16 @@ class TdrProcessController extends Controller
             'processes.*.process.*' => 'integer|exists:processes,id',
             'processes.*.ec' => 'nullable|boolean',
             'processes.*.plus_process' => 'nullable|string', // Дополнительные NDT process_names_id через запятую
-            'description' => 'nullable|string|max:10000', // May contain merged Machining descriptions.
+            'description' => 'nullable|string|max:'.$current_tdr_processes->descriptionEditLimit(),
             'specification_descriptions' => 'nullable|array',
-            'specification_descriptions.*' => 'nullable|string|max:10000',
+            'specification_descriptions.*' => \Illuminate\Validation\Rule::forEach(
+                static function ($value, string $attribute) use ($specificationLimits) {
+                    $id = substr($attribute, strlen('specification_descriptions.'));
+                    $limit = $specificationLimits[$id] ?? TdrProcess::DESCRIPTION_LIMIT;
+
+                    return ['nullable', 'string', 'max:'.$limit];
+                }
+            ),
             'notes' => 'nullable|string|max:255',
         ]);
 
@@ -2155,7 +2198,7 @@ class TdrProcessController extends Controller
             'processes' => array_values(TdrProcess::normalizeStoredProcessIds($processesArray)), // cast модели сам кодирует JSON
             'ec' => $ecValue, // Используем вычисленное значение EC
             'standalone_ec_only' => $standaloneEcRow,
-            'description' => $request->input('description') ?? null, // Добавляем поле description (необязательное)
+            'description' => $request->has('description') ? $validated['description'] : $current_tdr_processes->description,
         ];
 
         // Notes используется только в Traveler. Скрытое/отключённое поле не должно
@@ -2167,9 +2210,7 @@ class TdrProcessController extends Controller
         // Обновляем запись
         $dataToUpdate['specification_descriptions'] = TdrProcess::selectedSpecificationDescriptions(
             $processesArray,
-            $request->has('specification_descriptions')
-                ? ($validated['specification_descriptions'] ?? [])
-                : ($current_tdr_processes->specification_descriptions ?? [])
+            array_replace($current_tdr_processes->specification_descriptions ?? [], $validated['specification_descriptions'] ?? [])
         );
         $oldKind = \App\Services\TdrMachiningSelection::kind(ProcessName::find($oldProcessNamesId));
         $newKind = \App\Services\TdrMachiningSelection::kind($processName);

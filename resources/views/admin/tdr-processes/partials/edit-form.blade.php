@@ -98,7 +98,7 @@
                 </div>
                 <div class="process-description-field">
                     <label for="description" class="form-label">{{ __('Description') }}</label>
-                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="10000" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
+                    <textarea class="form-control" id="description" name="description" rows="6" maxlength="{{ $current_tdr_processes->descriptionEditLimit() }}" placeholder="{{ __('Enter Description') }}">{{ old('description', $current_tdr_processes->description) }}</textarea>
                 </div>
                 <div class="text-end mb-2 mt-3">
                     <button type="submit" class="btn btn-outline-primary" id="updateButton">{{ __('Update') }}</button>
@@ -146,6 +146,8 @@
         currentProcesses: @json(\App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes)),
         inTraveler: @json((bool) $current_tdr_processes->in_traveler),
         specificationDescriptions: @json($current_tdr_processes->specification_descriptions ?? []),
+        descriptionLimit: {{ \App\Models\TdrProcess::DESCRIPTION_LIMIT }},
+        specificationLimits: @json($current_tdr_processes->specificationEditLimits()),
         machiningEcRequests: @json($machiningEcRequests ?? null),
         dropdownParent: document.body
     };
