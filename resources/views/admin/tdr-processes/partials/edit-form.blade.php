@@ -32,6 +32,7 @@
                 @csrf
                 @method('PUT')
                 <input type="hidden" name="tdrs_id" value="{{ $current_tdr->id }}">
+                @include('admin.tdr-processes.partials.ec-request-fields')
                 <input type="hidden" name="processes[0][plus_process]" id="plus_process_hidden" value="{{ $currentPlusProcess }}">
 
                 <div id="processes-container" data-manual-id="{{ $current_tdr->workorder->unit->manual_id ?? '' }}">
@@ -48,10 +49,11 @@
                                         @php
                                             $currentProcesses = \App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes);
                                             $currentProcessNameId = $current_tdr_processes->process_names_id;
+                                            $specificationNameIds = $currentProcessName?->specificationProcessNameIds($current_tdr->usesStandaloneEc()) ?? [$currentProcessNameId];
                                             $firstProcessId = $currentProcesses[0] ?? null;
                                         @endphp
                                         @foreach ($processes as $process)
-                                            @if($process->process_names_id == $currentProcessNameId || in_array($process->id, $currentProcesses))
+                                            @if(in_array($process->process_names_id, $specificationNameIds) || in_array($process->id, $currentProcesses))
                                                 @php
                                                     $multipleMachining = \App\Models\ProcessName::isMachiningPrintedForm($current_tdr_processes->processName);
                                                     $isChecked = $multipleMachining ? in_array($process->id, $currentProcesses) : $process->id == $firstProcessId;
@@ -144,6 +146,7 @@
         currentProcesses: @json(\App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes)),
         inTraveler: @json((bool) $current_tdr_processes->in_traveler),
         specificationDescriptions: @json($current_tdr_processes->specification_descriptions ?? []),
+        machiningEcRequests: @json($machiningEcRequests ?? null),
         dropdownParent: document.body
     };
     window.__editFormConfig = config;

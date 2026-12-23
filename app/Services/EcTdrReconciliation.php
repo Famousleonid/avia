@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\EcRegisterEntry;
+use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +23,7 @@ final class EcTdrReconciliation
 
     public function rows(): Collection
     {
-        $active = EcRegisterEntry::query()->visible()->where('type', 'CONC')->get();
+        $active = EcRegisterEntry::query()->visible()->forActiveRoutes()->where('type', 'CONC')->get();
         $archive = EcRegisterEntry::onlyTrashed()->visible()->with(['workorder', 'latestDeletion'])->latest('deleted_at')->get();
         $historical = $archive->where('type', 'CONC');
         $records = $active->concat($historical);
@@ -36,21 +37,24 @@ final class EcTdrReconciliation
             $tdr = $partSteps->first()->tdr;
             $wo = $tdr->workorder;
             $part = $tdr->component ?? $tdr->orderComponent;
+            $serial = EcRegisterEntry::knownSerial($tdr->serial_number);
             $woRecords = $byId->get($wo->id, collect())
                 ->concat($byNumber->get(EcWorkbookComparison::workorderNumber($wo->number), collect()));
             $openRecords = $woRecords->reject(fn ($entry) => $entry->trashed());
             $partRecords = $openRecords->filter(fn ($entry) => $this->samePart($entry, $part?->part_number));
+            $compatibleRecords = $partRecords->filter(fn ($entry) => $this->compatibleSerial($entry, $serial));
 
             foreach ($this->candidates($partSteps) as $candidate) {
                 $linked = $openRecords->whereIn('tdr_process_id', $candidate['ids']);
-                $removed = $woRecords->contains(function ($entry) use ($candidate, $part) {
+                $removed = $woRecords->contains(function ($entry) use ($candidate, $part, $serial) {
                     if (!$entry->trashed()) {
                         return false;
                     }
                     $sourceId = $this->originalSource($entry);
 
                     return $sourceId ? in_array($sourceId, $candidate['ids'], true)
-                        : (!$entry->affected_part_number || $this->samePart($entry, $part?->part_number));
+                        : $this->compatibleSerial($entry, $serial)
+                            && (!$entry->affected_part_number || $this->samePart($entry, $part?->part_number));
                 });
                 // Archived cards have their own rows, including when another active card exists on the WO.
                 if ($openRecords->isEmpty() && $removed) {
@@ -61,14 +65,26 @@ final class EcTdrReconciliation
                     $openRecords->isNotEmpty() => 'Review link',
                     default => 'Missing',
                 };
+                $linkable = $linked->isEmpty() ? $compatibleRecords->whereNull('tdr_process_id') : collect();
+                $serialMatches = $serial === null ? collect() : $linkable->filter(
+                    fn ($entry) => EcRegisterEntry::knownSerial($entry->affected_serial_number) !== null
+                );
+                $reviewReason = $status === 'Review link' ? match (true) {
+                    $linked->isNotEmpty() => 'multiple_links',
+                    $linkable->isNotEmpty() => 'linkable',
+                    $compatibleRecords->isNotEmpty() => 'assigned_elsewhere',
+                    $partRecords->isNotEmpty() => 'serial_mismatch',
+                    default => 'no_part_match',
+                } : null;
                 $rows->push([
                     'wo' => $wo, 'tdr' => $tdr, 'part' => $part, 'number' => 'W '.$wo->number, 'sort_number' => (int) $wo->number,
-                    'part_number' => $part?->part_number,
+                    'part_number' => $part?->part_number, 'serial_number' => $serial,
                     'description' => $part?->name, 'process' => $candidate['label'], 'status' => $status,
                     'candidate_id' => $candidate['source_id'], 'archive' => null,
                     'records' => $status === 'Linked' ? $linked : $partRecords->concat($linked)->unique('id'),
                     'can_create' => $linked->isEmpty() && !$removed,
-                    'linkable' => $linked->isEmpty() ? $partRecords->whereNull('tdr_process_id') : collect(),
+                    'linkable' => $linkable, 'serial_matches' => $serialMatches,
+                    'review_reason' => $reviewReason, 'has_removed_match' => $removed,
                 ]);
             }
         }
@@ -79,12 +95,23 @@ final class EcTdrReconciliation
                 'number' => $entry->workorder ? 'W '.$entry->workorder->number : $entry->workorder_number,
                 'sort_number' => (int) ($entry->workorder?->number ?? EcWorkbookComparison::workorderNumber($entry->workorder_number)),
                 'part_number' => $entry->affected_part_number, 'description' => $entry->description,
+                'serial_number' => EcRegisterEntry::knownSerial($entry->affected_serial_number),
                 'process' => 'Archived EC record', 'status' => 'Previously removed',
                 'candidate_id' => null, 'archive' => $entry, 'records' => collect([$entry]),
             ]);
         }
 
-        return $rows->sortBy([['sort_number', 'desc'], ['status', 'asc']])->values();
+        // A serial identifies a physical part. The same card may still fit several EC operations on it.
+        $matchCounts = $rows->flatMap(fn ($row) => $row['serial_matches'] ?? [])->countBy('id');
+
+        return $rows->map(function (array $row) use ($matchCounts): array {
+            $matches = $row['serial_matches'] ?? collect();
+            $match = $matches->count() === 1 ? $matches->first() : null;
+            $row['exact_match'] = $match && $matchCounts->get($match->id) === 1 ? $match : null;
+            unset($row['serial_matches']);
+
+            return $row;
+        })->sortBy([['sort_number', 'desc'], ['status', 'asc']])->values();
     }
 
     private function candidates(Collection $partSteps): Collection
@@ -120,6 +147,13 @@ final class EcTdrReconciliation
             && strcasecmp(trim((string) $entry->affected_part_number), trim($number)) === 0;
     }
 
+    private function compatibleSerial(EcRegisterEntry $entry, ?string $serial): bool
+    {
+        $recorded = EcRegisterEntry::knownSerial($entry->affected_serial_number);
+
+        return $serial === null || $recorded === null || strcasecmp($recorded, $serial) === 0;
+    }
+
     private function originalSource(EcRegisterEntry $entry): ?int
     {
         $id = (int) ($entry->tdr_process_id ?? $entry->latestDeletion?->details['tdr_process_id'] ?? 0);
@@ -131,6 +165,12 @@ final class EcTdrReconciliation
     {
         return EcRegisterEntry::withFormLineLock(function () use ($actions, $actor) {
             $processIds = collect($actions)->where('action', '!=', 'restore')->pluck('process_id')->unique()->sort()->values();
+            $restoreIds = collect($actions)->where('action', 'restore')->pluck('entry_id')->all();
+            $partIds = TdrProcess::whereKey($processIds->all())->pluck('tdrs_id')->concat(
+                EcRegisterEntry::onlyTrashed()->whereKey($restoreIds)->with('latestDeletion')->get()
+                    ->map(fn ($entry) => $entry->latestDeletion?->details['process_snapshot']['tdrs_id'] ?? null)->filter()
+            )->unique()->values()->all();
+            Tdr::whereKey($partIds)->orderBy('id')->lockForUpdate()->get();
             $locked = $this->processes()->whereKey($processIds->all())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $rows = $processIds->isEmpty() ? collect() : $this->rows()->whereNotNull('candidate_id')->keyBy('candidate_id');
             $results = [];
@@ -170,6 +210,7 @@ final class EcTdrReconciliation
         $entry = EcRegisterEntry::create($fields + [
             'workorder_id' => $row['wo']->id, 'workorder_number' => $row['number'],
             'tdr_process_id' => $row['candidate_id'], 'form_line' => EcRegisterEntry::nextFormLine('CONC'),
+            'affected_serial_number' => $row['serial_number'],
             'type' => 'CONC', 'status' => 'draft', 'version' => 1,
         ]);
         $entry->recordEvent('Created', $entry->getAttributes() + ['source' => self::SOURCE], $actor);
@@ -179,21 +220,25 @@ final class EcTdrReconciliation
 
     private function link(array $row, array $action, User $actor): EcRegisterEntry
     {
-        if ($row['status'] !== 'Review link' || !$row['linkable']->contains('id', $action['entry_id'])) {
+        $exact = $row['exact_match'];
+        if ($row['status'] !== 'Review link' || !$row['linkable']->contains('id', $action['entry_id'])
+            || ($exact && $exact->id !== $action['entry_id'])) {
             $this->stale();
         }
-        $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->find($action['entry_id']);
+        $entry = EcRegisterEntry::query()->visible()->forActiveRoutes()->lockForUpdate()->find($action['entry_id']);
         if (!$entry || $entry->tdr_process_id !== null || $entry->version !== $action['version']) {
             $this->stale();
         }
         $this->assertSourceAvailable($row['candidate_id']);
-        $before = $entry->only(['workorder_id', 'tdr_process_id']);
+        $linkFields = ['workorder_id', 'tdr_process_id', 'affected_serial_number'];
+        $before = $entry->only($linkFields);
         $entry->workorder_id = $row['wo']->id;
         $entry->tdr_process_id = $row['candidate_id'];
+        $entry->affected_serial_number = EcRegisterEntry::knownSerial($entry->affected_serial_number) ?? $row['serial_number'];
         $entry->version++;
         $entry->save();
         $entry->recordEvent('Updated', [
-            'source' => self::SOURCE, 'before' => $before, 'after' => $entry->only(['workorder_id', 'tdr_process_id']),
+            'source' => self::SOURCE, 'before' => $before, 'after' => $entry->only($linkFields),
         ], $actor);
 
         return $entry;
@@ -207,8 +252,11 @@ final class EcTdrReconciliation
         }
         $originalSec = $entry->form_line;
         $sourceId = $this->originalSource($entry);
+        $snapshot = $entry->latestDeletion?->details['process_snapshot'] ?? null;
         $entry->tdr_process_id = null;
-        if ($sourceId && TdrProcess::query()->whereKey($sourceId)
+        if (is_array($snapshot)) {
+            $entry->tdr_process_id = app(EcStandaloneRegister::class)->restoreProcess($entry, $snapshot, $actor)->id;
+        } elseif ($sourceId && TdrProcess::query()->whereKey($sourceId)
             ->whereHas('processName', fn ($query) => $query->whereIdentityNames(self::IDENTITIES))
             ->whereHas('tdr', fn ($query) => $query->where('workorder_id', $entry->workorder_id))
             ->lockForUpdate()->first()) {

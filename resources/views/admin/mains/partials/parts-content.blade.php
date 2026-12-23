@@ -41,7 +41,7 @@
                                 data-direction="asc">{{__('Part Number')}}</th>
                             <th class="main-prl-qty" data-direction="asc">{{__('QTY')}}</th>
                             <th scope="col" class="main-prl-qty" title="Quantity reserved on this WO in the Quantum snapshot">Qty Res</th>
-                            <th class="main-prl-qty" title="Received quantity" @if(!$showNeedsPaint) hidden @endif>Rec.<br>QTY</th>
+                            <th class="main-prl-qty" title="Received quantity"{{ $showNeedsPaint ? '' : ' hidden' }}>Rec.<br>QTY</th>
                             <th hidden>{{__('PO NO.')}}</th>
                             <th hidden>{{__('Received')}}</th>
                             @if($showNeedsPaint)<th scope="col">Needs Paint</th>@endif

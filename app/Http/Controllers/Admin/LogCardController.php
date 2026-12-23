@@ -60,6 +60,11 @@ class LogCardController extends Controller
                 : json_decode($log_card->component_data, true);
         }
         $componentData = is_array($componentData) ? $componentData : [];
+        $positions = app(\App\Services\LogCardChildPositions::class);
+        $positionLayout = \App\Services\LogCardChildPositions::active($componentData);
+        $availablePositionConfig = $positions->configuration($current_wo, $componentData);
+        $positionConfig = ($componentData === [] || $positionLayout) ? $availablePositionConfig : null;
+        $tdrMissingActuators = $positions->missingActuators($current_wo, $positionConfig);
         $componentData = app(LogCardAssemblyIdentity::class)->cleanRows($componentData, $current_wo);
         $componentData = collect($componentData)
             ->map(function ($row, int $storageIndex) {
@@ -97,7 +102,8 @@ class LogCardController extends Controller
             ->pluck('number', 'id');
         $componentData = collect($componentData)
             ->map(function ($row) use ($savedManualNumbersById) {
-                if (is_array($row) && ($row['row_type'] ?? '') === 'manual') {
+                if (is_array($row) && ($row['row_type'] ?? '') === 'manual'
+                    && ! \App\Services\LogCardChildPositions::missing($row)) {
                     $manualNumber = $savedManualNumbersById->get((int) ($row['manual_id'] ?? 0));
                     if ($manualNumber !== null) {
                         $row['manual_label'] = (string) $manualNumber;
@@ -154,12 +160,60 @@ class LogCardController extends Controller
                     ]
                 );
             })
-            ->filter()
+            ->filter(fn (?array $section) => $section && ((int) $section['manual']->id === $primaryManualId
+                || $section['orderedComponents']->isNotEmpty()))
             ->values();
 
         $ctx = $logCardManualSections->first()
             ?? $this->prepareGroupedLogCardComponents($current_wo, $primaryManualId, true);
         $ctx['components'] = $this->componentsForSavedLogCardRows($ctx['components'], $componentData);
+        $childPositionSections = collect();
+        $legacyActuatorPositions = collect();
+        if ($availablePositionConfig && $log_card && ! $positionLayout && ! $editMode) {
+            $legacyActuatorPositions = $savedComponentsById->map(
+                fn (Component $component) => $positions->parentPosition($component, $availablePositionConfig)
+            )->filter(function (?string $position) use ($availablePositionConfig): bool {
+                $childId = $availablePositionConfig['positions'][$position]['child_id'] ?? null;
+
+                return $availablePositionConfig['children'][$childId]['legacy_preview'] ?? false;
+            });
+        }
+
+        if ($positionConfig || $legacyActuatorPositions->isNotEmpty()) {
+            $childPositionSections = $logCardManualSections->keyBy(fn ($section) => (int) $section['manual']->id)
+                ->intersectByKeys($availablePositionConfig['children'])
+                ->map(function (array $section, int $childId) use ($availablePositionConfig, $positions): array {
+                    $link = $availablePositionConfig['children'][$childId];
+                    $identity = app(LogCardAssemblyIdentity::class);
+                    $detailOrder = array_flip($link['detail_ipl_order'] ?? []);
+                    $section['orderedComponents'] = $this->internalChildRows($section['orderedComponents'], $link)
+                        ->sortBy(function (array $row) use ($positions, $detailOrder, $identity): int {
+                            $part = $positions->detailOptions($row)->first();
+                            $family = $identity->logCardFamilyKey(['ipl_num' => $part->ipl_num, 'component_id' => $part->id]);
+
+                            return $detailOrder[$family] ?? PHP_INT_MAX;
+                        })->values();
+
+                    return $section;
+                });
+        }
+        if ($positionConfig) {
+            $logCardManualSections = $logCardManualSections->reject(
+                fn ($section) => isset($positionConfig['children'][(int) $section['manual']->id])
+            )->values();
+        }
+
+        $legacyDetailPreviews = $legacyActuatorPositions->unique()->mapWithKeys(
+            function (string $position) use ($availablePositionConfig, $childPositionSections, $positions): array {
+                $childId = $availablePositionConfig['positions'][$position]['child_id'];
+                $section = $childPositionSections->get($childId);
+                $rows = collect($section['orderedComponents'] ?? [])
+                    ->map(fn (array $row) => $positions->detailOptions($row)->filter(fn (Component $part) => (bool) $part->log_card))
+                    ->filter(fn ($parts) => $parts->isNotEmpty());
+
+                return $rows->isEmpty() ? [] : [$position => ['manual' => $section['manual'], 'rows' => $rows]];
+            }
+        );
 
 
         [$presetByIplGroup, $separateQueue] = $this->splitLogCardComponentPresets($componentData);
@@ -193,7 +247,7 @@ class LogCardController extends Controller
             'original_component_data' => $log_card
                 ? collect($componentData)->map(function ($row) {
                     if (is_array($row)) {
-                        unset($row['_storage_index']);
+                        unset($row['_storage_index'], $row['source_log_card_id']);
                     }
 
                     return $row;
@@ -202,6 +256,9 @@ class LogCardController extends Controller
             'group_map' => $tabMetaGroupMap,
             'group_keys_ordered' => $groupKeysOrdered,
             'read_only' => (bool) ($logCardTdrAccess['read_only'] ?? false),
+            'position_layout' => $positionConfig ? \App\Services\LogCardChildPositions::LAYOUT : null,
+            'position_primary_manual' => $positionConfig['primary_id'] ?? null,
+            'position_revision' => $positionLayout ? \App\Services\LogCardChildPositions::revision($log_card->component_data) : null,
             'read_only_message' => $logCardTdrAccess['message'] ?? null,
         ];
 
@@ -217,7 +274,13 @@ class LogCardController extends Controller
                 'tabMeta',
                 'logCardTdrAccess',
                 'editMode',
-                'logCardManualSections'
+                'logCardManualSections',
+                'positionConfig',
+                'positionLayout',
+                'childPositionSections',
+                'tdrMissingActuators',
+                'legacyActuatorPositions',
+                'legacyDetailPreviews'
             ), $ctx)
         );
     }
@@ -274,6 +337,14 @@ class LogCardController extends Controller
             'sectionKey' => 'manual_'.$manual->id,
             'logCardTdrReadOnly' => false,
         ]));
+    }
+
+    private function internalChildRows(iterable $rows, array $config): \Illuminate\Support\Collection
+    {
+        $positions = app(\App\Services\LogCardChildPositions::class);
+
+        return collect($rows)->reject(fn (array $row): bool => $positions->detailOptions($row)
+            ->contains(fn (Component $part) => in_array($part->ipl_num, $config['assembly_ipls'] ?? [], true)));
     }
 
     private function prepareGroupedLogCardComponents(
@@ -758,7 +829,8 @@ class LogCardController extends Controller
 
         if ($representedManualIds->count() <= 1) {
             $componentData = collect($componentData)
-                ->reject(fn ($row) => is_array($row) && ($row['row_type'] ?? '') === 'manual')
+                ->reject(fn ($row) => is_array($row) && ($row['row_type'] ?? '') === 'manual'
+                    && ! \App\Services\LogCardChildPositions::missing($row))
                 ->values()
                 ->all();
         }
@@ -771,11 +843,14 @@ class LogCardController extends Controller
         $componentData_1 = [];
         $componentData_2 = [];
 
-        if ($log_count > 9) {
-            $componentData_1 = array_slice($componentData, 0, $firstPrintPageRows);
-            $componentData_2 = array_slice($componentData, $firstPrintPageRows);
+        $continuationPrintPages = [];
+        if ($log_count > $firstPrintPageRows) {
+            $pages = app(\App\Support\LogCardPrintPagination::class)
+                ->paginate($componentData, $firstPrintPageRows, $continuationPrintPageRows);
+            $componentData_1 = array_shift($pages)['rows'];
+            $continuationPrintPages = array_column($pages, 'rows');
+            $componentData_2 = array_merge(...$continuationPrintPages);
         }
-        $continuationPrintPages = array_chunk($componentData_2, $continuationPrintPageRows);
         $totalPrintPages = 1 + count($continuationPrintPages);
         $log_count_1= count($componentData_1);
         $log_count_2= count($componentData_2);
@@ -783,7 +858,7 @@ class LogCardController extends Controller
         // Загружаем коды для отображения названий
         $codes = Code::all();
 
-        if ($log_count > 9) {
+        if ($log_count > $firstPrintPageRows) {
 
             return view('admin.log_card.logCardForm2', compact('current_wo','manuals', 'builders',  'log_card',
                 'components' ,'componentData_1',
@@ -899,7 +974,7 @@ class LogCardController extends Controller
             'workorder_id' => 'required|integer|exists:workorders,id',
             'component_data' => 'required|string',
         ]);
-        $this->validateLogCardComponentData($request, $workorder);
+        $missingActuators = $this->validateLogCardComponentData($request, $workorder);
 
         $workorder_id = $request->input('workorder_id');
         if (LogCard::where('workorder_id', $workorder_id)->exists()) {
@@ -914,7 +989,8 @@ class LogCardController extends Controller
         $protectedRows = app(LogCardPayloadProtectionService::class)->protectCreate($incomingRows);
         $componentData = $this->normalizeLogCardComponentData(
             json_encode($protectedRows, JSON_UNESCAPED_UNICODE),
-            $workorder
+            $workorder,
+            $missingActuators
         );
 
 //        dd($componentData);
@@ -1097,7 +1173,7 @@ class LogCardController extends Controller
             'workorder_id' => 'required|integer|exists:workorders,id',
             'component_data' => 'required|string',
         ]);
-        $this->validateLogCardComponentData($request, $workorder);
+        $missingActuators = $this->validateLogCardComponentData($request, $workorder);
 
         if ((int) $request->input('workorder_id') !== (int) $log_card->workorder_id) {
             throw ValidationException::withMessages([
@@ -1108,15 +1184,20 @@ class LogCardController extends Controller
         $incomingRows = $this->decodeLogCardRows($request->input('component_data'));
         $protector = app(LogCardPayloadProtectionService::class);
 
-        $log_card = DB::transaction(function () use ($id, $incomingRows, $workorder, $protector) {
+        $log_card = DB::transaction(function () use ($id, $incomingRows, $workorder, $protector, $request, $missingActuators) {
             $lockedLogCard = LogCard::query()->lockForUpdate()->findOrFail($id);
             $beforeComponentData = $lockedLogCard->component_data;
             $storedRows = $this->decodeLogCardRows($beforeComponentData);
+            if (\App\Services\LogCardChildPositions::active($storedRows)) {
+                abort_unless($request->input('position_revision') === \App\Services\LogCardChildPositions::revision($beforeComponentData),
+                    409, __('Log Card changed. Reload it before saving.'));
+            }
             $protectedRows = $protector->protectUpdate($incomingRows, $storedRows);
 
             $lockedLogCard->component_data = $this->normalizeLogCardComponentData(
                 json_encode($protectedRows, JSON_UNESCAPED_UNICODE),
-                $workorder
+                $workorder,
+                $missingActuators
             );
             if ($lockedLogCard->isDirty()) {
                 $changes = LogCard::buildActivityChanges([
@@ -1148,6 +1229,7 @@ class LogCardController extends Controller
             'row' => ['required', 'integer', 'min:0', 'max:500'],
             'field' => ['required', 'in:included,serial_number,assy_serial_number,reason,new_serial_number'],
             'value' => ['nullable', 'string', 'max:255'],
+            'row_reference' => ['nullable', 'string', 'size:64'],
         ]);
 
         $rowIndex = (int) $data['row'];
@@ -1166,6 +1248,21 @@ class LogCardController extends Controller
                 && ! empty($rows[$rowIndex]['component_id']),
                 422
             );
+            $reference = \App\Services\LogCardChildPositions::reference($rows[$rowIndex]);
+            abort_unless(($data['row_reference'] ?? null) === $reference, 409, __('Log Card changed. Reload it before saving.'));
+            abort_if(\App\Services\LogCardChildPositions::missingFromTdr($rows[$rowIndex])
+                && in_array($data['field'], ['reason', 'serial_number', 'assy_serial_number'], true), 422,
+                __('The received status of this part comes from TDR.'));
+            if ($reference) {
+                abort_if($data['field'] === 'included', 422, __('Use Edit Log Card to change included child positions.'));
+                $primaryId = (int) (collect($rows)->firstWhere('log_card_layout', \App\Services\LogCardChildPositions::LAYOUT)['manual_id'] ?? 0);
+                if ($data['field'] === 'serial_number' && (int) $rows[$rowIndex]['manual_id'] === $primaryId) {
+                    abort_if(collect($rows)->contains(fn ($row) => ! empty($row['component_id'])
+                        && ($row['log_card_position'] ?? '') === $rows[$rowIndex]['log_card_position']
+                        && (int) ($row['manual_id'] ?? 0) !== $primaryId),
+                        422, __('Use Edit Log Card to change an actuator that has internal parts.'));
+                }
+            }
 
             $beforeValue = data_get($rows, $rowIndex.'.'.$data['field']);
             if ($beforeValue === $afterValue) {
@@ -1247,7 +1344,7 @@ class LogCardController extends Controller
      *
      * @throws ValidationException
      */
-    private function normalizeLogCardComponentData(string $raw, Workorder $workorder): string
+    private function normalizeLogCardComponentData(string $raw, Workorder $workorder, array $missingActuators = []): string
     {
         $rows = json_decode($raw, true);
         if (json_last_error() !== JSON_ERROR_NONE || ! is_array($rows)) {
@@ -1261,7 +1358,7 @@ class LogCardController extends Controller
             ->unique()
             ->values();
 
-        if ($componentIds->isEmpty()) {
+        if ($componentIds->isEmpty() && ! \App\Services\LogCardChildPositions::active($rows)) {
             return json_encode(array_values($rows), JSON_UNESCAPED_UNICODE);
         }
 
@@ -1325,6 +1422,10 @@ class LogCardController extends Controller
             }
 
             if (($row['row_type'] ?? '') === 'manual') {
+                if (\App\Services\LogCardChildPositions::missing($row)) {
+                    $row['manual_label'] = \App\Services\LogCardChildPositions::label($row);
+                    continue;
+                }
                 $manual = $usedManualsById->get((int) ($row['manual_id'] ?? 0));
                 if ($manual) {
                     $row['manual_label'] = (string) ($manual->number ?? '');
@@ -1341,6 +1442,10 @@ class LogCardController extends Controller
 
             $componentId = (int) $row['component_id'];
             $component = $components->get($componentId);
+            if (filled($row['log_card_position'] ?? null)) {
+                $row['part_number'] ??= (string) $component->part_number;
+                $row['name'] ??= (string) $component->name;
+            }
             if (! array_key_exists('reason', $row)) {
                 $row['reason'] = $this->getReasonForRemove(
                     $tdrByComponent->get($componentId),
@@ -1443,10 +1548,16 @@ class LogCardController extends Controller
         }
         unset($row);
 
-        return json_encode(array_values(app(LogCardAssemblyIdentity::class)->cleanRows($rows, $workorder)), JSON_UNESCAPED_UNICODE);
+        $rows = app(LogCardAssemblyIdentity::class)->cleanRows($rows, $workorder);
+        $positions = app(\App\Services\LogCardChildPositions::class);
+        if ($positions::active($rows)) {
+            $rows = $positions->applyMissingReasons($rows, $missingActuators, $missingCode);
+        }
+
+        return json_encode(array_values(\App\Services\LogCardChildPositions::orderRows($rows)), JSON_UNESCAPED_UNICODE);
     }
 
-    private function validateLogCardComponentData(Request $request, Workorder $workorder): void
+    private function validateLogCardComponentData(Request $request, Workorder $workorder): array
     {
         $raw = $request->input('component_data');
         if (!is_string($raw) || $raw === '') {
@@ -1468,6 +1579,7 @@ class LogCardController extends Controller
         $hasComponentRow = false;
         foreach ($decoded as $row) {
             if (is_array($row) && ($row['row_type'] ?? '') === 'manual') {
+                $hasComponentRow = $hasComponentRow || \App\Services\LogCardChildPositions::missing($row);
                 continue;
             }
             if (!is_array($row) || (!isset($row['component_id']) || $row['component_id'] === '' || $row['component_id'] === null)) {
@@ -1521,7 +1633,7 @@ class LogCardController extends Controller
             ->unique();
         $componentsById = Component::query()
             ->whereIn('id', $submittedComponentIds)
-            ->get(['id', 'manual_id', 'ipl_num'])
+            ->get(['id', 'manual_id', 'ipl_num', 'part_number', 'log_card', 'units_assy'])
             ->keyBy('id');
         $scopeResolver = app(WorkorderPartScopeResolver::class);
         $hasInvalidComponent = $submittedComponentIds->contains(function (int $componentId) use (
@@ -1545,6 +1657,29 @@ class LogCardController extends Controller
             ]);
         }
 
+        $positions = app(\App\Services\LogCardChildPositions::class);
+        $hasPositionLayout = $positions::active($decoded);
+        $config = ($storedRows === [] || $hasPositionLayout) ? $positions->configuration($workorder, $storedRows) : null;
+        $missingActuators = $hasPositionLayout ? $positions->missingActuators($workorder, $config) : [];
+        $detailSlots = [];
+        $slotsByChild = [];
+        foreach (array_keys($missingActuators) as $position) {
+            $childId = $config['positions'][$position]['child_id'];
+            $link = $config['children'][$childId];
+            if (! $link['used']) {
+                continue;
+            }
+            if (! isset($slotsByChild[$childId])) {
+                $section = $this->prepareGroupedLogCardComponents($workorder, $childId, false);
+                $slotsByChild[$childId] = $this->internalChildRows($section['orderedComponents'], $link)->map(fn (array $row) => [
+                    'unit_index' => (int) ($row['unit_row']['unit_index'] ?? 0),
+                    'components' => $positions->detailOptions($row)->pluck('id')->map(fn ($id) => (int) $id)->all(),
+                ])->all();
+            }
+            $detailSlots[$position] = $slotsByChild[$childId];
+        }
+        $positions->validate($decoded, $storedRows, $workorder, $componentsById, $config, $missingActuators, $detailSlots);
+
         $submittedPartGroupIds = collect($decoded)
             ->pluck('manual_part_group_id')
             ->map(fn ($id): int => (int) $id)
@@ -1559,7 +1694,7 @@ class LogCardController extends Controller
                 $component = $componentsById->get((int) $row['component_id']);
                 return $component->manual_id.':'.app(LogCardAssemblyIdentity::class)->logCardFamilyKey([
                     'component_id' => $component->id, 'ipl_num' => $component->ipl_num,
-                ]).':'.(int) ($row['unit_index'] ?? 0);
+                ]).':'.(int) ($row['unit_index'] ?? 0).':'.($row['log_card_position'] ?? '');
             })
             ->contains(fn ($rows): bool => $rows->count() > 1);
         if ($hasDuplicateFamily) {
@@ -1653,6 +1788,8 @@ class LogCardController extends Controller
                 'component_data' => [__('Invalid ASSY group selection for this Log Card.')],
             ]);
         }
+
+        return $missingActuators;
     }
 
     private function decodeLogCardRows(mixed $value): array

@@ -1310,6 +1310,10 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                             <th>
                                                                 <div class=" text-info">
                                                                     {{ $cmp->name ?? ('#'.$cmp->id) }}&nbsp;&nbsp;
+                                                                    @if($tdr->isScrapped())
+                                                                        <span class="badge text-bg-danger" title="{{ $tdr->scrap_reason }}">{{ $tdr->replaced_by_tdr_id ? 'Scrap & Order New' : 'Scrap only' }}</span>
+                                                                        {{ $tdr->serial_number }}
+                                                                    @endif
                                                                     <span class="text-muted" style="font-size: 12px;">
                                                                         ({{ $cmp->ipl_num ?? '—' }}) &nbsp;&nbsp; p/n: {{ $cmp->part_number ?? '—' }}
                                                                         </span>
@@ -1440,7 +1444,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     $processRoDisplay = $mainReadonlyText($pr->repair_order ?? '');
                                                                     $processStartDisplay = $mainReadonlyDate($pr->date_start);
                                                                     $processFinishDisplay = $mainReadonlyDate($pr->date_finish);
-                                                                    $processCanEditDates = (bool) ($pr->processName?->allowsManualDateEditing() ?? false);
+                                                                    $processCanEditDates = !$tdr->isScrapped() && (bool) ($pr->processName?->allowsManualDateEditing() ?? false);
                                                                     $processCanEditFinishDate = $processCanEditDates
                                                                         && (
                                                                             \App\Models\ProcessName::normalizedNameKey($pr->processName?->identityName()) !== 'paint'

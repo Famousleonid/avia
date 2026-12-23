@@ -18,6 +18,7 @@ use App\Models\ProcessName;
 use App\Models\StdProcess;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
+use App\Models\ManualPartGroup;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\WoBushingLine;
@@ -27,6 +28,7 @@ use App\Models\WorkorderUnitInspection;
 use App\Models\WorkorderPartGroupSelection;
 use App\Services\PartGroupCoverageResolver;
 use App\Services\ManualIplBranchRuleResolver;
+use App\Services\SpecialProcessEcRows;
 use App\Services\TdrInspectionLinesBuilder;
 use App\Services\WorkorderStdProcessItemsService;
 use App\Services\WorkorderStdListProcessesService;
@@ -403,8 +405,10 @@ class TdrPrintFormController extends Controller
                 ->with(['component', 'orderComponent', 'orderComponentAssembly'])->get()
             : collect();
 
+        $resolver = $this->coverageResolver()->forSnapshot($workorder);
+        $coverage = $resolver->coverageForPrlOrders($workorder, $orders, $resolver->prlAssemblyOptions($workorder, $orders));
         return $this->removeTdrDuplicatesFromBushingRows(
-            $this->buildBushingPrlRows($workorder),
+            $this->buildBushingPrlRows($workorder, $coverage),
             $this->removeKitSupplyFromPrlRows($workorder, $orders)
         )->count();
     }
@@ -686,6 +690,13 @@ class TdrPrintFormController extends Controller
                 // crossed alternatives inside active rows, and preserve KIT.
                 if ($code !== 'KIT' && $row['prl_crossed_out']) {
                     return null;
+                }
+                if ($code !== 'KIT') {
+                    // Receipts and Parts List use the row quantity, not the original bushing demand.
+                    $remaining = collect($row['prl_part_numbers'])->where('crossed_out', false);
+                    $row['qty'] = $remaining->sum('qty');
+                    $row['component']['id'] = $remaining->first()['component_id'];
+                    $row['component']['part_number'] = $remaining->first()['part_number'];
                 }
                 $row['bushing_kit_note'] = collect($row['prl_part_numbers'])
                     ->contains(fn (array $option): bool => ! empty($option['crossed_out']) && ! empty($option['included_in_kit']));
@@ -1083,7 +1094,7 @@ class TdrPrintFormController extends Controller
 
     private function partGroupCrossedOutIdentities(Workorder $workorder, bool $forKit = false, ?array $coverage = null): array
     {
-        if (! $workorder->isOverhaul()) {
+        if (! $workorder->isOverhaul() && $coverage === null) {
             return ['component_ids' => [], 'part_numbers' => [], 'reasons' => []];
         }
         $coverage ??= $this->coverageResolver()
@@ -1945,6 +1956,9 @@ class TdrPrintFormController extends Controller
             ->with('tdrProcesses')
             ->get();
         foreach ($tdrsForEcCheck as $tdr) {
+            if ($tdr->usesStandaloneEc()) {
+                continue;
+            }
             $procs = $tdr->tdrProcesses;
             $hasStandaloneEc = $ecProcessNameId && $procs->contains(
                 fn ($p) => (int) $p->process_names_id === (int) $ecProcessNameId && $p->standalone_ec_only
@@ -1975,19 +1989,7 @@ class TdrPrintFormController extends Controller
         }
         $processNames = $processNamesQuery->includedInSpForm()->inSpFormOrder()->get();
 
-        // Получаем Tdr, где use_process_form = true, с предварительной загрузкой TdrProcess
-        $tdrs = Tdr::where('workorder_id', $current_wo->id)
-            ->visibleInActiveTable()
-            ->with(['tdrProcesses' => function($query) {
-                $query->whereHas('processName', function ($q) {
-                        $q->where('show_in_process_picker', true);
-                    })
-                    ->orderBy('sort_order')
-                    ->with('processName');
-            }]) // Предварительная загрузка TdrProcess с сортировкой и processName
-            ->with('component')
-            ->inDisplayOrder()
-            ->get();
+        $tdrs = $this->specialProcessTdrs($current_wo);
 
         $processNames = $this->prepareSpecialProcessRows($processNames, $tdrs);
 
@@ -2017,6 +2019,11 @@ class TdrPrintFormController extends Controller
             $groupedProcesses->each(function ($process) use (&$result, &$lineNumber, &$prevNameId, &$prevNumberLine, $tdr, $ecProcessIds, $showEcForThisTdr) {
                 $isEcProcess = $ecProcessIds->contains($process->process_names_id);
                 $nameId = $process->process_names_id;
+
+                if ($isEcProcess && $tdr->usesStandaloneEc()) {
+                    $prevNameId = null;
+                    return;
+                }
 
                 if ($isEcProcess) {
                     if ($process->standalone_ec_only) {
@@ -2100,6 +2107,7 @@ class TdrPrintFormController extends Controller
             'ndtSums' => $ndtSums, // Добавляем NDT суммы в представление
             'cadSum' => $cadSum,
             'componentChunks' => $componentChunks,
+            'processNamePages' => app(SpecialProcessEcRows::class)->forPages($componentChunks, $tdrs, $processNames),
             'combinedSpecPageTotal' => $combinedSpecPageTotal,
             'specPageOffset' => $specPageOffset,
         ], compact('tdrs', 'tdr_ws','processNames','cadSum_ex'));
@@ -2143,6 +2151,9 @@ class TdrPrintFormController extends Controller
             ->with('tdrProcesses')
             ->get();
         foreach ($tdrsForEcCheckEmp as $tdrEc) {
+            if ($tdrEc->usesStandaloneEc()) {
+                continue;
+            }
             $procsEc = $tdrEc->tdrProcesses;
             if ($ecProcessNameIdEmp && $procsEc->contains(
                 fn ($p) => (int) $p->process_names_id === (int) $ecProcessNameIdEmp && $p->standalone_ec_only
@@ -2201,19 +2212,7 @@ class TdrPrintFormController extends Controller
             }
         }
 
-        // Получаем Tdr, где use_process_form = true, с предварительной загрузкой TdrProcess
-        $tdrs = Tdr::where('workorder_id', $current_wo->id)
-            ->visibleInActiveTable()
-            ->with(['tdrProcesses' => function($query) {
-                $query->whereHas('processName', function ($q) {
-                        $q->where('show_in_process_picker', true);
-                    })
-                    ->orderBy('sort_order')
-                    ->with('processName');
-            }])
-            ->with('component')
-            ->inDisplayOrder()
-            ->get();
+        $tdrs = $this->specialProcessTdrs($current_wo);
 
         $processNames = $this->prepareSpecialProcessRows($processNames, $tdrs);
 
@@ -2236,6 +2235,10 @@ class TdrPrintFormController extends Controller
             $groupedProcesses->each(function ($process) use (&$result, &$lineNumber, &$prevNameId, &$prevNumberLine, $tdr, $ecProcessIds, $showEcForThisTdr) {
                 $isEcProcess = $ecProcessIds->contains($process->process_names_id);
                 $nameId = $process->process_names_id;
+                if ($isEcProcess && $tdr->usesStandaloneEc()) {
+                    $prevNameId = null;
+                    return;
+                }
                 if ($isEcProcess) {
                     if ($process->standalone_ec_only) {
                         $lineNumber++;
@@ -2337,9 +2340,23 @@ class TdrPrintFormController extends Controller
             'ndtSums' => $ndtSums,
             'cadSum' => $cadSum,
             'componentChunks' => $componentChunks,
+            'processNamePages' => app(SpecialProcessEcRows::class)->forPages($componentChunks, $tdrs, $processNames),
             'combinedSpecPageTotal' => $combinedSpecPageTotal,
             'specPageOffset' => $specPageOffset,
         ], compact('tdrs', 'tdr_ws','processNames','cadSum_ex'));
+    }
+
+    private function specialProcessTdrs(Workorder $workorder)
+    {
+        return $workorder->tdrs()->visibleInActiveTable()
+            ->with(['tdrProcesses' => fn ($processes) => $processes
+                ->where(fn ($rows) => $rows
+                    ->whereHas('processName', fn ($name) => $name->where('show_in_process_picker', true))
+                    ->orWhere(fn ($ec) => $ec
+                        ->whereHas('tdr', fn ($tdr) => $tdr->where('standalone_ec_workflow', true))
+                        ->whereHas('processName', fn ($name) => $name->whereIdentityName('EC'))))
+                ->orderBy('sort_order')->with('processName'), 'component'])
+            ->inDisplayOrder()->get();
     }
 
     /**

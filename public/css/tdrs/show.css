@@ -408,20 +408,22 @@
             margin: 0 1rem .35rem 0;
         }
 
-        .processes-modal-body .process-action-col {
-            width: 78px;
-            min-width: 78px;
-            max-width: 78px;
-            white-space: nowrap;
+        .processes-modal-body:has([data-scrap-dialog]) {
+            --process-action-width: 148px;
         }
 
+        .processes-modal-body .process-action-col,
         .processes-modal-body .process-action-cell {
             white-space: nowrap;
-            width: 78px;
-            min-width: 78px;
-            max-width: 78px;
+            width: var(--process-action-width, 78px);
+            min-width: var(--process-action-width, 78px);
+            max-width: var(--process-action-width, 78px);
             padding-left: .15rem !important;
             padding-right: .15rem !important;
+        }
+
+        [data-scrap-dialog]::backdrop {
+            background: rgba(0, 0, 0, .48);
         }
 
         .processes-modal-body .process-action-cell .btn {

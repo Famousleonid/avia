@@ -155,7 +155,7 @@
                         <button class="btn btn-outline-success" type="button" style="width: 120px" id="add-process">
                             Add Process
                         </button>
-                        @if(!empty($ecProcessNameId))
+                        @if(!empty($ecProcessNameId) && !$current_tdr->usesStandaloneEc())
                         <button class="btn btn-outline-secondary" type="button" id="add-ec-only" title="{{ __('EC only — separate line in Special Process Form') }}">
                             {{ __('EC only') }}
                         </button>
@@ -942,7 +942,8 @@
             processOptionsContainer.innerHTML = '<div class="text-muted">Loading processes...</div>';
 
             // Используем processes.getProcesses для получения existingProcesses и availableProcesses
-            fetch(`{{ route('processes.getProcesses') }}?processNameId=${processNameId}&manualId=${manualId}`)
+            const routeQuery = @json($current_tdr->usesStandaloneEc() ? '&tdrId='.$current_tdr->id : '');
+            fetch(`{{ route('processes.getProcesses') }}?processNameId=${processNameId}&manualId=${manualId}${routeQuery}`)
                 .then(response => {
                     if (!response.ok) {
                         return response.json().then(err => {

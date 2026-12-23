@@ -133,6 +133,7 @@
                     @csrf
                     @method('PUT')
                     <input type="hidden" name="tdrs_id" value="{{ $current_tdr->id }}">
+                    @include('admin.tdr-processes.partials.ec-request-fields')
                     <input type="hidden" name="processes[0][plus_process]" id="plus_process_hidden" value="{{ $currentPlusProcess }}">
 
                     <!-- Контейнер для строк с процессами -->
@@ -152,13 +153,17 @@
                                             @php
                                                 $currentProcesses = \App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes);
                                                 $currentProcessNameId = $current_tdr_processes->process_names_id;
+                                                $specificationNameIds = $currentProcessName?->specificationProcessNameIds($current_tdr->usesStandaloneEc()) ?? [$currentProcessNameId];
                                             @endphp
                                             @php $firstProcessId = $currentProcesses[0] ?? null; @endphp
                                             @foreach ($processes as $process)
-                                                @if($process->process_names_id == $currentProcessNameId || in_array($process->id, $currentProcesses))
-                                                    @php $isChecked = $process->id == $firstProcessId; @endphp
+                                                @if(in_array($process->process_names_id, $specificationNameIds) || in_array($process->id, $currentProcesses))
+                                                    @php
+                                                        $multipleMachining = $current_tdr->usesStandaloneEc() && \App\Models\ProcessName::isMachiningPrintedForm($currentProcessName);
+                                                        $isChecked = $multipleMachining ? in_array($process->id, $currentProcesses) : $process->id == $firstProcessId;
+                                                    @endphp
                                                     <div class="form-check" data-process-name-id="{{ $process->process_names_id }}">
-                                                        <input type="radio" name="processes[0][process][]" value="{{ $process->id }}" class="form-check-input" id="process_0_{{ $process->id }}"
+                                                        <input type="{{ $multipleMachining ? 'checkbox' : 'radio' }}" name="processes[0][process][]" value="{{ $process->id }}" class="form-check-input" id="process_0_{{ $process->id }}"
                                                             {{ $isChecked ? 'checked' : '' }}>
                                                         <label class="form-check-label" for="process_0_{{ $process->id }}">{{ $process->process }}</label>
                                                     </div>
@@ -260,7 +265,8 @@
         machiningEcProcessNameIds: @json(\App\Models\ProcessName::identityIds('Machining (EC)')),
                 currentProcesses: @json(\App\Models\TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes)),
                 inTraveler: @json((bool) $current_tdr_processes->in_traveler),
-                specificationDescriptions: @json($current_tdr_processes->specification_descriptions ?? [])
+                specificationDescriptions: @json($current_tdr_processes->specification_descriptions ?? []),
+                machiningEcRequests: @json($machiningEcRequests ?? null)
             };
             if (window.TdrProcessEditForm) TdrProcessEditForm.init(config);
         })();

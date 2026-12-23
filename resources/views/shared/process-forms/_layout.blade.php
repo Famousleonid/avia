@@ -62,7 +62,7 @@
 @endif
 @endif
 
-<div class="container-fluid">
+<div class="container-fluid{{ isset($bushing_batch_total_qty) ? ' bushing-process-form' : '' }}">
     <div class="form-page-block form-page-block-first">
         @include('shared.process-forms._header')
 
@@ -73,6 +73,15 @@
         @else
             @include('shared.process-forms.other._content', array_merge(get_defined_vars(), ['formConfig' => $formConfig]))
         @endif
+
+        @isset($bushing_batch_total_qty)
+            <div class="bushing-batch-total" data-bushing-batch-total>
+                Total QTY: <strong>{{ $bushing_batch_total_qty }}</strong>
+                @isset($bushing_ndt_quantities)
+                    ( MPI: <strong>{{ $bushing_ndt_quantities['mpi'] }}</strong> ; FPI: <strong>{{ $bushing_ndt_quantities['fpi'] }}</strong> )
+                @endisset
+            </div>
+        @endisset
 
         @include('shared.process-forms._footer')
     </div>

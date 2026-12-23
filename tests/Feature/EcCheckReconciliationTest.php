@@ -8,6 +8,7 @@ use App\Models\ProjectSetting;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
 use App\Models\Workorder;
+use App\Services\EcTdrReconciliation;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -87,6 +88,7 @@ class EcCheckReconciliationTest extends TestCase
         $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
         $order = $this->createWorkorder();
         $tdr = $this->part($order);
+        $tdr->update(['serial_number' => 'AXLE/01']);
         $machining = $this->process($tdr, 'Machining (EC)');
         $companion = $this->process($tdr, 'EC');
         $standalone = $this->process($tdr, 'EC', true);
@@ -105,6 +107,7 @@ class EcCheckReconciliationTest extends TestCase
         foreach ($records as $record) {
             $this->assertSame('draft', $record->status);
             $this->assertSame($tdr->component->part_number, $record->affected_part_number);
+            $this->assertSame('AXLE/01', $record->affected_serial_number);
             $this->assertNull($record->sent_on);
             $this->assertNull($record->issue_date);
         }
@@ -133,7 +136,7 @@ class EcCheckReconciliationTest extends TestCase
         $this->assertNull($deleted->tdr_process_id);
         $this->record($order, $this->part($order), ['form_line' => 12]);
         $this->get(route('ec.check.index'))->assertOk()->assertSee('Previously removed')->assertSee('EC-RESTORE')
-            ->assertSee('Restore record');
+            ->assertSee('This EC card was removed from Form #120 and can be restored.')->assertSee('Restore record');
 
         $this->postJson(route('ec.check.apply'), ['actions' => [[
             'action' => 'restore', 'entry_id' => $entry->id, 'version' => $deleted->version,
@@ -148,6 +151,10 @@ class EcCheckReconciliationTest extends TestCase
         $this->assertSame('2026-12-02', $restored->issue_date->toDateString());
         $this->assertSame($pdfId, $restored->documents()->sole()->id);
         $this->assertSame(['Created', 'PDF attached', 'Deleted', 'Restored'], $restored->events()->oldest('id')->pluck('action')->all());
+        $this->get(route('ec.register.edit', $restored))->assertOk()->assertSee('EC-RESTORE');
+
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Admin', ['ec_access' => true]));
         $this->get(route('ec.register.edit', $restored))->assertOk()->assertSee('Restored')->assertSee('EC-RESTORE');
     }
 
@@ -180,8 +187,11 @@ class EcCheckReconciliationTest extends TestCase
         $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
         $order = $this->createWorkorder();
         $part = $this->part($order);
+        $part->update(['serial_number' => 'AXLE/07']);
         $step = $this->process($part, 'EC', true);
         $existing = $this->record($order, $part, ['form_line' => 10, 'workorder_id' => null, 'approval_number' => 'EC-LINK']);
+        $this->get(route('ec.check.index'))->assertOk()->assertSee('What to check')
+            ->assertSee('Check the S/N and concession documents')->assertSee('Choose a Sec');
         $actions = [[
             'action' => 'link', 'process_id' => $step->id, 'entry_id' => $existing->id, 'version' => $existing->version,
         ]];
@@ -190,7 +200,62 @@ class EcCheckReconciliationTest extends TestCase
         $linked = EcRegisterEntry::query()->whereBelongsTo($order)->sole();
         $this->assertSame($existing->id, $linked->id);
         $this->assertSame($step->id, $linked->tdr_process_id);
+        $this->assertSame('AXLE/07', $linked->affected_serial_number);
         $this->assertSame('EC-LINK', $linked->approval_number);
+
+        $this->process($part, 'EC', true);
+        $this->get(route('ec.check.index'))->assertOk()
+            ->assertSee('The existing EC for this part is linked to a different TDR operation.');
+    }
+
+    public function test_check_ec_offers_a_fixed_sec_only_for_a_unique_serial_match(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $order = $this->createWorkorder();
+        $first = $this->part($order);
+        $first->update(['serial_number' => 'Axle/07']);
+        $second = Tdr::create(['workorder_id' => $order->id, 'component_id' => $first->component_id, 'serial_number' => 'Axle/01']);
+        $firstStep = $this->process($first, 'EC', true);
+        $secondStep = $this->process($second, 'EC', true);
+        $firstCard = $this->record($order, $first, ['form_line' => 1555, 'approval_number' => 'APPROVED-07']);
+        $secondCard = $this->record($order, $second, ['form_line' => 1556, 'affected_serial_number' => 'AXLE/01']);
+
+        $this->get(route('ec.register.edit', $firstCard))->assertOk()->assertSee('name="affected_serial_number"', false);
+        $this->patchJson(route('ec.register.update', $firstCard), [
+            'version' => $firstCard->version, 'type' => 'CONC', 'status' => 'draft',
+            'description' => $firstCard->description, 'affected_serial_number' => ' axle/07 ',
+        ])->assertRedirect();
+        $firstCard->refresh();
+        $this->assertSame('axle/07', $firstCard->affected_serial_number);
+
+        $check = app(EcTdrReconciliation::class);
+        $rows = $check->rows()->keyBy('candidate_id');
+        $this->assertSame($firstCard->id, $rows[$firstStep->id]['exact_match']->id);
+        $this->assertSame($secondCard->id, $rows[$secondStep->id]['exact_match']->id);
+        $this->get(route('ec.check.index'))->assertOk()->assertSee('Link existing · Sec 1555')
+            ->assertSee('Link existing · Sec 1556')->assertDontSee('Choose a Sec');
+
+        $repeatedStep = $this->process($first, 'EC', true);
+        $rows = $check->rows()->keyBy('candidate_id');
+        $this->assertNull($rows[$firstStep->id]['exact_match']);
+        $this->assertNull($rows[$repeatedStep->id]['exact_match']);
+        $repeatedStep->delete();
+
+        $duplicateCard = $this->record($order, $first, ['form_line' => 1557, 'affected_serial_number' => 'AXLE/07']);
+        $row = $check->rows()->keyBy('candidate_id')[$firstStep->id];
+        $this->assertNull($row['exact_match']);
+        $this->assertEqualsCanonicalizing([$firstCard->id, $duplicateCard->id], $row['linkable']->pluck('id')->all());
+        $this->get(route('ec.check.index'))->assertOk()->assertSee('Choose a Sec');
+
+        $actions = [['action' => 'link', 'process_id' => $firstStep->id, 'entry_id' => $secondCard->id, 'version' => $secondCard->version]];
+        $this->postJson(route('ec.check.apply'), compact('actions'))->assertUnprocessable()->assertJsonValidationErrors('actions');
+        $this->assertNull($secondCard->fresh()->tdr_process_id);
+
+        $actions[0]['entry_id'] = $firstCard->id;
+        $actions[0]['version'] = $firstCard->version;
+        $this->postJson(route('ec.check.apply'), compact('actions'))->assertRedirect(route('ec.check.index'));
+        $this->assertSame($firstStep->id, $firstCard->fresh()->tdr_process_id);
+        $this->assertSame('APPROVED-07', $firstCard->fresh()->approval_number);
     }
 
     private function part(Workorder $order): Tdr

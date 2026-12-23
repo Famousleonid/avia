@@ -197,6 +197,10 @@ final class TdrMachiningSelection
     {
         $target = $rows->first();
         $removed = $rows->skip(1)->pluck('id')->all();
+        $requests = TdrProcess::whereIn('ec_source_machining_id', $rows->pluck('id')->all())->lockForUpdate()->get();
+        if ($requests->load('ecRepairLinks')->flatMap(fn ($ec) => $ec->ecRepairIds())->duplicates()->isNotEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['processes' => 'These Machining rows have separate EC requests for the same repair specification.']);
+        }
         activity('tdr_process')->performedOn($target)->causedBy(auth()->user())->event('machining_merged')
             ->withProperties(['sources' => $rows->map->getRawOriginal()->all(), 'result' => $attributes])
             ->log('Adjacent Machining merged after reorder confirmation');
@@ -213,6 +217,7 @@ final class TdrMachiningSelection
         }
         if ($stepIndex) $target->update(['working_steps_count' => $stepIndex]);
         \App\Models\WorkorderStdProcess::whereIn('source_tdr_process_id', $removed)->update(['source_tdr_process_id' => $target->id]);
+        TdrProcess::whereKey($requests->modelKeys())->update(['ec_source_machining_id' => $target->id]);
         foreach (DB::table('tdr_traveler_template_applications')->where('tdr_id', $target->tdrs_id)->get() as $application) {
             $ids = json_decode($application->process_ids, true) ?: [];
             if (array_intersect($ids, $removed)) {

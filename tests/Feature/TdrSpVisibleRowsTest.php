@@ -53,7 +53,7 @@ class TdrSpVisibleRowsTest extends TestCase
         $this->actingAs($admin);
         $table = $this->get(route('tdrs.show', $wo->id))->assertOk()
             ->assertViewHas('spFormColumnsCount', 6);
-        preg_match_all('/<tr\s+data-tdr-id="(\d+)"/', $table->getContent(), $matches);
+        preg_match_all('/<tr\b[^>]*\sdata-tdr-id="(\d+)"/', $table->getContent(), $matches);
         $visibleIds = array_map('intval', $matches[1]);
         $this->assertSame($visible->pluck('id')->all(), $visibleIds);
 
@@ -89,6 +89,72 @@ class TdrSpVisibleRowsTest extends TestCase
         foreach (['tdrs.specProcessForm', 'tdrs.specProcessFormEmp'] as $route) {
             $response = $this->get(route($route, $wo->id))->assertOk()->assertDontSee('ARCHIVED-ONLY-SN');
             $this->assertCount(0, $response->viewData('tdr_ws'));
+        }
+    }
+
+    public function test_sp_forms_print_unnumbered_ec_for_new_routes_and_preserve_legacy_numbering(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $wo = $this->createWorkorder(['user_id' => $admin->id]);
+        $part = function (string $number) use ($wo): Tdr {
+            return Tdr::create([
+                'workorder_id' => $wo->id,
+                'component_id' => $this->createComponent($wo->unit->manual, ['part_number' => $number])->id,
+                'use_tdr' => true,
+                'use_process_forms' => true,
+            ]);
+        };
+        $new = $part('NEW-EC-PART');
+        $legacy = $part('LEGACY-EC-PART');
+        $legacy->forceFill(['standalone_ec_workflow' => false])->save();
+
+        $machining = ProcessName::whereIdentityName('Machining')->first()
+            ?? ProcessName::create(['name' => 'Machining', 'process_sheet_name' => 'MACHINING']);
+        $ec = ProcessName::whereIdentityName('EC')->first()
+            ?? ProcessName::create(['name' => 'EC', 'process_sheet_name' => 'EC']);
+        $quarantine = ProcessName::whereIdentityName('Quarantine')->first()
+            ?? ProcessName::create(['name' => 'Quarantine', 'process_sheet_name' => 'QUARANTINE']);
+        $inspection = ProcessName::create(['name' => 'EC Test Inspection', 'sp_sort_order' => 30,
+            'process_sheet_name' => 'INSPECT', 'show_in_process_picker' => true]);
+        $machining->update(['sp_sort_order' => 10, 'show_in_process_picker' => true]);
+        $quarantine->update(['sp_sort_order' => 20, 'show_in_process_picker' => true]);
+        $ec->update(['sp_sort_order' => 25, 'show_in_process_picker' => true]);
+        $steps = function (Tdr $tdr, array $names) use ($ec) {
+            return collect($names)->values()->map(fn ($name, $index) => $tdr->tdrProcesses()->create([
+                'process_names_id' => $name->id,
+                'processes' => [],
+                'sort_order' => $index + 1,
+                'standalone_ec_only' => $name->is($ec),
+                'ec' => $name->is($ec),
+                'repair_order' => $name->is($ec) ? 'AT' : null,
+            ]));
+        };
+        $newSteps = $steps($new, [$machining, $ec, $quarantine, $ec, $inspection]);
+        $steps($legacy, [$machining, $ec, $inspection]);
+        $this->actingAs($admin);
+        $routes = ['tdrs.specProcessForm', 'tdrs.specProcessFormEmp'];
+
+        foreach ($routes as $route) {
+            $response = $this->get(route($route, $wo->id))->assertOk();
+            $result = $response->viewData('processes');
+            $this->assertSame([1, 2, 3], $result->where('tdrs_id', $new->id)->pluck('number_line')->all());
+            $this->assertSame(2, $result->where('tdrs_id', $legacy->id)->where('process_name_id', $ec->id)->sole()['number_line']);
+            $doc = new \DOMDocument();
+            @$doc->loadHTML($response->getContent());
+            $xpath = new \DOMXPath($doc);
+            foreach ([1 => 'left', 3 => 'right'] as $index => $slot) {
+                $cell = $xpath->query('//*[@data-sp-ec-process-id="'.$newSteps[$index]->id.'"]')->item(0);
+                $this->assertSame('', $cell?->getAttribute('data-sp-number-lines'));
+                $this->assertSame($slot, $cell->getAttribute('data-sp-slot'));
+                $this->assertSame('EC', trim($cell->textContent));
+            }
+        }
+
+        $ec->update(['sp_sort_order' => 0, 'show_in_process_picker' => false]);
+        foreach ($routes as $route) {
+            $this->get(route($route, $wo->id))->assertOk()
+                ->assertSee('data-sp-ec-process-id="'.$newSteps[1]->id.'"', false)
+                ->assertSee('data-sp-ec-process-id="'.$newSteps[3]->id.'"', false);
         }
     }
 }

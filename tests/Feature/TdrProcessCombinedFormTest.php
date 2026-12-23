@@ -371,6 +371,7 @@ class TdrProcessCombinedFormTest extends TestCase
     public function test_delete_selected_requires_explicit_selection_of_a_linked_ec_row_that_would_be_removed(): void
     {
         [$admin, $tdr] = $this->createFormContext();
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $ril = ProcessName::whereIdentityName('RIL')->first() ?? ProcessName::create(['name' => 'RIL', 'process_sheet_name' => 'OTHER']);
         $ec = ProcessName::whereIdentityName('EC')->first() ?? ProcessName::create(['name' => 'EC', 'process_sheet_name' => 'EC']);
         $first = Process::create(['process_names_id' => $ril->id, 'process' => 'First EC specification']);

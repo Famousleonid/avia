@@ -27,6 +27,7 @@ use App\Http\Controllers\Admin\ServiceBulletinLogController;
 use App\Http\Controllers\Admin\ShippingLogBookController;
 use App\Http\Controllers\Admin\StdProcessAuditController;
 use App\Http\Controllers\Admin\TaskController;
+use App\Http\Controllers\Admin\ScrapReasonController;
 use App\Http\Controllers\Admin\TdrController;
 use App\Http\Controllers\Admin\TdrPrintFormController;
 use App\Http\Controllers\Admin\WorkEstimateController;
@@ -497,7 +498,10 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::post('workorders/{workorder}/part-receipt', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'update'])->name('workorders.part-receipt.update');
         Route::patch('workorders/{workorder}/part-receipt/paint', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'updatePaint'])->name('workorders.part-receipt.paint');
         Route::post('tdrs/update-part-field/{id}', [TdrController::class, 'updatePartField'])->name('tdrs.updatePartField');
+        Route::get('scrap-reasons', [ScrapReasonController::class, 'index'])->name('scrap-reasons.index');
+        Route::patch('scrap-reasons', [ScrapReasonController::class, 'update'])->name('scrap-reasons.update');
         Route::patch('tdrs/{tdr}/scrap', [TdrController::class, 'scrap'])->name('tdrs.scrap');
+        Route::patch('tdrs/{tdr}/undo-scrap', [TdrController::class, 'undoScrap'])->name('tdrs.undo-scrap');
 
         Route::get('transfers/{workorder}', [TransferController::class, 'show'])->name('transfers.show');
         Route::get('transfers/transferForm/{id}', [TransferController::class, 'transferForm'])->name('transfers.transferForm');
@@ -669,8 +673,23 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
         Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
         Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
+        Route::get('/{entry}/library', [\App\Http\Controllers\Admin\EcRegisterController::class, 'library'])
+            ->whereNumber('entry')->name('library');
+        Route::get('/{entry}/row', [\App\Http\Controllers\Admin\EcRegisterController::class, 'row'])
+            ->whereNumber('entry')->name('row');
+        Route::post('/{entry}/scrap', [\App\Http\Controllers\Admin\EcRegisterController::class, 'scrap'])->whereNumber('entry')->name('scrap');
         Route::patch('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'update'])->whereNumber('entry')->name('update');
         Route::delete('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroy'])->whereNumber('entry')->name('destroy');
+        Route::get('/{entry}/revisions', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'index'])
+            ->whereNumber('entry')->name('revisions.index');
+        Route::post('/{entry}/revisions', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'save'])
+            ->whereNumber('entry')->name('revisions.store');
+        Route::patch('/{entry}/revisions/{revision}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'save'])
+            ->whereNumber(['entry', 'revision'])->name('revisions.update');
+        Route::delete('/{entry}/revisions/{revision}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroy'])
+            ->whereNumber(['entry', 'revision'])->name('revisions.destroy');
+        Route::delete('/{entry}/revisions/{revision}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroyDocument'])
+            ->whereNumber(['entry', 'revision', 'document'])->name('revisions.documents.destroy');
         Route::post('/{entry}/documents', [\App\Http\Controllers\Admin\EcRegisterController::class, 'upload'])
             ->whereNumber('entry')->name('upload');
         Route::patch('/{entry}/documents/{document}/category', [\App\Http\Controllers\Admin\EcRegisterController::class, 'categorizeDocument'])

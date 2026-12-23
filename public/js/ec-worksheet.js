@@ -11,8 +11,9 @@
     const exportButton = register.querySelector('[data-ec-export]');
     const pdfList = register.querySelector('[data-ec-row-pdf-list]');
     const pdfMenu = register.querySelector('[data-ec-pdf-menu]');
-    const pdfCategories = { send: 'Send', received: 'Received', legacy: 'Uncategorized PDF' };
-    const pdfIcons = { send: 'bi-send-fill', received: 'bi-inbox-fill', legacy: 'bi-file-earmark-pdf' };
+    const pdfPreview = register.querySelector('[data-ec-card-pdf-preview]');
+    const pdfCategories = { preparation: 'Preparation', send: 'Sent Package', received: 'Received Response', legacy: 'Uncategorized' };
+    const pdfIcons = { preparation: 'bi-folder2-open', send: 'bi-send-fill', received: 'bi-inbox-fill', legacy: 'bi-file-earmark-pdf' };
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
     const groups = Object.fromEntries(Array.from(scroll.querySelectorAll('[data-ec-records]'),
         group => [group.dataset.ecRecords, group]));
@@ -49,6 +50,7 @@
     let pdfTrigger;
     let pdfMenuTarget;
     let deletingPdf = false;
+    let expandedRevision;
 
     function compareRows(left, right) {
         const [column, direction] = (parameters.get('sort') ?? '').split(':');
@@ -117,6 +119,9 @@
         Object.assign(row.dataset, {
             ecEntry: id, ecVersion: record.version, ecStatus: record.status, ecAddedAt: record.addedAt || '',
             ecSourceRow: record.sourceRow ?? '', ecApprovalLabel: record.approvalLabel || '',
+            ecRemovesStandaloneProcess: record.removesStandaloneProcess ? '1' : '0',
+            ecOrderNew: record.orderNew ? '1' : '0',
+            ecScrapped: record.scrapped ? '1' : '0',
             ecUpdate: entryUrl(register.dataset.ecRowUpdate, id), ecColors: JSON.stringify(colors || {}),
         });
         for (const cell of row.querySelectorAll('[data-ec-field]')) {
@@ -125,7 +130,12 @@
             const display = field === 'issue_date' ? value ?? record.issueDateText : value;
             cell.dataset.ecValue = value ?? '';
             if (display !== null && display !== undefined) cell.setAttribute('aria-label', `${cell.getAttribute('aria-label')} ${display}`);
-            cell.querySelector('[data-ec-cell-value]').textContent = display ?? '';
+            const cellValue = cell.querySelector('[data-ec-cell-value]');
+            cellValue.textContent = display ?? '';
+            if (field === 'form_line' && display !== null && display !== undefined && display !== '') {
+                cellValue.dataset.ecOpenCard = '';
+                cellValue.title = record.orderNew ? 'Repair closed · Order New. Double-click to open EC form' : 'Double-click to open EC form';
+            }
             if (field === 'approval_number' && record.approvalLabel) {
                 const label = cell.querySelector('[data-ec-approval-label]');
                 label.textContent = label.title = record.approvalLabel;
@@ -148,14 +158,275 @@
                     link.dataset.ecWorkorderLink = '';
                     link.href = workorder.url;
                     link.textContent = display;
-                    cell.firstElementChild.replaceChildren(link);
+                    cellValue.replaceChildren(link);
                 }
             }
         }
         record.row = row;
+        addRevisionToggle(record);
         renderPdfLinks(record);
         return row;
     }
+
+    function addRevisionToggle(record) {
+        if (record.values.type !== 'CONC') return;
+        for (const button of record.row.querySelectorAll('.ec-revision-toggle')) button.remove();
+        const controls = [['form_line', 'history'], ['form_line', 'add']];
+        if (record.workorder && record.values.workorder_number) {
+            controls.push(['workorder_number', 'history'], ['workorder_number', 'add']);
+        }
+        for (const [field, action] of controls) {
+            if ((record.orderNew || record.scrapped) && action === 'add') continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ec-revision-toggle';
+            button.dataset.ecRevisions = record.id;
+            button.dataset.ecRevisionAction = action;
+            record.row.querySelector(`[data-ec-field="${field}"]`).append(button);
+        }
+        updateRevisionToggle(record);
+    }
+
+    function updateRevisionToggle(record) {
+        if (!record?.row || record.values.type !== 'CONC') return;
+        const expanded = expandedRevision?.id === record.id;
+        const status = record.revisionWaiting ? ', awaiting reply' : '';
+        const description = record.values.description?.trim();
+        const workorder = record.values.workorder_number?.trim();
+        const sec = `Sec ${record.values.form_line || '—'}`;
+        for (const button of record.row.querySelectorAll('[data-ec-revision-action]')) {
+            const workorderSuffix = workorder && button.parentElement.dataset.ecField === 'workorder_number' ? ` (${workorder})` : '';
+            if (button.dataset.ecRevisionAction === 'add') {
+                button.textContent = '+';
+                button.title = `Add revision for ${description || workorder || sec}${description ? workorderSuffix : ''}`;
+            } else {
+                button.hidden = !expanded && !record.revisionCount;
+                button.textContent = expanded ? '▾' : '▸';
+                button.title = `${expanded ? 'Hide' : 'Show'} revisions for ${sec}${workorderSuffix} (${record.revisionCount}${status})`;
+                button.setAttribute('aria-expanded', String(expanded));
+            }
+            button.setAttribute('aria-label', button.title);
+        }
+    }
+
+    async function displayRevisions(panel, response, savedForm) {
+        const contents = document.createElement('template');
+        contents.innerHTML = await response.text();
+        const details = contents.content.querySelector('[data-ec-revisions-content]');
+        if (!response.ok || !details) throw new Error('Revisions could not be loaded.');
+        panel.draftTemplate = details.querySelector('[data-ec-revision-draft]')?.cloneNode(true);
+        const pending = panel.rows.flatMap(row => {
+            const form = row.querySelector('[data-ec-revision-dirty]');
+            return form && form.id !== savedForm ? [[form.id, row]] : [];
+        });
+        const byForm = new Map(pending);
+        panel.rows = Array.from(details.tBodies[0].rows, row => {
+            const draftRow = byForm.get(row.querySelector('form')?.id);
+            if (draftRow) return draftRow;
+            const cell = row.querySelector('[data-ec-revision-documents]');
+            if (cell) renderRevisionPdfLinks(cell);
+            return row;
+        });
+        const record = records.get(panel.id);
+        if (!record || expandedRevision !== panel) return;
+        record.revisionCount = Number(details.dataset.count);
+        record.revisionWaiting = details.dataset.waiting === '1';
+        updateRevisionToggle(record);
+    }
+
+    function revealRevisionDraft(panel) {
+        const row = panel.rows.find(item => item.hasAttribute('data-ec-revision-draft'));
+        if (row) row.hidden = false;
+        renderWindow(panel.id);
+        row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        row?.querySelector('[name="sent_on"]')?.focus({ preventScroll: true });
+    }
+
+    function dismissRevisionDraft(panel, draftRow, entry) {
+        if (draftRow) {
+            draftRow.querySelector('[data-ec-revision-form]').reset();
+            const blank = panel.draftTemplate.cloneNode(true);
+            renderRevisionPdfLinks(blank.querySelector('[data-ec-revision-documents]'));
+            panel.rows[panel.rows.indexOf(draftRow)] = blank;
+        }
+
+        panel.adding = false;
+        const record = records.get(panel.id);
+        if (draftRow ? !revisionRows().length : !record?.revisionCount) {
+            expandedRevision = null;
+            updateRevisionToggle(record);
+        }
+        renderWindow(entry);
+    }
+
+    scroll.addEventListener('click', async event => {
+        const panel = expandedRevision;
+        const row = event.target.closest('[data-ec-entry], [data-ec-draft]');
+        const entry = row?.dataset.ecEntry;
+        if (!panel?.adding || panel.saving || panel.confirmingDraft || !row || entry === panel.id
+            || event.target.closest('[data-ec-revisions]')) return;
+
+        const draftRow = panel.rows.find(row => row.hasAttribute('data-ec-revision-draft'));
+        if (draftRow) {
+            const form = draftRow.querySelector('[data-ec-revision-form]');
+            const fields = draftRow.querySelectorAll('.ec-revision-input, input[type="file"], [name="approval_choice"]');
+            const hasData = Array.from(fields).some(field => field.type === 'file' ? field.files.length > 0
+                : field.validity.badInput || field.value.trim() !== '');
+            if (hasData) {
+                if (event.target.closest('a, button, input, select, textarea, [contenteditable]')) return;
+                const label = draftRow.querySelector('[data-ec-revision-pdf]').dataset.ecRevisionPdf;
+                panel.confirmingDraft = true;
+                try {
+                    const save = await window.confirmDialog?.({
+                        title: 'Save EC revision?',
+                        message: `Save changes to ${label}? Cancel discards this draft.`,
+                        highlightText: label,
+                        okText: 'Save',
+                        cancelText: 'Keep editing',
+                        discardText: 'Cancel',
+                    });
+                    if (expandedRevision !== panel || panel.saving || !form.isConnected) return;
+                    if (save === 'discard') {
+                        dismissRevisionDraft(panel, draftRow, entry);
+                        scroll.querySelector('.ec-cell-selected')?.focus({ preventScroll: true });
+                    } else if (save === true) form.requestSubmit(form.querySelector('.ec-revision-save'));
+                    else form.elements.sent_on.focus({ preventScroll: true });
+                } finally {
+                    panel.confirmingDraft = false;
+                }
+                return;
+            }
+        }
+        dismissRevisionDraft(panel, draftRow, entry);
+    }, { capture: true });
+
+    register.addEventListener('click', async event => {
+        const button = event.target.closest('[data-ec-revisions]');
+        if (!button) return;
+        const id = button.dataset.ecRevisions;
+        const adding = button.dataset.ecRevisionAction === 'add';
+        const sourceField = button.parentElement.dataset.ecField;
+        const previous = expandedRevision;
+        if (previous?.saving || previous?.confirmingDraft) return;
+        if (previous?.id === id && adding) {
+            previous.adding = true;
+            previous.sourceField = sourceField;
+            revealRevisionDraft(previous);
+            return;
+        }
+        if (previous?.rows.some(row => row.querySelector('[data-ec-revision-dirty]'))) {
+            const discard = await window.confirmDialog?.({
+                title: 'Close revisions?',
+                message: 'Unsaved revision changes will be discarded.',
+                okText: 'Discard changes',
+                danger: true,
+            });
+            if (!discard || expandedRevision !== previous || previous.saving) return;
+        }
+        expandedRevision = null;
+        updateRevisionToggle(records.get(previous?.id));
+        if (previous?.id === id) {
+            renderWindow(id);
+            if (button.hidden) {
+                button.parentElement.querySelector('[data-ec-revision-action="add"]')?.focus({ preventScroll: true });
+            }
+            return;
+        }
+
+        const row = document.createElement('tr');
+        row.className = 'ec-revision-row';
+        const cell = row.insertCell();
+        cell.colSpan = draft.cells.length;
+        cell.textContent = 'Loading revisions…';
+        const panel = { id, rows: [row], adding, sourceField, saving: false };
+        expandedRevision = panel;
+        updateRevisionToggle(records.get(id));
+        renderWindow(id);
+        try {
+            const response = await fetch(entryUrl(register.dataset.ecRowRevisions, id));
+            if (expandedRevision !== panel) return;
+            await displayRevisions(panel, response);
+            if (expandedRevision !== panel) return;
+            if (panel.adding) revealRevisionDraft(panel);
+            else renderWindow(id);
+        } catch (error) {
+            cell.textContent = error.message;
+        }
+    });
+
+    for (const eventName of ['input', 'change']) {
+        register.addEventListener(eventName, event => {
+            const form = event.target.form;
+            if (!form?.hasAttribute('data-ec-revision-form')) return;
+            form.dataset.ecRevisionDirty = '';
+            form.querySelector('.ec-revision-save').hidden = false;
+            form.querySelector('[data-ec-revision-saved]').hidden = true;
+        });
+    }
+
+    register.addEventListener('change', event => {
+        if (!event.target.matches('input[type="file"]')) return;
+        const cell = event.target.closest('[data-ec-revision-documents]');
+        if (cell) updateRevisionPdfAdd(cell);
+    });
+
+    register.addEventListener('submit', async event => {
+        const form = event.target.closest('[data-ec-revision-form]');
+        if (!form) return;
+        event.preventDefault();
+        const panel = expandedRevision;
+        if (!panel || panel.saving) return;
+        const error = form.querySelector('[data-ec-revision-error]');
+        const submit = event.submitter ?? form.querySelector('button[type="submit"]');
+        if (!submit || submit.hidden) return;
+        const deleteUrl = submit.dataset.ecRevisionDelete;
+        error.textContent = error.title = '';
+        panel.saving = submit.disabled = true;
+        if (!deleteUrl) submit.textContent = 'Saving…';
+        try {
+            let response;
+            if (deleteUrl) {
+                const label = submit.dataset.ecRevisionLabel;
+                const pdfCount = Number(submit.dataset.ecRevisionPdfCount);
+                if (typeof window.confirmDialog !== 'function') throw new Error('The confirmation dialog is unavailable.');
+                if (!(await window.confirmDialog({
+                    title: 'Delete incorrect revision?',
+                    message: `Permanently delete ${label} and its ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'}? This cannot be undone.`,
+                    highlightText: label,
+                    okText: 'Delete revision',
+                    danger: true,
+                }))) return;
+
+                response = await fetch(deleteUrl, {
+                    method: 'DELETE',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                    body: JSON.stringify({ version: form.elements.version.value, pdf_count: pdfCount }),
+                });
+            } else {
+                response = await fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } });
+            }
+            if (!response.ok) {
+                const result = await response.json().catch(() => ({}));
+                throw new Error(result.message || (deleteUrl ? 'The revision could not be deleted.' : 'The revision could not be saved.'));
+            }
+            await displayRevisions(panel, response, form.id);
+            panel.adding = false;
+            if (deleteUrl && expandedRevision === panel && !revisionRows().length) {
+                expandedRevision = null;
+                updateRevisionToggle(records.get(panel.id));
+            }
+            drawRows(matchesFilters, panel.id);
+            const source = records.get(panel.id)?.row?.querySelector(`[data-ec-field="${panel.sourceField}"] [data-ec-revision-action="add"]`);
+            source?.focus({ preventScroll: true });
+            const prompt = response.headers.get('X-EC-Scrap');
+            if (prompt) window.openEcScrap(JSON.parse(decodeURIComponent(prompt)));
+        } catch (failure) {
+            error.textContent = error.title = failure.message;
+        } finally {
+            panel.saving = submit.disabled = false;
+            if (!deleteUrl) submit.textContent = 'Save';
+        }
+    });
 
     function pdfLink(documentInfo, text, entry) {
         const link = document.createElement('a');
@@ -164,6 +435,8 @@
         link.rel = 'noopener';
         link.textContent = text;
         link.title = documentInfo.originalName || documentInfo.name;
+        if (documentInfo.downloadUrl) link.dataset.ecCardPdf = documentInfo.downloadUrl;
+        link.dataset.ecPdfName = link.title;
         link.dataset.ecDocumentId = documentInfo.id;
         link.dataset.ecEntryId = entry;
         return link;
@@ -179,30 +452,46 @@
     }
 
     function groupFiles(documents, group) {
-        const categorized = documents.filter(pdf => pdf.direction === group);
-        return group === 'send' ? categorized : categorized.concat(documents.filter(pdf => pdf.direction === 'legacy'));
+        return documents.filter(pdf => pdf.direction === group);
     }
 
     function renderPdfLinks(record) {
         const cell = record.row?.querySelector('[data-ec-attachments]');
         if (!cell) return;
+        const addLabel = record.workorder ? `Add PDFs to Sec ${record.values.form_line || '—'} (W ${record.workorder.number})` : '';
+        renderPdfControls(cell, record.documents ?? [], record.id, addLabel);
+    }
+
+    function renderRevisionPdfLinks(cell) {
+        const { ecRevisionDocuments, ecEntryId, ecRevisionPdf } = cell.dataset;
+        renderPdfControls(cell, JSON.parse(ecRevisionDocuments), ecEntryId, ecRevisionPdf ? `Add PDFs to ${ecRevisionPdf}` : '');
+        updateRevisionPdfAdd(cell);
+    }
+
+    function updateRevisionPdfAdd(cell) {
+        const add = cell.querySelector('[data-ec-pdf-add]');
+        if (!add) return;
+        const count = Array.from(cell.querySelectorAll('input[type="file"]')).reduce((total, input) => total + input.files.length, 0);
+        const label = `Add PDFs to ${cell.dataset.ecRevisionPdf}`;
+        add.title = count ? `${label} · ${count} selected. Save the revision to upload.` : label;
+        add.setAttribute('aria-label', add.title);
+        add.toggleAttribute('data-ec-pdf-staged', count > 0);
+    }
+
+    function renderPdfControls(cell, documents, entry, addLabel) {
         if (pdfTrigger && cell.contains(pdfTrigger)) closePdfList();
-        const documents = record.documents ?? [];
-        cell.replaceChildren();
-        if (!documents.length) return;
+        cell.querySelector('.ec-row-pdf-actions')?.remove();
+        if (!documents.length && !addLabel) return;
 
         const controls = document.createElement('span');
         controls.className = 'ec-row-pdf-actions';
-        for (const group of ['send', 'received']) {
+        for (const group of Object.keys(pdfCategories)) {
             const files = groupFiles(documents, group);
             if (!files.length) continue;
-            const categorizedCount = files.filter(pdf => pdf.direction === group).length;
-            const direction = categorizedCount ? group : 'legacy';
-            const hasLegacy = categorizedCount < files.length;
-            const single = files.length === 1 && !hasLegacy;
-            const control = single ? pdfLink(files[0], '', record.id) : document.createElement('button');
+            const single = files.length === 1 && group !== 'legacy';
+            const control = single ? pdfLink(files[0], '', entry) : document.createElement('button');
             const icon = document.createElement('i');
-            icon.className = `bi ${pdfIcons[direction]}`;
+            icon.className = `bi ${pdfIcons[group]}`;
             icon.setAttribute('aria-hidden', 'true');
             control.append(icon);
             const label = `${pdfCategories[group]} PDF`;
@@ -211,26 +500,34 @@
             } else {
                 control.type = 'button';
                 control.title = `${label}s (${files.length})`;
-                if (hasLegacy) {
-                    const uncategorized = `Uncategorized PDFs (${files.length - categorizedCount})`;
-                    control.title = categorizedCount ? `Received (${categorizedCount}) · ${uncategorized}` : uncategorized;
-                }
                 control.setAttribute('aria-expanded', 'false');
                 control.setAttribute('aria-controls', pdfList.id);
                 control.dataset.ecPdfGroup = group;
             }
-            const badgeCount = categorizedCount || files.length;
-            if (badgeCount > 1) {
+            if (files.length > 1) {
                 const count = document.createElement('span');
                 count.className = 'ec-row-pdf-count';
-                count.textContent = badgeCount > 99 ? '99+' : String(badgeCount);
+                count.textContent = files.length > 99 ? '99+' : String(files.length);
                 count.setAttribute('aria-hidden', 'true');
                 control.append(count);
             }
             control.setAttribute('aria-label', control.title);
             control.className = 'ec-row-pdf-control';
-            control.dataset.direction = direction;
+            control.dataset.direction = group;
             controls.append(control);
+        }
+        if (addLabel) {
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'ec-row-pdf-control ec-row-pdf-add';
+            add.dataset.ecPdfAdd = '';
+            add.title = addLabel;
+            add.setAttribute('aria-label', add.title);
+            const icon = document.createElement('i');
+            icon.className = 'bi bi-paperclip';
+            icon.setAttribute('aria-hidden', 'true');
+            add.append(icon);
+            controls.append(add);
         }
         cell.append(controls);
     }
@@ -242,28 +539,40 @@
         else openPdfList(trigger);
     });
 
+    function pdfSource(control) {
+        const trigger = pdfList.contains(control) ? pdfTrigger : control;
+        const revisionCell = trigger?.closest('[data-ec-revision-documents]');
+        if (revisionCell) {
+            return { revisionCell, entry: revisionCell.dataset.ecEntryId, documents: JSON.parse(revisionCell.dataset.ecRevisionDocuments) };
+        }
+        const entry = trigger?.dataset.ecEntryId ?? trigger?.closest('[data-ec-entry]')?.dataset.ecEntry;
+        const record = records.get(entry);
+        return { record, entry, documents: record?.documents ?? [] };
+    }
+
     function openPdfList(trigger) {
         closePdfList();
-        const row = records.get(trigger.closest('[data-ec-entry]').dataset.ecEntry);
-        const files = groupFiles(row.documents, trigger.dataset.ecPdfGroup);
-        const mixed = files.some(pdf => pdf.direction !== files[0].direction);
+        const { revisionCell, entry, documents } = pdfSource(trigger);
+        const files = groupFiles(documents, trigger.dataset.ecPdfGroup);
+        if (!files.length) return;
         pdfList.replaceChildren(...files.map(pdf => {
-            const link = pdfLink(pdf, pdf.originalName || pdf.name, row.id);
-            const details = [mixed || pdf.direction === 'legacy' ? pdfCategories[pdf.direction] : null, pdf.date].filter(Boolean).join(' · ');
+            const link = pdfLink(pdf, pdf.originalName || pdf.name, entry);
+            const category = revisionCell ? pdf.category : (pdf.direction === 'legacy' ? pdfCategories.legacy : null);
+            const details = [category, pdf.date].filter(Boolean).join(' · ');
             if (details) {
                 const meta = document.createElement('small');
                 meta.textContent = details;
                 link.append(meta);
             }
-            if (pdf.direction !== 'legacy') return link;
+            if (revisionCell || pdf.direction !== 'legacy') return link;
 
             const item = document.createElement('div');
             item.className = 'ec-row-pdf-item';
-            item.dataset.ecEntryId = row.id;
+            item.dataset.ecEntryId = entry;
             item.dataset.ecDocumentId = pdf.id;
             const actions = document.createElement('div');
             actions.className = 'ec-row-pdf-categories';
-            for (const group of ['send', 'received']) {
+            for (const group of ['preparation', 'send', 'received']) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'btn btn-outline-secondary btn-sm';
@@ -311,7 +620,7 @@
         }
     });
     document.addEventListener('pointerdown', event => {
-        if (pdfMenu?.contains(event.target)) return;
+        if (pdfPreview?.open || pdfMenu?.contains(event.target)) return;
         closePdfMenu();
         if (!pdfList.contains(event.target) && !pdfTrigger?.contains(event.target)) closePdfList();
     });
@@ -321,7 +630,7 @@
         closePdfList(true);
     });
     pdfList.addEventListener('focusout', event => {
-        if (event.relatedTarget !== pdfTrigger && !pdfList.contains(event.relatedTarget)
+        if (!pdfPreview?.open && event.relatedTarget !== pdfTrigger && !pdfList.contains(event.relatedTarget)
             && !pdfMenu?.contains(event.relatedTarget)) closePdfList();
     });
 
@@ -336,20 +645,19 @@
     function openPdfMenu(event, fromKeyboard = false) {
         const control = event.target.closest('a[data-ec-document-id], [data-ec-pdf-group]');
         if (!control || deletingPdf) return;
+        const { revisionCell, record, documents } = pdfSource(control);
+        if (!record && !revisionCell) return;
         const { ecDocumentId: documentId, ecPdfGroup: group } = control.dataset;
-        const entry = control.dataset.ecEntryId ?? control.closest('[data-ec-entry]')?.dataset.ecEntry;
-        const record = records.get(entry);
-        if (!record) return;
         event.preventDefault();
         closePdfMenu();
-        const files = group ? groupFiles(record.documents, group) : record.documents.filter(pdf => String(pdf.id) === documentId);
+        const files = group ? groupFiles(documents, group) : documents.filter(pdf => String(pdf.id) === documentId);
         if (files.length > 1) {
             openPdfList(control);
             return;
         }
         if (!files.length) return;
 
-        pdfMenuTarget = { control, record, pdf: files[0] };
+        pdfMenuTarget = { control, record, pdf: files[0], revisionCell };
         pdfMenu.hidden = false;
         const bounds = control.getBoundingClientRect();
         const x = fromKeyboard ? bounds.left : event.clientX;
@@ -357,6 +665,19 @@
         pdfMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - pdfMenu.offsetWidth - 4))}px`;
         pdfMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - pdfMenu.offsetHeight - 4))}px`;
         pdfMenu.querySelector('button').focus({ preventScroll: true });
+    }
+
+    function removeRevisionPdf(cell, form, pdfId, version) {
+        const group = cell.contains(pdfTrigger) ? pdfTrigger.dataset.ecPdfGroup : null;
+        const documents = JSON.parse(cell.dataset.ecRevisionDocuments).filter(pdf => pdf.id !== pdfId);
+        cell.dataset.ecRevisionDocuments = JSON.stringify(documents);
+        form.elements.version.value = version;
+        form.querySelector('[data-ec-revision-delete]').dataset.ecRevisionPdfCount = documents.length;
+        renderRevisionPdfLinks(cell);
+        if (!cell.isConnected) return;
+        const trigger = group && cell.querySelector(`[data-ec-pdf-group="${group}"]`);
+        if (trigger) openPdfList(trigger);
+        else (cell.querySelector(`[data-direction="${group}"]`) ?? cell.querySelector('[data-ec-pdf-add]'))?.focus({ preventScroll: true });
     }
 
     if (pdfMenu) {
@@ -371,37 +692,51 @@
         });
         pdfMenu.querySelector('button').addEventListener('click', async () => {
             if (!pdfMenuTarget || deletingPdf) return;
-            const { record, pdf } = pdfMenuTarget;
+            const { record, pdf, revisionCell } = pdfMenuTarget;
+            const revision = revisionCell?.closest('tr');
+            const form = revision?.querySelector('[data-ec-revision-form]');
+            const panel = revisionCell ? expandedRevision : null;
             closePdfMenu(true);
+            if (revisionCell && (!panel?.rows.includes(revision) || panel.saving || !form)) return;
             if (typeof window.confirmDialog !== 'function') {
                 window.showNotification?.('The confirmation dialog could not be opened.', 'error');
                 return;
             }
 
             deletingPdf = true;
+            if (panel) panel.saving = true;
             try {
                 const name = pdf.originalName || pdf.name;
+                const target = revisionCell?.dataset.ecRevisionPdf;
                 const accepted = await window.confirmDialog({
                     title: 'Delete PDF?',
-                    message: `Remove ${name} from the EC register and Work Order documents?`,
+                    message: target ? `Remove ${name} from ${target} and its Work Order documents?`
+                        : `Remove ${name} from the EC register and Work Order documents?`,
                     highlightText: name,
                     okText: 'Delete PDF',
                     danger: true,
                 });
                 if (!accepted) return;
-                const url = entryUrl(register.dataset.ecDocumentDelete, record.id).replace('__document__', pdf.id);
+                const url = form ? pdf.deleteUrl : entryUrl(register.dataset.ecDocumentDelete, record.id).replace('__document__', pdf.id);
                 const response = await fetch(url, {
-                    method: 'DELETE', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                    method: 'DELETE',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                    body: form ? JSON.stringify({ version: Number(form.elements.version.value) }) : undefined,
                 });
-                if (!response.ok) throw new Error('The PDF could not be deleted. Refresh the worksheet and try again.');
-                const { correspondence } = await response.json();
-                record.documents = record.documents.filter(document => document.id !== pdf.id);
-                refreshDocumentRow(record, correspondence);
+                const result = await response.json().catch(() => null);
+                if (!response.ok || !result) throw new Error(result?.message || 'The PDF could not be deleted. Refresh the worksheet and try again.');
+                if (form) {
+                    removeRevisionPdf(revisionCell, form, pdf.id, result.version);
+                } else {
+                    record.documents = record.documents.filter(document => document.id !== pdf.id);
+                    refreshDocumentRow(record, result.correspondence);
+                }
                 window.showNotification?.('PDF deleted.', 'success');
             } catch (error) {
                 window.showNotification?.(error.message, 'error');
             } finally {
                 deletingPdf = false;
+                if (panel) panel.saving = false;
             }
         });
     }
@@ -435,7 +770,7 @@
             if (status && record.status !== status) return false;
             const received = record.correspondence === 'received';
             if (receivedOnly && !received) return false;
-            if (waitingOnly && (received || record.status === 'not_required' || !record.sentOn || record.issueDate || record.issueDateText?.trim())) return false;
+            if (waitingOnly && !record.revisionWaiting && (received || record.status === 'not_required' || !record.sentOn || record.issueDate || record.issueDateText?.trim())) return false;
             if (type && values.type !== type) return false;
             if (applicability && normalized.F !== applicability) return false;
             if (term && !searchFields.some(column => normalized[column].includes(term)) && !normalized.J.includes(number)) return false;
@@ -479,7 +814,8 @@
     function insertRow(row) {
         const { ecEntry: id, ecVersion: version, ecStatus: status, ecCustomerId: customerId, ecIssueDate: issueDate,
             ecIssueDateText: issueDateText, ecSentOn: sentOn, ecAddedAt: addedAt, ecSourceRow, ecFilterIds,
-            ecCorrespondence: correspondence, ecDocuments, ecApprovalLabel: approvalLabel } = row.dataset;
+            ecCorrespondence: correspondence, ecDocuments, ecApprovalLabel: approvalLabel,
+            ecRevisionCount, ecRevisionWaiting } = row.dataset;
         const values = Object.fromEntries(Array.from(row.querySelectorAll('[data-ec-field]'),
             cell => [cell.dataset.ecField, cell.dataset.ecValue]));
         const workorderCell = row.querySelector('[data-ec-field="workorder_number"]');
@@ -490,18 +826,43 @@
         records.get(id)?.row?.remove();
         const sourceRow = ecSourceRow ? Number(ecSourceRow) : null;
         const record = indexRecord({ id, version, status, customerId, issueDate, issueDateText, sentOn, sourceRow, addedAt, row, values, workorder, approvalLabel,
+            revisionCount: Number(ecRevisionCount), revisionWaiting: ecRevisionWaiting === '1', orderNew: row.dataset.ecOrderNew === '1',
+            scrapped: row.dataset.ecScrapped === '1',
             ids: JSON.parse(ecFilterIds), correspondence, documents: JSON.parse(ecDocuments || '[]') });
         record.colors = JSON.parse(row.dataset.ecColors || '{}');
         record.format = Object.fromEntries(Object.entries(columnFields).map(([column, field]) =>
             [column, row.querySelector('[data-ec-field="' + field + '"]')?.className]));
         fitColumns();
+        addRevisionToggle(record);
         renderPdfLinks(record);
         const visible = matchesFilters(record);
         drawRows(matchesFilters, visible ? id : undefined);
         return visible;
     }
 
+    async function refreshEntry(id) {
+        const response = await fetch(entryUrl(register.dataset.ecRowRefresh, id), { headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error('The EC row could not be refreshed.');
+        const result = await response.json();
+        const contents = document.createElement('template');
+        contents.innerHTML = `<table><tbody>${result.row}</tbody></table>`;
+        const row = contents.content.querySelector('[data-ec-entry]');
+        if (row?.dataset.ecEntry !== id) throw new Error('The EC row could not be refreshed.');
+        insertRow(row);
+        register.ecInline?.selectRow(id);
+
+        const panel = expandedRevision;
+        if (panel?.id !== id || panel.saving || panel.rows.some(item => item.querySelector('[data-ec-revision-dirty]'))) return;
+        const revisions = await fetch(entryUrl(register.dataset.ecRowRevisions, id));
+        if (expandedRevision !== panel || panel.saving) return;
+        await displayRevisions(panel, revisions);
+        const draftRow = panel.rows.find(item => item.hasAttribute('data-ec-revision-draft'));
+        if (panel.adding && draftRow) draftRow.hidden = false;
+        renderWindow(id);
+    }
+
     function removeRow(id) {
+        if (expandedRevision?.id === id) expandedRevision = null;
         records.get(id)?.row?.remove();
         records.delete(id);
         fitColumns();
@@ -565,11 +926,12 @@
         const viewportBottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
         for (const [type, group] of Object.entries(groups)) {
             const { top } = group.getBoundingClientRect();
-            const index = Math.max(0, Math.floor((headerBottom - top) / rowHeight));
+            const expanded = expandedIndex(visibleRows[type]);
+            const index = Math.max(0, indexAt(headerBottom - top, expanded));
             const row = visibleRows[type][index];
-            if (row && top + index * rowHeight < viewportBottom) {
+            if (row && top + rowOffset(index, expanded) < viewportBottom) {
                 position.id = row.id;
-                position.offset = top + index * rowHeight - headerBottom;
+                position.offset = top + rowOffset(index, expanded) - headerBottom;
                 break;
             }
         }
@@ -584,7 +946,7 @@
         if (rows?.length) {
             const next = rows.findIndex(row => compareRows(row, anchor) >= 0);
             const index = next < 0 ? rows.length - 1 : next;
-            const rowTop = groups[type].getBoundingClientRect().top + index * rowHeight;
+            const rowTop = groups[type].getBoundingClientRect().top + rowOffset(index, expandedIndex(rows));
             scroll.scrollTop += rowTop - headings.getBoundingClientRect().bottom - (Number(position.offset) || 0);
         } else {
             scroll.scrollTop = visibleRows.CONC.length || visibleRows.RDA.length ? Number(position.top) || 0 : 0;
@@ -624,15 +986,36 @@
         return row;
     }
 
+    function expandedIndex(rows) {
+        return !printing && expandedRevision ? rows.findIndex(record => record.id === expandedRevision.id) : -1;
+    }
+
+    function rowOffset(index, expanded) {
+        return index * rowHeight + (expanded >= 0 && index > expanded ? revisionRows().length * rowHeight : 0);
+    }
+
+    function indexAt(offset, expanded) {
+        if (expanded >= 0 && offset >= (expanded + 1) * rowHeight) {
+            return Math.max(expanded, Math.floor(offset / rowHeight) - revisionRows().length);
+        }
+        return Math.floor(offset / rowHeight);
+    }
+
+    function revisionRows() {
+        return expandedRevision.rows.filter(row => !row.hidden);
+    }
+
     function renderWindow(force) {
         const viewport = scroll.getBoundingClientRect();
         const selectedRow = scroll.querySelector('.ec-cell-selected')?.parentElement;
         const layouts = Object.entries(groups).map(([type, group]) => [type, group, group.getBoundingClientRect().top]);
         for (const [type, group, top] of layouts) {
             const rows = visibleRows[type];
-            const start = printing ? 0 : Math.min(rows.length, Math.max(0, Math.floor((viewport.top - top) / rowHeight) - overscan));
-            const end = printing ? rows.length : Math.max(start, Math.min(rows.length, Math.ceil((viewport.bottom - top) / rowHeight) + overscan));
+            const expanded = expandedIndex(rows);
+            const start = printing ? 0 : Math.min(rows.length, Math.max(0, indexAt(viewport.top - top, expanded) - overscan));
+            const end = printing ? rows.length : Math.max(start, Math.min(rows.length, indexAt(viewport.bottom - top, expanded) + overscan + 1));
             const indices = rows.slice(start, end).map((_, index) => start + index);
+            if (expanded >= 0 && !indices.includes(expanded)) indices.push(expanded);
             for (const pinned of [selectedRow?.dataset.ecEntry, force]) {
                 if (!pinned) continue;
                 const index = rows.findIndex(record => record.id === pinned);
@@ -645,6 +1028,7 @@
                 const gap = index - previous - 1;
                 if (gap > 0) nodes.push(spacer(gap));
                 nodes.push(createRow(rows[index]));
+                if (index === expanded) nodes.push(...revisionRows());
                 previous = index;
             }
             const trailing = rows.length - previous - 1;
@@ -770,5 +1154,16 @@
             exportButton.disabled = printButton.disabled;
         }
     });
-    register.ecWorksheet = { filter, insertRow, removeRow, updateDocuments, columnOptions, adjacentRow, returnLocation };
+    function markScrapped(ids) {
+        for (const id of ids) {
+            const record = records.get(String(id));
+            if (!record) continue;
+            record.scrapped = true;
+            if (record.row) {
+                record.row.dataset.ecScrapped = '1';
+                addRevisionToggle(record);
+            }
+        }
+    }
+    register.ecWorksheet = { filter, insertRow, refreshEntry, removeRow, updateDocuments, columnOptions, adjacentRow, returnLocation, markScrapped };
 })();

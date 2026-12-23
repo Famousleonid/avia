@@ -32,7 +32,8 @@ final class LogCardDestructionCertificate
 
         $rows = [];
         foreach (array_values($componentData) as $index => $item) {
-            if (! is_array($item) || ($item['row_type'] ?? '') === 'manual') {
+            if (! is_array($item) || ($item['row_type'] ?? '') === 'manual'
+                || \App\Services\LogCardChildPositions::missingFromTdr($item)) {
                 continue;
             }
 
@@ -213,6 +214,10 @@ final class LogCardDestructionCertificate
      */
     private static function rowKey(array $item, int $index): string
     {
+        if ($reference = \App\Services\LogCardChildPositions::reference($item)) {
+            return 'position|'.$reference;
+        }
+
         return implode('|', [
             $item['component_id'] ?? 'row',
             trim((string) ($item['part_number'] ?? '')),

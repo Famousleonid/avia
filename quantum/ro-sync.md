@@ -224,6 +224,8 @@ The envelope shows EC register dates in the EC row. A Sent Date alone uses a whi
 
 RO Envelope numbering (15/Dec/2026): count Machining (EC) and Traveler groups as repair operations. Display the exact EC process in its own row without consuming a position in the sequence, including legacy EC processes marked as Traveler members and EC processes without a matching register entry. Preserve a Traveler's place when its first saved member is an unlinked EC. Until the register has a Sent Date, Issue Date, or Not required status, the EC cell is empty. The same matrix is used in Main and WO Status. Local read-only audit found one EC saved as a Traveler member: WO 107556, 55201-101 / SPP010057, process 507 in Traveler 1. The register Issue Date is 30/Mar/2026. The revised matrix retains all nine repair operations in Traveler 1 and displays the EC receipt in its own row.
 
+RIL in RO Envelope (21/Dec/2026): display RIL in its own row without consuming a position in the planned sequence, including RIL stored as a Traveler member. Keep the Traveler position for its repair operations. RIL can still display matched source RO details and existing local date markers. The local snapshot for WO 107892 rendered a visible RIL row with no ordinal alongside five synchronized RO lines.
+
 RO Envelope production CSS incident (11/Dec/2026): after extraction of the EC package for commit `4841bd77`, cPanel File Manager showed `public/css/mains/ro-matrix.css` at `0600`. LiteSpeed returned HTTP 403 for that stylesheet even with a version parameter, while sibling `main.css` at `0644` returned HTTP 200. The modal still loaded the rows and icons, with the unstyled matrix collapsing in both themes. The corrected package has the same four file contents and explicitly stores UNIX regular-file mode `0644`, verified with `tar -tvf`. The user restored `0644` on the public stylesheet in cPanel. Follow-up confirmed HTTP 200 with `Content-Type: text/css` and a byte-for-byte match with the release. The user's W108182 screenshot shows the restored grid, normal modal width, yellow EC arrow and green returned RO buttons. Diagnosis and follow-up were read-only on production.
 
 WO Status Parts / Processes comparison (11/Dec/2026, local read-only W108192): register 1268 is explicitly linked to EC step 8553 for 170-71154-005 / 1128828/003. Its Sent Date is 02/Dec/2026 and Issue Date is empty, so RO Envelope shows the yellow arrow. Both TDR process dates are empty. `WorkorderStatus::processDetails()` loads the EC register for the separate EC panel, while `processRows()` builds Parts / Processes status from the saved TDR dates through `WorkorderCompletionForecast::tdrOperations()`. The EC step displays a dash there. NDT-1 (R9783, TDR process 9099) has a start date of 07/Dec/2026, so it is the current step. `Next` shows `3*` because three pending steps follow NDT-1 and two earlier steps are unfinished. Compare the register link and the process dates when diagnosing discrepancies between these two panels.
@@ -397,6 +399,18 @@ blocked.
 
 Do not deduplicate or release by `RO_NUMBER` alone. One RO can legitimately
 contain several RO_DETAIL source rows mapped to different processes.
+
+Repeated detail process codes (16/Dec/2026, local W108090): STAY, LOWER
+170-70262-003 / 1251580/008 has two standalone `AN` rows, 6156 and 6157.
+The dispatch preview selected only 6156, the first eligible row by saved route
+order. Once the same RO is assigned to 6156, another detail with that RO and
+REF `AN` resolves to 6156 again, including at return. A returned line first
+seen with both rows blank remains unresolved. For shared dispatch and return,
+group both operations into one AVIA Traveler and use its `T<n>` REF on one
+Quantum detail for the part. The sync copies RO, vendor and available dates
+to each member. On the same WO, staged R9745 / `T1` for the axle has five
+saved targets, all with R9745. The Stay Lower check used a read-only resolver
+preview and in-memory models for the assigned-RO case.
 
 ### Meaning of `applied`
 

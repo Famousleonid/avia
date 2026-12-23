@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Component, ManualProcess, Process, ProcessName, Tdr, TdrProcess, TravelerProcessTemplate};
+use App\Models\{Component, EcRegisterEntry, ManualProcess, Process, ProcessName, Tdr, TdrProcess, TravelerProcessTemplate};
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -137,6 +137,7 @@ class TravelerProcessTemplateTest extends TestCase
     public function test_template_merges_adjacent_machining_into_existing_row_and_preserves_traveler_boundary(): void
     {
         $f = $this->fixture();
+        $f['tdr']->forceFill(['standalone_ec_workflow' => false])->save();
         $at = ProcessName::firstOrCreate(['name' => 'Machining (AT)'], ['process_sheet_name' => 'MACHINING', 'form_number' => 'QA']);
         $ec = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'MACHINING', 'form_number' => 'QA']);
         $f['process']->update(['process_names_id' => $ec->id]);
@@ -162,6 +163,7 @@ class TravelerProcessTemplateTest extends TestCase
     {
         foreach (['AT', 'EC'] as $kind) {
             $f = $this->fixture();
+            $f['tdr']->forceFill(['standalone_ec_workflow' => false])->save();
             $name = ProcessName::firstOrCreate(['name' => "Machining ($kind)"], ['process_sheet_name' => 'MACHINING']);
             $f['process']->update(['process_names_id' => $name->id]);
             $template = $this->createTemplate($f);
@@ -180,6 +182,7 @@ class TravelerProcessTemplateTest extends TestCase
     public function test_interleaved_template_preview_and_apply_merge_the_same_visible_traveler_run(): void
     {
         $f = $this->fixture();
+        $f['tdr']->forceFill(['standalone_ec_workflow' => false])->save();
         $specs = [];
         foreach (['AT', 'EC'] as $kind) {
             $name = ProcessName::firstOrCreate(['name' => "Machining ($kind)"], ['process_sheet_name' => 'MACHINING']);
@@ -547,6 +550,7 @@ class TravelerProcessTemplateTest extends TestCase
     public function test_machining_ec_keeps_existing_companion_untouched_and_creates_its_own(): void
     {
         $f = $this->fixture();
+        $f['tdr']->forceFill(['standalone_ec_workflow' => false])->save();
         $machining = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'Machining']);
         $ec = ProcessName::firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC']);
         $f['process']->update(['process_names_id' => $machining->id]);
@@ -564,6 +568,61 @@ class TravelerProcessTemplateTest extends TestCase
         $companion = TdrProcess::where('tdrs_id', $f['tdr']->id)->where('id', '!=', $existing->id)->where('process_names_id', $ec->id)->sole();
         $this->assertNull($companion->repair_order);
         $this->assertSame([$f['process']->id], $companion->processes);
+    }
+
+    public function test_legacy_machining_template_creates_only_machining_on_a_new_route(): void
+    {
+        $f = $this->fixture();
+        $legacy = ProcessName::firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'MACHINING']);
+        $f['process']->update(['process_names_id' => $legacy->id]);
+        $f['payload']['steps'] = [$f['payload']['steps'][0]];
+        $template = $this->createTemplate($f);
+
+        $this->postJson(route('tdr.traveler-template.apply', $f['tdr']), ['template_id' => $template['id'], 'revision' => 1])
+            ->assertOk()->assertJsonCount(1, 'process_ids');
+        $process = $f['tdr']->tdrProcesses()->sole();
+        $this->assertTrue($process->processName->hasIdentity('Machining'));
+        $this->assertFalse((bool) $process->ec);
+        $this->assertSame([$f['process']->id], $process->processes);
+        $this->assertDatabaseMissing('ec_register_entries', ['workorder_id' => $f['tdr']->workorder_id]);
+    }
+
+    public function test_explicit_ec_template_rows_create_independent_form_120_drafts_on_a_new_route(): void
+    {
+        $f = $this->fixture();
+        $ec = ProcessName::whereIdentityName('EC')->first()
+            ?? ProcessName::create(['name' => 'EC', 'process_sheet_name' => 'EC']);
+        $step = $f['payload']['steps'][0];
+        $f['payload']['steps'] = [];
+        foreach (['First repair concession', 'Second repair concession'] as $description) {
+            $specification = Process::create(['process_names_id' => $ec->id, 'process' => $description]);
+            ManualProcess::create(['manual_id' => $f['manual']->id, 'processes_id' => $specification->id]);
+            $f['payload']['steps'][] = $step;
+            $f['payload']['steps'][] = ['process_id' => $specification->id, 'description' => '', 'traveler_group' => null];
+        }
+        $template = $this->createTemplate($f);
+        $url = route('tdr.traveler-template.apply', $f['tdr']);
+        $payload = ['template_id' => $template['id'], 'revision' => 1];
+
+        $this->postJson($url, $payload)->assertOk()->assertJsonCount(4, 'process_ids');
+        $ecProcesses = $f['tdr']->tdrProcesses()->where('process_names_id', $ec->id)->orderBy('sort_order')->get();
+        $drafts = EcRegisterEntry::whereBelongsTo($f['wo'])->orderBy('form_line')->get();
+        $this->assertCount(2, $ecProcesses);
+        $this->assertTrue($ecProcesses->every(fn ($process) => $process->standalone_ec_only));
+        $this->assertSame($ecProcesses->modelKeys(), $drafts->pluck('tdr_process_id')->all());
+        $this->assertCount(2, $drafts->pluck('form_line')->unique());
+        foreach ($drafts as $draft) {
+            $this->assertSame('CONC', $draft->type);
+            $this->assertSame('draft', $draft->status);
+            $this->assertSame('W '.$f['wo']->number, $draft->workorder_number);
+            $this->assertSame($f['part']->part_number, $draft->affected_part_number);
+            $this->assertSame($f['wo']->unit->part_number, $draft->assembly_part_number);
+            $this->assertSame($f['user']->id, $draft->events()->sole()->user_id);
+        }
+
+        $this->postJson($url, $payload)->assertConflict();
+        $this->assertSame(2, EcRegisterEntry::whereBelongsTo($f['wo'])->count());
+        $this->assertSame(4, $f['tdr']->tdrProcesses()->count());
     }
 
     public function test_long_template_description_is_applied_without_truncation(): void

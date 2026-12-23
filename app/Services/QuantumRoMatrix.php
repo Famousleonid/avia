@@ -75,6 +75,8 @@ class QuantumRoMatrix
             $completion[$key][] = ! empty($line->returned_date);
         }
         $isEc = static fn (TdrProcess $process) => ProcessName::isExactEcName($process->processName->identityName());
+        $isRil = static fn (TdrProcess $process) => ProcessName::normalizedNameKey($process->processName->identityName()) === 'ril';
+        $concessionSlots = [];
         foreach ($tdrs as $tdr) {
             $part = $tdr->component;
             if (! $part) continue;
@@ -90,9 +92,9 @@ class QuantumRoMatrix
                 $processKey = 'process:'.$step->id;
                 $groupKey = $step->in_traveler && ! $ecByProcess->has($step->id)
                     ? 'traveler:'.(int) ($step->traveler_group ?: 1) : $processKey;
-                // Preserve the Traveler's place when an unlinked EC is its first member.
+                // Preserve the Traveler's place when a separately displayed approval is its first member.
                 $groups[$groupKey] ??= [];
-                $displayKey = $isEc($step) ? $processKey : $groupKey;
+                $displayKey = $isEc($step) || $isRil($step) ? $processKey : $groupKey;
                 $groups[$displayKey][] = $step;
             }
             $key = json_encode([$normalize($part->part_number), $normalize($tdr->serial_number)]);
@@ -103,12 +105,13 @@ class QuantumRoMatrix
                 $group = collect($members);
                 $leader = $group->first();
                 $isApproval = $isEc($leader);
+                $isRilRow = $isRil($leader);
                 $process = $leader->processName;
                 $ref = $normalize($process->code);
                 $order = $processes->search(fn ($p) => $p->id === $process->id);
                 $rowKey = 'process:'.$process->id;
                 $label = $process->name;
-                if ($leader->in_traveler && ! $isApproval) {
+                if ($leader->in_traveler && ! $isApproval && ! $isRilRow) {
                     $groupNumber = (int) ($leader->traveler_group ?: 1);
                     $ref = 'T'.$groupNumber;
                     $rowKey = $groupNumber === 1 && isset($rows['T']) ? 'T' : $ref;
@@ -120,15 +123,25 @@ class QuantumRoMatrix
                 if ($isApproval) {
                     $ec = $ecByProcess->get($leader->id);
                     $waived = $notRequired->has($leader->id);
-                    $completion[$key][] = $ec ? $waived || $ec->issue_date !== null : ! empty($leader->date_finish);
+                    $revisions = $ec?->relationLoaded('revisions') ? $ec->revisions : collect();
+                    $waiting = $revisions->contains(fn ($revision) => $revision->sent_on && !$revision->received_on);
+                    $received = $ec && ($ec->received_on !== null || $ec->issue_date !== null);
+                    $completion[$key][] = $ec ? !$waiting && ($waived || $received) : ! empty($leader->date_finish);
+                    $slot = ($concessionSlots[$key][$rowKey] ?? 0) + 1;
+                    $concessionSlots[$key][$rowKey] = $slot;
+                    if ($slot > 1) {
+                        $rowKey .= ':concession:'.$slot;
+                        $label .= ' '.$slot;
+                    }
                     $rows[$rowKey] ??= ['label' => $label, 'ref' => $ref, 'order' => $order === false ? 10000 : $order, 'cells' => []];
-                    if ($ec && ($waived || $ec->sent_on || $ec->issue_date)) {
-                        $rows[$rowKey]['ec'][$key][] = ['entry' => $ec, 'notRequired' => $waived, 'process' => 'EC'];
+                    if ($ec && ($waived || $ec->sent_on || $received || $revisions->isNotEmpty())) {
+                        $rows[$rowKey]['ec'][$key][] = ['entry' => $ec, 'notRequired' => $waived, 'process' => 'EC',
+                            'revisions' => $revisions];
                     }
                     continue;
                 }
 
-                $position++;
+                if (! $isRilRow) $position++;
                 $finished = $group->every(fn ($p) => ! empty($p->date_finish));
                 $completion[$key][] = $finished;
                 $pending = ! $finished && ! $group->contains(fn ($p) => ! empty($p->date_start) || trim((string) $p->repair_order) !== '');
@@ -145,9 +158,9 @@ class QuantumRoMatrix
                     $rows[$rowKey] ??= ['label' => $label, 'ref' => $ref, 'order' => $order === false ? 10000 : $order, 'cells' => []];
                     $rows[$rowKey]['ec'][$key][] = ['entry' => $entry, 'notRequired' => true, 'process' => 'Machining (EC)'];
                 }
-                if (! $pending && $internal->isEmpty()) continue;
+                if (! $isRilRow && ! $pending && $internal->isEmpty()) continue;
                 $rows[$rowKey] ??= ['label' => $label, 'ref' => $ref, 'order' => $order === false ? 10000 : $order, 'cells' => []];
-                if ($pending) $rows[$rowKey]['pending'][$key][] = $position;
+                if (! $isRilRow && $pending) $rows[$rowKey]['pending'][$key][] = $position;
                 foreach ($internal as $local) {
                     $rows[$rowKey]['internal'][$key][] = [
                         'process' => $local->processName->name,

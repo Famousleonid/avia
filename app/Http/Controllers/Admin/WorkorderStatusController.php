@@ -141,7 +141,10 @@ class WorkorderStatusController extends Controller
         $page = $json ? (int) ($filters['page'] ?? 1) : 1;
         $processProgress = null;
         if ($sort === 'remaining') {
-            $processProgress = $status->processProgress((clone $query)->get(['id', 'scope_type']))
+            $processProgress = $status->processProgress((clone $query)->get([
+                'id', 'scope_type', 'unit_id', 'instruction_id', 'is_draft', 'std_workflow_version',
+                'scope_part_group_option_id', 'modified_scope_part_group_option_id', 'not_used_manual_ids',
+            ]))
                 ->filter(fn ($progress) => $progress['has_processes']);
             $query->whereIntegerInRaw('workorders.id', $processProgress->keys()->all());
             $nonzero = $processProgress->map(fn ($progress) => $progress['total_remaining'])->filter();

@@ -21,15 +21,18 @@ final class EcMachiningRegister
                 return;
             }
 
-            $tdrs = $workorder->tdrs()->whereHas('tdrProcesses.processName',
+            $tdrs = $workorder->tdrs()->where('standalone_ec_workflow', false)->whereHas('tdrProcesses.processName',
                 fn ($query) => $query->whereIdentityName('Machining (EC)'))
                 ->with(['component', 'orderComponent'])->orderBy('id')->limit(2)->get();
 
-            $entries = EcRegisterEntry::query()->visible()->whereBelongsTo($workorder)->where('type', 'CONC');
+            $entries = EcRegisterEntry::query()->visible()->forActiveRoutes()->whereBelongsTo($workorder)->where('type', 'CONC');
             $managed = (clone $entries)->managedByMachining();
 
             if ($tdrs->isEmpty()) {
                 foreach ($managed->lockForUpdate()->get() as $entry) {
+                    if ($entry->revisions()->exists()) {
+                        continue;
+                    }
                     $entry->recordEvent('Deleted', ['source' => EcRegisterEntry::MACHINING_SOURCE, 'workorder_id' => $workorderId,
                         'form_line' => $entry->form_line], $actor, 'Machining (EC)');
                     $entry->version++;
@@ -39,7 +42,8 @@ final class EcMachiningRegister
                 return;
             }
 
-            if (!$allowCreation || $entries->exists()) {
+            if (!$allowCreation || $entries->whereDoesntHave('events', fn ($events) => $events
+                ->where('action', 'Created')->where('details->source', EcRegisterEntry::STANDALONE_SOURCE))->exists()) {
                 return;
             }
 
@@ -60,10 +64,12 @@ final class EcMachiningRegister
                 return;
             }
 
-            $fields = EcWorkorderFields::forWorkorder($workorder, $tdrs->count() === 1 ? $tdrs->first() : null);
+            $tdr = $tdrs->count() === 1 ? $tdrs->first() : null;
+            $fields = EcWorkorderFields::forWorkorder($workorder, $tdr);
             $fields['description'] ??= '';
             $entry = EcRegisterEntry::query()->create($fields + [
                 'workorder_id' => $workorderId, 'workorder_number' => 'W '.$workorder->number,
+                'affected_serial_number' => EcRegisterEntry::knownSerial($tdr?->serial_number),
                 'form_line' => EcRegisterEntry::nextFormLine('CONC'), 'type' => 'CONC',
                 'status' => 'draft', 'version' => 1,
             ]);
@@ -80,8 +86,9 @@ final class EcMachiningRegister
         $machining = ProcessName::query()->whereKey($names)
             ->whereIdentityName('Machining (EC)')->pluck('id');
         $actor = auth()->user();
-        $oldOrder = $machining->contains($oldName) ? Tdr::whereKey($oldTdr)->value('workorder_id') : null;
-        $newOrder = $machining->contains($newName) ? Tdr::whereKey($newTdr)->value('workorder_id') : null;
+        $legacyTdrs = Tdr::query()->where('standalone_ec_workflow', false);
+        $oldOrder = $machining->contains($oldName) ? (clone $legacyTdrs)->whereKey($oldTdr)->value('workorder_id') : null;
+        $newOrder = $machining->contains($newName) ? (clone $legacyTdrs)->whereKey($newTdr)->value('workorder_id') : null;
         if ($oldOrder && $oldOrder !== $newOrder) {
             $this->afterCommit($process, $oldOrder, false, $actor);
         }

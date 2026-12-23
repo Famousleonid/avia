@@ -1,9 +1,10 @@
 (() => {
-    async function attachPdf(url, token, file, direction, workorderId, approval) {
+    async function attachPdf(url, token, file, direction, workorderId, approval, libraryId) {
         const data = new FormData();
         data.append('_token', token);
         data.append('direction', direction);
-        data.append('pdf', file);
+        if (libraryId) data.append('library_pdf_id', libraryId);
+        else data.append('pdf', file);
         if (workorderId) data.append('workorder_id', workorderId);
         if (approval) {
             data.append('approval_number', approval.number);
@@ -29,11 +30,14 @@
         const dialogError = dialog.querySelector('[data-ec-pdf-error]');
         const categoryHelp = dialog.querySelector('#ec-pdf-category-help');
         const approvalInput = dialog.querySelector('[data-ec-pdf-approval]');
+        const approvalSection = dialog.querySelector('[data-ec-pdf-approval-section]');
         const fileName = dialog.querySelector('[data-ec-pdf-file-name]');
         const categories = Array.from(dialog.querySelectorAll('[data-ec-pdf-direction]'));
         const containsFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files');
         const linkedWorkorder = cell => cell?.dataset.ecUploadUrl && !cell.classList.contains('ec-cell-editing')
             && cell.dataset.ecValue === cell.dataset.ecSavedValue;
+        const revisionCell = cell => cell?.hasAttribute('data-ec-revision-pdf');
+        const canAttach = cell => revisionCell(cell) || linkedWorkorder(cell);
         let attachmentCell;
         let stagedFiles = [];
         let highlighted;
@@ -48,11 +52,29 @@
             highlighted?.classList.add('ec-wo-drop-active');
         }
 
+        function attachmentTarget(target) {
+            return target.closest('[data-ec-revision-pdf], [data-ec-upload-url]')
+                ?? target.closest('[data-ec-attachments]')?.parentElement.querySelector('[data-ec-upload-url]');
+        }
+
+        register.addEventListener('click', event => {
+            const button = event.target.closest('[data-ec-pdf-add]');
+            if (button) openAttachments(attachmentTarget(button));
+        });
+        register.addEventListener('dblclick', event => {
+            if (!event.target.closest('[data-ec-attachments], [data-ec-revision-pdf]') ||
+                event.target.closest('a, button, input, select, label')) return;
+            event.preventDefault();
+            openAttachments(attachmentTarget(event.target));
+        });
+
         register.addEventListener('dragover', event => {
             if (!containsFiles(event)) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
-            const target = dialog.open ? event.target.closest('[data-ec-pdf-drop]') : event.target.closest('[data-ec-upload-url]');
+            const target = dialog.open ? event.target.closest('[data-ec-pdf-drop]')
+                : (canAttach(attachmentTarget(event.target))
+                    ? event.target.closest('[data-ec-attachments], [data-ec-revision-pdf], [data-ec-upload-url]') : null);
             highlight(pending ? null : target);
         });
         register.addEventListener('dragleave', event => {
@@ -63,7 +85,7 @@
             event.preventDefault();
             highlight(null);
             if (dialog.open && !dropArea.contains(event.target)) return;
-            const cell = dialog.open ? attachmentCell : event.target.closest('[data-ec-upload-url]');
+            const cell = dialog.open ? attachmentCell : attachmentTarget(event.target);
             stageFiles(cell, Array.from(event.dataTransfer.files));
         });
         close.addEventListener('click', () => dialog.close());
@@ -89,13 +111,22 @@
         }, row => openAttachments(row.querySelector('[data-ec-upload-url]')));
 
         function openAttachments(cell) {
+            if (pending || dialog.open) return;
+            if (!canAttach(cell)) {
+                uploadError('Link a saved Work Order before attaching a PDF.', 'warning');
+                return;
+            }
             attachmentCell = cell;
             const row = cell.parentElement;
+            const revision = revisionCell(cell);
             rowVersion = row.dataset.ecVersion;
-            savedApproval = concessionNumber(row.querySelector('[data-ec-field="approval_number"]').dataset.ecValue);
+            savedApproval = revision ? '' : concessionNumber(row.querySelector('[data-ec-field="approval_number"]').dataset.ecValue);
+            approvalSection.hidden = revision;
             approvalInput.value = savedApproval;
             approvalInput.removeAttribute('aria-invalid');
-            dialog.querySelector('[data-ec-pdf-workorder]').textContent = `W ${cell.dataset.ecUploadNumber}`;
+            const line = revision ? '' : row.querySelector('[data-ec-field="form_line"]').dataset.ecValue;
+            dialog.querySelector('[data-ec-pdf-workorder]').textContent = revision ? cell.dataset.ecRevisionPdf
+                : `W ${cell.dataset.ecUploadNumber}${line ? ` · Sec ${line}` : ''}`;
             dialog.removeAttribute('data-ec-pdf-positioned');
             dialog.style.removeProperty('left');
             dialog.style.removeProperty('top');
@@ -127,8 +158,12 @@
         function syncControls() {
             close.disabled = browse.disabled = pending;
             approvalInput.readOnly = pending || Boolean(savedApproval);
-            categoryHelp.textContent = pending ? 'Uploading PDFs…' : stagedFiles.length
-                ? 'Choose Send or Received to upload.' : 'Add a PDF, then choose a category to upload it.';
+            if (revisionCell(attachmentCell)) {
+                categoryHelp.textContent = 'Choose a document type, then save the revision to upload its PDFs.';
+            } else {
+                categoryHelp.textContent = pending ? 'Uploading PDFs…' : stagedFiles.length
+                    ? 'Choose a document type to upload.' : 'Add a PDF, then choose its document type.';
+            }
             for (const category of categories) category.disabled = pending || !stagedFiles.length;
         }
 
@@ -143,8 +178,8 @@
 
         function stageFiles(cell, files) {
             if (pending) return;
-            if (!linkedWorkorder(cell)) {
-                uploadError('Drop the PDF on a saved WO No. linked to a Work Order.', 'warning');
+            if (!canAttach(cell)) {
+                uploadError('Drop PDFs on a revision PDF cell or a row linked to a saved Work Order.', 'warning');
                 return;
             }
             if (!files.length || files.some(file => file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name))) {
@@ -159,6 +194,25 @@
         async function uploadFiles(direction) {
             if (pending || !dialog.open || !stagedFiles.length) return;
             const cell = attachmentCell;
+            if (revisionCell(cell)) {
+                const input = cell.querySelector(`input[name="${direction}[]"]`);
+                if (!input?.isConnected) {
+                    uploadError('The revision row changed. Reopen it before adding PDFs.');
+                    return;
+                }
+                const files = [...input.files, ...stagedFiles];
+                if (files.length > 10) {
+                    uploadError('Choose up to 10 PDFs per category for a revision.');
+                    return;
+                }
+                const selection = new DataTransfer();
+                files.forEach(file => selection.items.add(file));
+                input.files = selection.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                dialog.close();
+                status.textContent = 'PDFs selected. Save the revision to upload them.';
+                return;
+            }
             if (!linkedWorkorder(cell)) {
                 uploadError('A saved Work Order is required to attach a PDF.', 'warning');
                 return;
@@ -241,26 +295,162 @@
         window.addEventListener('resize', keepInView);
     }
 
+    function bindCardWindow(register) {
+        const dialog = document.querySelector('[data-ec-card-modal]');
+        if (!dialog || !window.bootstrap?.Modal) return () => false;
+
+        const frame = dialog.querySelector('[data-ec-card-window-frame]');
+        const title = dialog.querySelector('.modal-title');
+        const status = register.querySelector('[data-ec-sheet-status]');
+        const modal = new window.bootstrap.Modal(dialog);
+        const wideScreen = window.matchMedia('(min-width: 1280px)');
+        let openCard;
+        let confirming = false;
+        let discardConfirmed = false;
+
+        dialog.addEventListener('hide.bs.modal', async event => {
+            if (!openCard || discardConfirmed) return;
+            let state;
+            try { state = frame.contentWindow.ecCardState; } catch { /* An expired session may redirect the frame. */ }
+            if (state?.closePreview()) {
+                event.preventDefault();
+                return;
+            }
+            if (!state?.busy && !state?.dirty && !confirming) return;
+            event.preventDefault();
+            if (state?.busy || confirming) return;
+            if (typeof window.confirmDialog !== 'function') {
+                window.showNotification?.('Unable to confirm closing. Save the record before leaving.', 'error');
+                return;
+            }
+
+            confirming = true;
+            try {
+                if (await window.confirmDialog({
+                    title: 'Close EC record?',
+                    message: 'Your unsaved changes will be discarded.',
+                    okText: 'Discard changes',
+                    cancelText: 'Keep editing',
+                })) {
+                    discardConfirmed = true;
+                    modal.hide();
+                }
+            } finally {
+                confirming = false;
+            }
+        });
+
+        window.addEventListener('message', event => {
+            if (!openCard || event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
+            if (event.data === 'ec-card-close') modal.hide();
+            if (event.data === 'ec-card-updated') {
+                const current = openCard;
+                current.refresh = current.refresh.then(async () => {
+                    try {
+                        await register.ecWorksheet.refreshEntry(current.id);
+                        status.textContent = 'EC record updated.';
+                    } catch {
+                        status.textContent = 'The record was saved. Reload the worksheet to see the latest row.';
+                    }
+                });
+            }
+        });
+
+        dialog.addEventListener('hidden.bs.modal', async () => {
+            const closed = openCard;
+            openCard = null;
+            discardConfirmed = false;
+            frame.removeAttribute('src');
+            await closed?.refresh;
+            if (!closed || openCard) return;
+            const row = register.querySelector(`[data-ec-entry="${CSS.escape(closed.id)}"]`);
+            const table = register.querySelector('.ec-table-scroll');
+            const revision = closed.revisionId && table.querySelector(`[data-ec-revision-id="${CSS.escape(closed.revisionId)}"]`);
+            (revision || row?.querySelector(`[data-ec-field="${CSS.escape(closed.field)}"]`) || table).focus({ preventScroll: true });
+        });
+
+        return (url, row, field, revision) => {
+            if (!wideScreen.matches) return false;
+            const workorder = row.querySelector('[data-ec-field="workorder_number"]').dataset.ecValue;
+            const sec = row.querySelector('[data-ec-field="form_line"]').dataset.ecValue;
+            title.textContent = [workorder ? `WO ${workorder.replace(/^WO?\s*/i, '')}` : '', sec ? `Sec ${sec}` : '',
+                revision ? `Rev. ${revision.dataset.ecRevisionNumber}` : '']
+                .filter(Boolean).join(' · ') || 'EC record';
+            openCard = { id: row.dataset.ecEntry, field, revisionId: revision?.dataset.ecRevisionId, refresh: Promise.resolve() };
+            url.searchParams.set('card_window', '1');
+            frame.src = url.href;
+            modal.show();
+            return true;
+        };
+    }
+
     function bindRowMenu(register, canAttach, openAttachments) {
         const table = register.querySelector('.ec-table-scroll');
         const menu = register.querySelector('[data-ec-row-menu]');
         const openForm = menu.querySelector('[data-ec-row-action="open"]');
         const addFile = menu.querySelector('[data-ec-row-action="file"]');
-        let cell;
+        const originalActions = menu.querySelectorAll('[data-ec-original-action]');
+        const showCard = bindCardWindow(register);
+        let menuTarget;
         let openTop;
         let openLeft;
+        let openingCard = false;
+
+        function originalRow(target) {
+            const entry = target?.dataset.ecRevisionEntry;
+            return entry ? table.querySelector(`[data-ec-entry="${CSS.escape(entry)}"]`) : target?.closest('[data-ec-entry]');
+        }
+
+        function contextTarget(element) {
+            const revision = element.closest('[data-ec-revision-id]');
+            if (revision) return element.closest('a[data-ec-document-id], [data-ec-pdf-group]') ? null : revision;
+            if (element.closest('input, textarea, select, [contenteditable]')) return null;
+            return element.closest('[data-ec-field]');
+        }
+
+        async function openRecord(target) {
+            if (openingCard) return;
+            const row = originalRow(target);
+            if (!row) return;
+            const id = row.dataset.ecEntry;
+            const revision = target.matches('[data-ec-revision-id]') ? target : null;
+            const worksheet = register.ecWorksheet.returnLocation(row);
+            openingCard = true;
+            try {
+                if (!(await register.ecInline.finishForFilter())) return;
+                const url = new URL(register.dataset.ecRowEdit.replace('__entry__', id));
+                if (revision) url.searchParams.set('revision', revision.dataset.ecRevisionId);
+                url.searchParams.set('worksheet_query', worksheet.search.slice(1));
+                register.ecInline.selectRow(id);
+                if (showCard(url, row, target.dataset.ecField ?? 'form_line', revision)) return;
+                if (revision && table.querySelector('[data-ec-revision-dirty]') && !(await window.confirmDialog?.({
+                    title: 'Open EC form?',
+                    message: 'Unsaved revision changes in the worksheet will be discarded.',
+                    okText: 'Open Form',
+                    cancelText: 'Keep editing',
+                }))) return;
+                window.history.replaceState(window.history.state, '', worksheet);
+                window.location.assign(url);
+            } finally {
+                openingCard = false;
+            }
+        }
 
         function closeMenu(restoreFocus = false) {
             if (menu.hidden) return;
             menu.hidden = true;
-            if (restoreFocus && cell?.isConnected) cell.focus({ preventScroll: true });
-            cell = null;
+            if (restoreFocus && menuTarget?.isConnected) menuTarget.focus({ preventScroll: true });
+            menuTarget = null;
         }
 
         function openMenu(target, x, y) {
-            const row = target?.closest('[data-ec-entry]');
-            if (!row) return;
-            cell = target;
+            const row = originalRow(target);
+            if (!row) return false;
+            menuTarget = target;
+            const revision = target.hasAttribute('data-ec-revision-id');
+            for (const action of originalActions) {
+                action.hidden = revision || (row.dataset.ecOrderNew === '1' && action.dataset.ecRowAction === 'delete');
+            }
             openTop = table.scrollTop;
             openLeft = table.scrollLeft;
             addFile.disabled = !canAttach(row);
@@ -269,21 +459,31 @@
             menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
             menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
             openForm.focus({ preventScroll: true });
+            return true;
         }
 
-        table.addEventListener('contextmenu', event => {
-            if (event.target.closest('input, textarea, select, [contenteditable]')) return;
-            const target = event.target.closest('[data-ec-field]');
-            if (!target?.closest('[data-ec-entry]')) return;
+        table.addEventListener('dblclick', event => {
+            const target = event.target.closest('[data-ec-open-card]')?.closest('[data-ec-field]');
+            if (!target) return;
             event.preventDefault();
-            openMenu(target, event.clientX, event.clientY);
+            closeMenu();
+            openRecord(target);
+        });
+        table.addEventListener('contextmenu', event => {
+            if (openMenu(contextTarget(event.target), event.clientX, event.clientY)) event.preventDefault();
         });
         table.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && !event.repeat && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+                && event.target.matches('[data-ec-field="form_line"]') && event.target.querySelector('[data-ec-open-card]')) {
+                event.preventDefault();
+                openRecord(event.target);
+                return;
+            }
             if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-            if (!event.target.matches('[data-ec-entry] [data-ec-field]')) return;
-            event.preventDefault();
             const { left, bottom } = event.target.getBoundingClientRect();
-            openMenu(event.target, left, bottom);
+            const target = contextTarget(event.target);
+            if (target !== event.target && !target?.hasAttribute('data-ec-revision-id')) return;
+            if (openMenu(target, left, bottom)) event.preventDefault();
         });
         menu.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
@@ -292,37 +492,29 @@
                 closeMenu(true);
             } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
-                const items = Array.from(menu.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+                const items = Array.from(menu.querySelectorAll('[role="menuitem"]:not([hidden], :disabled)'));
                 const index = items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
                 items[(index + items.length) % items.length].focus();
             } else if (event.key === 'Tab') {
                 closeMenu(true);
             }
         });
-        menu.addEventListener('click', async event => {
+        menu.addEventListener('click', event => {
             const action = event.target.closest('[data-ec-row-action]')?.dataset.ecRowAction;
-            if (!action || !cell) return;
-            const rowId = CSS.escape(cell.parentElement.dataset.ecEntry);
-            const field = CSS.escape(cell.dataset.ecField);
-            const target = cell.isConnected ? cell : table.querySelector(`[data-ec-entry="${rowId}"] [data-ec-field="${field}"]`);
-            if (!target) {
-                closeMenu();
-                return;
+            if (!action || !menuTarget) return;
+            const revision = menuTarget.hasAttribute('data-ec-revision-id');
+            let target = menuTarget;
+            if (!target.isConnected && !revision) {
+                const rowId = CSS.escape(target.parentElement.dataset.ecEntry);
+                const field = CSS.escape(target.dataset.ecField);
+                target = table.querySelector(`[data-ec-entry="${rowId}"] [data-ec-field="${field}"]`);
             }
-            const row = target.parentElement;
             closeMenu(true);
-            if (action === 'open') {
-                const worksheet = register.ecWorksheet.returnLocation(row);
-                if (!(await register.ecInline.finishForFilter())) return;
-                const url = new URL(register.dataset.ecRowEdit.replace('__entry__', row.dataset.ecEntry));
-                url.searchParams.set('worksheet_query', worksheet.search.slice(1));
-                register.ecInline.selectRow(row.dataset.ecEntry);
-                window.history.replaceState(window.history.state, '', worksheet);
-                window.location.assign(url);
-                return;
-            }
+            if (!target?.isConnected) return;
+            if (action === 'open') openRecord(target);
+            if (revision) return;
             if (action === 'delete') register.ecInline.deleteRow(target);
-            if (action === 'file' && canAttach(row)) openAttachments(row);
+            if (action === 'file' && canAttach(target.parentElement)) openAttachments(target.parentElement);
         });
         document.addEventListener('pointerdown', event => {
             if (!menu.contains(event.target)) closeMenu();
@@ -333,8 +525,55 @@
         window.addEventListener('resize', () => closeMenu());
     }
 
+    function bindPdfPreview(container) {
+        const preview = container.querySelector('[data-ec-card-pdf-preview]');
+        if (!preview) return;
+
+        const frame = preview.querySelector('[data-ec-card-pdf-frame]');
+        const download = preview.querySelector('[data-ec-card-pdf-download]');
+        const title = preview.querySelector('h2');
+        let backdropDown = false;
+
+        function onBackdrop(event) {
+            if (event.target !== preview) return false;
+            const { left, right, top, bottom } = preview.getBoundingClientRect();
+            return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+        }
+
+        container.addEventListener('click', event => {
+            const link = event.target.closest('[data-ec-card-pdf]');
+            if (event.defaultPrevented || !link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            title.textContent = link.dataset.ecPdfName || link.textContent.trim();
+            download.href = link.dataset.ecCardPdf;
+            frame.src = link.href;
+            preview.showModal();
+        });
+        preview.querySelector('[data-ec-card-pdf-close]').addEventListener('click', () => preview.close());
+        preview.addEventListener('pointerdown', event => { backdropDown = onBackdrop(event); });
+        preview.addEventListener('click', event => {
+            if (backdropDown && onBackdrop(event)) preview.close();
+            backdropDown = false;
+        });
+        preview.addEventListener('close', () => {
+            if (preview.open) return;
+            frame.removeAttribute('src');
+            download.removeAttribute('href');
+            backdropDown = false;
+        });
+        preview.querySelector('[data-ec-card-pdf-print]').addEventListener('click', () => {
+            try {
+                frame.contentWindow.focus();
+                frame.contentWindow.print();
+            } catch {
+                window.showNotification?.('Use the PDF viewer print button.', 'warning');
+            }
+        });
+    }
+
     const register = document.querySelector('[data-ec-register-url]');
     if (register) {
+        bindPdfPreview(register);
         bindWorksheetUploads(register);
         return;
     }
@@ -342,16 +581,165 @@
     if (!editor) return;
 
     const form = editor.querySelector('#ec-editor-form');
-    let edited = false;
-    form.addEventListener('input', () => { edited = true; });
-    form.addEventListener('submit', () => { edited = false; });
-    document.querySelector('.page-layout').addEventListener('click', async event => {
+    const fee = form.elements.namedItem('ec_fee');
+    const totalFee = editor.querySelector('#ec-total-fee');
+    if (fee && totalFee) {
+        const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+        const other = totalFee.dataset.otherCents;
+        const previewFee = () => {
+            if (!fee.validity.valid || (!fee.value && !other)) {
+                totalFee.textContent = '—';
+                return;
+            }
+            const cents = Math.round(Number(fee.value) * 100) + Number(other);
+            totalFee.textContent = usd.format(cents / 100);
+        };
+        fee.addEventListener('input', previewFee);
+        previewFee();
+    }
+    const embedded = editor.hasAttribute('data-ec-card-window') && window.parent !== window;
+    let edited = Boolean(embedded && editor.querySelector('[data-ec-card-invalid]'));
+    let pending = false;
+    let submitting = false;
+    editor.addEventListener('click', event => {
+        if (!event.target.closest('[data-ec-scrap-open]')) return;
+        if (edited || pending || submitting) {
+            window.showNotification?.('Save your changes before scrapping this part.', 'warning');
+            if (!window.showNotification) editor.querySelector('[data-ec-navigation-error]').hidden = false;
+            return;
+        }
+        window.openEcScrap(JSON.parse(event.target.closest('[data-ec-scrap-open]').dataset.ecScrapOpen));
+    });
+    function notifyUpdated() {
+        if (embedded) window.parent.postMessage('ec-card-updated', window.location.origin);
+    }
+    if (embedded) {
+        const activeRevision = editor.querySelector('.ec-card-revisions [aria-current="page"]');
+        if (activeRevision) {
+            const revisionMenu = activeRevision.parentElement;
+            const hiddenHeight = activeRevision.getBoundingClientRect().bottom - revisionMenu.getBoundingClientRect().bottom;
+            if (hiddenHeight > 0 && revisionMenu.scrollHeight > revisionMenu.clientHeight) revisionMenu.scrollTop += hiddenHeight;
+        }
+        window.ecCardState = {
+            get dirty() { return edited; },
+            get busy() { return pending || submitting || Boolean(document.querySelector('.modal.show')); },
+            closePreview() {
+                const preview = editor.querySelector('dialog[open]');
+                if (preview?.querySelector('[data-cancel]:disabled')) return true;
+                preview?.close();
+                return Boolean(preview);
+            },
+        };
+        if (editor.querySelector('[data-ec-card-saved]')) notifyUpdated();
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || editor.querySelector('dialog[open]')
+                || document.querySelector('.modal.show')) return;
+            window.parent.postMessage('ec-card-close', window.location.origin);
+        });
+    }
+
+    editor.addEventListener('input', event => { if (event.target.form === form) edited = true; });
+    form.addEventListener('submit', event => {
+        if (pending || submitting) event.preventDefault();
+        else if (embedded) submitting = true;
+        else edited = false;
+    });
+    window.addEventListener('pageshow', event => { if (event.persisted) submitting = false; });
+
+    const approval = form.querySelector('[data-ec-card-approval]');
+    if (approval) {
+        const picker = approval.querySelector('details');
+        const trigger = picker.querySelector('summary');
+        const label = approval.querySelector('[data-ec-card-choice-label]');
+        const status = form.elements.status;
+        const choiceField = form.elements.approval_choice;
+        const clearRejection = form.elements.clear_approval_rejection;
+        let statusBeforeChoice = status?.value;
+
+        function showChoice(name) {
+            label.hidden = !name;
+            label.textContent = name;
+            for (const option of picker.querySelectorAll('[aria-pressed]')) {
+                option.setAttribute('aria-pressed', String(option.dataset.ecCardChoice === name));
+            }
+        }
+
+        picker.addEventListener('click', event => {
+            const option = event.target.closest('[data-ec-card-choice]');
+            if (!option) return;
+            const { ecCardChoice: choice, ecCardAction: action } = option.dataset;
+            const clearingRejection = choice === '_clear_rejection';
+            choiceField.value = clearingRejection ? '' : choice;
+            if (clearRejection) clearRejection.disabled = !clearingRejection;
+            if (status) status.value = action && action !== 'text' ? action : statusBeforeChoice;
+            showChoice(clearingRejection || choice === '_clear_choice' ? '' : choice);
+            edited = true;
+            picker.open = false;
+            trigger.focus();
+        });
+        picker.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || !picker.open) return;
+            event.preventDefault();
+            picker.open = false;
+            trigger.focus();
+        });
+        document.addEventListener('click', event => {
+            if (picker.open && !picker.contains(event.target)) picker.open = false;
+        });
+        status?.addEventListener('change', () => {
+            statusBeforeChoice = status.value;
+            choiceField.value = '';
+            if (clearRejection) clearRejection.disabled = true;
+            showChoice(status.selectedOptions[0]?.defaultSelected ? approval.dataset.savedChoice : '');
+        });
+    }
+
+    if (typeof window.flatpickr === 'function') {
+        form.querySelectorAll('[data-ec-date-picker]').forEach(input => {
+            // A separate input lets Flatpickr open without changing manual entries on blur.
+            const calendarInput = document.createElement('input');
+            const picker = window.flatpickr(calendarInput, {
+                dateFormat: 'd/M/Y',
+                clickOpens: false,
+                disableMobile: true,
+                positionElement: input,
+                ignoredFocusElements: [input],
+                onChange(_dates, value) {
+                    if (input.value !== value) {
+                        input.value = value;
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    input.focus({ preventScroll: true });
+                },
+            });
+            picker.calendarContainer.classList.add('ec-cell-calendar');
+
+            const open = () => {
+                const value = input.value.trim().replaceAll('.', '/');
+                const format = /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'Y-m-d' : 'd/M/Y';
+                picker.setDate(value || [], false, format);
+                picker.open();
+            };
+            input.addEventListener('dblclick', open);
+            input.setAttribute('aria-keyshortcuts', 'Alt+ArrowDown');
+            input.addEventListener('keydown', event => {
+                if (event.key !== 'ArrowDown' || !event.altKey) return;
+                event.preventDefault();
+                open();
+                picker.calendarContainer.querySelector('.flatpickr-day.selected, .flatpickr-day.today')?.focus();
+            });
+        });
+    }
+
+    (document.querySelector('.page-layout') ?? editor).addEventListener('click', async event => {
         const link = event.target.closest('a[href]');
-        if (!edited || !link || link.target === '_blank' || link.hasAttribute('download')
+        if (!link || link.target === '_blank' || link.hasAttribute('download')
             || !link.getAttribute('href').startsWith('http') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (!edited && !pending && !submitting) return;
 
         event.preventDefault();
         event.stopPropagation();
+        if (pending || submitting) return;
         if (typeof window.confirmDialog !== 'function') {
             const warning = editor.querySelector('[data-ec-navigation-error]');
             warning.hidden = false;
@@ -371,7 +759,7 @@
     let lookup;
     let lookupTimer;
 
-    workorder.addEventListener('input', () => {
+    workorder?.addEventListener('input', () => {
         clearTimeout(lookupTimer);
         lookup?.abort();
         options.replaceChildren();
@@ -399,58 +787,198 @@
     const upload = editor.querySelector('[data-ec-upload]');
     if (!upload) return;
 
+    bindPdfPreview(editor);
+
     const zone = upload.querySelector('[data-ec-dropzone]');
     const input = upload.elements.pdf;
     const direction = upload.elements.direction;
     const message = upload.querySelector('[data-ec-upload-message]');
-    let pending = false;
+    const library = editor.querySelector('[data-ec-card-library]');
+    const libraryForm = library.querySelector('[data-ec-card-library-form]');
+    const libraryFiles = library.querySelector('[data-ec-library-files]');
+    const libraryStatus = library.querySelector('[data-ec-library-status]');
+    const libraryAttach = library.querySelector('[data-ec-library-attach]');
+    const chooser = upload.querySelector('[data-ec-browse-library]');
+    const browse = upload.querySelector('[data-ec-browse-card-pdf]');
+    const workorderId = upload.dataset.ecWorkorder;
+    let revisionVersion = upload.dataset.ecRevisionVersion;
+    let libraryRequest;
+
+    const documentMenu = editor.querySelector('[data-ec-card-pdf-menu]');
+    if (documentMenu) {
+        let selectedPdf;
+
+        function closeMenu(restoreFocus = false) {
+            if (documentMenu.hidden) return;
+            documentMenu.hidden = true;
+            if (restoreFocus) selectedPdf?.focus({ preventScroll: true });
+            selectedPdf = null;
+        }
+
+        function openMenu(event) {
+            const link = event.target.closest('.ec-documents a[data-ec-card-pdf]');
+            if (!link || pending) return;
+            event.preventDefault();
+            selectedPdf = link;
+            documentMenu.hidden = false;
+            const bounds = link.getBoundingClientRect();
+            const x = event.type === 'contextmenu' ? event.clientX : bounds.left;
+            const y = event.type === 'contextmenu' ? event.clientY : bounds.bottom;
+            documentMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - documentMenu.offsetWidth - 4))}px`;
+            documentMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - documentMenu.offsetHeight - 4))}px`;
+            documentMenu.querySelector('button').focus({ preventScroll: true });
+        }
+
+        editor.addEventListener('contextmenu', openMenu);
+        editor.addEventListener('keydown', event => {
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(event);
+        });
+        documentMenu.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            closeMenu(true);
+        });
+        document.addEventListener('pointerdown', event => { if (!documentMenu.contains(event.target)) closeMenu(); });
+        document.addEventListener('scroll', () => closeMenu(), true);
+        window.addEventListener('resize', () => closeMenu());
+
+        documentMenu.querySelector('button').addEventListener('click', async () => {
+            if (!selectedPdf || pending) return;
+            const link = selectedPdf;
+            const item = link.closest('[data-media-id]');
+            const group = item.closest('[data-ec-doc-group]');
+            const name = link.textContent.trim();
+            closeMenu(true);
+            if (typeof window.confirmDialog !== 'function') {
+                message.textContent = 'The confirmation dialog could not be opened.';
+                return;
+            }
+
+            pending = true;
+            try {
+                if (!(await window.confirmDialog({
+                    title: 'Delete PDF?',
+                    message: `Remove ${name} from this EC revision and its Work Order documents?`,
+                    highlightText: name,
+                    okText: 'Delete PDF',
+                    danger: true,
+                }))) return;
+
+                const url = upload.dataset.ecRevisionDeletePdf.replace('__document__', item.dataset.mediaId);
+                const response = await fetch(url, {
+                    method: 'DELETE',
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': upload.elements._token.value,
+                    },
+                    body: JSON.stringify({ version: Number(revisionVersion) }),
+                });
+                const result = await response.json().catch(() => null);
+                if (!response.ok || !result?.version) throw new Error(result?.message || 'The PDF could not be deleted.');
+                revisionVersion = result.version;
+                form.elements.version.value = result.version;
+                item.remove();
+                updateDocumentGroup(group);
+                message.textContent = 'PDF deleted.';
+                notifyUpdated();
+            } catch (error) {
+                message.textContent = error.message;
+            } finally {
+                pending = false;
+            }
+        });
+    }
+
+    function canAttach() {
+        if (pending) return false;
+        if (!edited) return true;
+        message.textContent = 'Save your changes before attaching PDFs.';
+        window.showNotification?.(message.textContent, 'error');
+        return false;
+    }
+
+    async function attachToRevision(file, category, libraryId) {
+        const data = new FormData();
+        data.append('_token', upload.elements._token.value);
+        data.append('_method', 'PATCH');
+        data.append('card_attachment', '1');
+        data.append('workorder_id', workorderId);
+        data.append('version', revisionVersion);
+        if (libraryId) {
+            data.append('library_pdf_id', libraryId);
+            data.append('direction', category);
+        } else {
+            data.append(`${category}[]`, file);
+        }
+        const response = await fetch(upload.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !Array.isArray(result?.documents)) {
+            throw new Error(Object.values(result?.errors || {})[0]?.[0] || result?.message || 'Upload failed.');
+        }
+        revisionVersion = result.version;
+        form.elements.version.value = result.version;
+        return result.documents;
+    }
+
+    function showDocument(documentInfo, category) {
+        const group = editor.querySelector(`[data-ec-doc-group="${category}"]`);
+        const list = group.querySelector('.ec-documents');
+        if (list.querySelector(`[data-media-id="${Number(documentInfo.id)}"]`)) return;
+        const item = document.createElement('li');
+        item.dataset.mediaId = documentInfo.id;
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-file-earmark-pdf';
+        icon.setAttribute('aria-hidden', 'true');
+        const link = document.createElement('a');
+        link.href = documentInfo.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.dataset.ecCardPdf = documentInfo.downloadUrl;
+        link.textContent = documentInfo.originalName || documentInfo.name;
+        const date = document.createElement('small');
+        date.textContent = documentInfo.date;
+        item.append(icon, ' ', link, date);
+        list.append(item);
+        updateDocumentGroup(group);
+    }
+
+    function updateDocumentGroup(group) {
+        const count = group.querySelector('.ec-documents').children.length;
+        group.querySelector('[data-ec-doc-count]').textContent = count;
+        group.querySelector('[data-ec-doc-empty]').hidden = count > 0;
+    }
 
     async function uploadFiles(files) {
-        if (!files.length || pending) return;
-        if (edited) {
-            message.textContent = 'Save your changes before attaching PDFs.';
-            window.showNotification?.(message.textContent, 'error');
-            return;
-        }
+        if (!files.length || !canAttach()) return;
         pending = true;
         const fileDirection = direction.value;
-        direction.disabled = true;
-        input.disabled = true;
+        direction.disabled = input.disabled = browse.disabled = chooser.disabled = true;
         const failures = [];
         let saved = 0;
-        for (const file of files) {
+        for (const { file, id, name } of files) {
             message.textContent = `Uploading ${saved + failures.length + 1} of ${files.length}…`;
             try {
-                const result = await attachPdf(upload.action, upload.elements._token.value, file, fileDirection);
+                const documents = revisionVersion !== undefined ? await attachToRevision(file, fileDirection, id)
+                    : [await attachPdf(upload.action, upload.elements._token.value, file, fileDirection, workorderId, null, id)];
                 saved++;
-                const item = document.createElement('li');
-                const icon = document.createElement('i');
-                icon.className = 'bi bi-file-earmark-pdf';
-                const link = document.createElement('a');
-                link.href = result.url;
-                link.target = '_blank';
-                link.rel = 'noopener';
-                link.textContent = result.name;
-                const date = document.createElement('small');
-                date.textContent = result.date;
-                item.dataset.mediaId = result.id;
-                item.append(icon, ' ', link, date);
-                const list = editor.querySelector('.ec-documents');
-                if (!list.querySelector(`[data-media-id="${Number(result.id)}"]`)) list.append(item);
+                documents.forEach(documentInfo => showDocument(documentInfo, fileDirection));
             } catch (error) {
-                failures.push(`${file.name}: ${error.message}`);
+                failures.push(`${name}: ${error.message}`);
             }
         }
         message.textContent = [saved ? `${saved} PDF${saved === 1 ? '' : 's'} saved.` : '', ...failures].filter(Boolean).join(' ');
         window.showNotification?.(failures.length ? 'Some PDFs could not be attached. See the upload details.' : message.textContent,
             failures.length ? 'error' : 'success');
-        direction.disabled = false;
-        input.disabled = false;
+        direction.disabled = input.disabled = browse.disabled = chooser.disabled = false;
         input.value = '';
         pending = false;
+        if (saved) notifyUpdated();
     }
 
-    input.addEventListener('change', () => uploadFiles(Array.from(input.files)));
+    const localFiles = files => Array.from(files, file => ({ file, name: file.name }));
+    browse.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => uploadFiles(localFiles(input.files)));
     zone.addEventListener('dragover', event => {
         event.preventDefault();
         zone.classList.add('is-dragging');
@@ -466,7 +994,55 @@
             message.textContent = 'No file was provided. Save the email attachment as a PDF and drop it here.';
             return;
         }
-        uploadFiles(files);
+        uploadFiles(localFiles(files));
     });
     upload.addEventListener('submit', event => event.preventDefault());
+
+    function updateLibraryButton() {
+        libraryAttach.disabled = !libraryFiles.querySelector('input:checked');
+    }
+
+    chooser.addEventListener('click', async () => {
+        if (!canAttach()) return;
+        libraryFiles.replaceChildren();
+        libraryStatus.textContent = 'Loading PDFs…';
+        updateLibraryButton();
+        library.showModal();
+        const lookup = new AbortController();
+        libraryRequest = lookup;
+        try {
+            const response = await fetch(upload.dataset.ecLibraryUrl, { signal: lookup.signal, headers: { Accept: 'application/json' } });
+            const result = await response.json();
+            if (!response.ok || String(result.workorder_id) !== workorderId || !Array.isArray(result.documents)) {
+                throw new Error(result.message || 'The Work Order library is unavailable.');
+            }
+            for (const item of result.documents) {
+                const label = document.createElement('label');
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.value = item.id;
+                box.dataset.name = item.name;
+                const detail = document.createElement('span');
+                detail.textContent = item.name;
+                const category = document.createElement('small');
+                category.textContent = [item.category, item.date].filter(Boolean).join(' · ');
+                detail.append(category);
+                label.append(box, detail);
+                libraryFiles.append(label);
+            }
+            libraryStatus.textContent = result.documents.length ? '' : 'No PDFs are available in this Work Order.';
+        } catch (error) {
+            if (!lookup.signal.aborted) libraryStatus.textContent = error.message;
+        }
+    });
+    library.querySelector('[data-ec-library-cancel]').addEventListener('click', () => library.close());
+    library.addEventListener('close', () => libraryRequest?.abort());
+    libraryFiles.addEventListener('change', updateLibraryButton);
+    libraryForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const files = Array.from(libraryFiles.querySelectorAll('input:checked'), box => ({ id: box.value, name: box.dataset.name }));
+        if (!files.length) return;
+        library.close();
+        uploadFiles(files);
+    });
 })();

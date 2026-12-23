@@ -23,7 +23,7 @@ final class PaintIndexRowsBuilder
             $wo->unsetRelation('tdrs');
             $wo->load([
                 'tdrs' => function ($q) {
-                    $q->with([
+                    $q->whereNull('result_status')->with([
                         'component:id,part_number,name,ipl_num',
                         'tdrProcesses.processName',
                         'tdrProcesses.dateStartUpdatedBy:id,name',

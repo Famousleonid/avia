@@ -203,7 +203,7 @@ class WorkorderStatus
             $operationColumns = [...$operationColumns, 'date_start', 'repair_order', 'vendor_id', 'updated_at'];
         }
         $workorders->load([
-            'tdrs' => fn ($query) => $query->select($tdrColumns)->whereHas('tdrProcesses')->with([
+            'tdrs' => fn ($query) => $query->select($tdrColumns)->whereNull('result_status')->whereHas('tdrProcesses')->with([
                 'tdrProcesses' => fn ($query) => $query->select($operationColumns)->with('processName'),
             ]),
             ...($includeBreakdown ? ['tdrs.component'] : []),
@@ -212,7 +212,7 @@ class WorkorderStatus
 
     private function tdrs(Workorder $wo): Collection
     {
-        return $wo->tdrs()->whereHas('tdrProcesses')->with(['component', 'tdrProcesses.processName', 'tdrProcesses.vendor'])->get();
+        return $wo->tdrs()->whereNull('result_status')->whereHas('tdrProcesses')->with(['component', 'tdrProcesses.processName', 'tdrProcesses.vendor'])->get();
     }
 
     private function bushingProcesses(array $workorderIds, bool $includeDetails): Collection

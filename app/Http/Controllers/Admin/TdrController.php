@@ -32,6 +32,8 @@ use App\Models\Unit;
 //use App\Models\Wo_Code;
 //use App\Models\WoCode;
 use App\Models\Workorder;
+use App\Services\EcOrderNew;
+use App\Services\EcStandaloneRegister;
 use App\Services\LogCardTdrAccessService;
 use App\Services\ManualIplBranchRuleResolver;
 use App\Services\TdrInspectionLinesBuilder;
@@ -2047,7 +2049,7 @@ class TdrController extends Controller
 
         $visibleIds = Tdr::query()
             ->where('workorder_id', $workorder->id)
-            ->visibleInActiveTable()
+            ->visibleInActiveTable(true)
             ->pluck('id')
             ->map(fn ($id): int => (int) $id)
             ->values();
@@ -2287,9 +2289,15 @@ class TdrController extends Controller
         $isOrderNew = $orderNewNecessary
             && isset($validated['necessaries_id'])
             && (int) $validated['necessaries_id'] === (int) $orderNewNecessary->id;
+        $actor = $request->user();
 
-        DB::transaction(function () use ($tdr, $validated, $isOrderNew): void {
+        DB::transaction(function () use ($tdr, $validated, $isOrderNew, $actor): void {
             $lockedTdr = Tdr::query()->lockForUpdate()->findOrFail($tdr->id);
+            $lockedTdr->assertActiveRoute();
+            if ($lockedTdr->replacesScrapTdr()->exists()) {
+                throw ValidationException::withMessages(['part' => 'This replacement belongs to a scrapped part. Use Parts List for PO and receipt.']);
+            }
+
 
             if ($isOrderNew) {
                 $validated['use_process_forms'] = false;
@@ -2304,9 +2312,9 @@ class TdrController extends Controller
                     ]);
                 }
 
-                // Order New has no repair/process route. Delete model instances so
-                // activity logging runs; machining work steps are removed by FK cascade.
-                $lockedTdr->tdrProcesses()->get()->each->delete();
+                // Only a planned, unstarted route can be discarded.
+                \App\Services\TdrScrap::guardOrderNew($lockedTdr);
+                app(EcOrderNew::class)->closeRoute($lockedTdr, $actor);
 
                 Workorder::query()
                     ->whereKey($lockedTdr->workorder_id)
@@ -2435,7 +2443,9 @@ class TdrController extends Controller
         // Log::info('Workorder ID: ' . $workorderId);
 
         // Удалить связанные записи из tdr_processes
-        DB::transaction(function () use ($tdr, $tdrIdsToDelete, $workorderId): void {
+        DB::transaction(function () use ($request, $tdr, $tdrIdsToDelete, $workorderId): void {
+        $standalone = app(EcStandaloneRegister::class);
+        $standalone->archiveDraftsBeforePartRemoval($tdrIdsToDelete, $request->user());
         TdrProcess::whereIn('tdrs_id', $tdrIdsToDelete)
             ->get()
             ->each
@@ -2477,6 +2487,7 @@ class TdrController extends Controller
                         ->first();
 
                     if ($cloned) {
+                        $standalone->archiveDraftsBeforePartRemoval([$cloned->id], $request->user());
                         $cloned->delete();
                         $deletedClonedTdrs++;
                         // Log::info('Удалён клонированный TDR с ID: ' . $cloned->id . ' в WO-источнике: ' . $transfer->workorder_source);
@@ -2732,51 +2743,8 @@ class TdrController extends Controller
 
     private function countPaintStdFormQty(Workorder $workorder): int
     {
-        if ($workorder->usesStdReview() || $workorder->usesAssemblyOverhaulStd()) {
-            return $this->countStdFormQty($workorder, StdProcess::STD_PAINT);
-        }
-
-        $excludedIplNums = [];
-        $missingCode = Code::missing();
-        $repairCode = Code::where('name', 'Repair')->first();
-        $orderNewNecessary = Necessary::where('name', 'Order New')->first();
-
-        $excludedTdrQuery = Tdr::where('workorder_id', $workorder->id)
-            ->whereNotNull('component_id')
-            ->with('component:id,manual_id,ipl_num');
-
-        if ($missingCode || $repairCode || $orderNewNecessary) {
-            $excludedTdrQuery->where(function ($query) use ($missingCode, $repairCode, $orderNewNecessary): void {
-                if ($missingCode) {
-                    $query->orWhere('codes_id', $missingCode->id);
-                }
-                if ($repairCode) {
-                    $query->orWhere('codes_id', $repairCode->id);
-                }
-                if ($orderNewNecessary) {
-                    $query->orWhere('necessaries_id', $orderNewNecessary->id);
-                }
-            });
-
-            foreach ($excludedTdrQuery->get() as $tdr) {
-                $ipl = (string) ($tdr->component->ipl_num ?? '');
-                $normalizedIpl = $this->normalizeIplNum($ipl);
-                if ($normalizedIpl !== '') {
-                    $excludedIplNums[(int) $tdr->component->manual_id . '|' . $normalizedIpl] = true;
-                }
-            }
-        }
-
-        $rows = collect($this->showCalculation ? $this->showCalculation->stdRows(StdProcess::STD_PAINT) : StdProcess::snapshotComponentsForWorkorder($workorder, StdProcess::STD_PAINT))
-            ->filter(function (array $row) use ($excludedIplNums): bool {
-                $normalizedIpl = $this->normalizeIplNum((string) ($row['ipl_num'] ?? ''));
-                $manualIplKey = (int) ($row['manual_id'] ?? 0) . '|' . $normalizedIpl;
-
-                return ! isset($excludedIplNums[$manualIplKey]);
-            })
-            ->all();
-
-        return $this->sumStdRowsQty($rows);
+        // Remaining quantities already reflect partial exclusions, KIT and receipts.
+        return $this->countStdFormQty($workorder, StdProcess::STD_PAINT);
     }
 
     private function sumStdRowsQty(array $rows): int
@@ -2895,37 +2863,25 @@ class TdrController extends Controller
     // B2 Scrap & Order New
     // -------------------------------------------------------------------------
 
-    /**
-     * Mark a component TDR as scrapped.
-     *
-     * Infrastructure only — no UI button wired up yet.
-     * The button will be added later in the TDR tab with role-based visibility.
-     *
-     * PATCH /tdrs/{tdr}/scrap
-     */
+    public function undoScrap(Request $request, Tdr $tdr, \App\Services\TdrUndoScrap $undo)
+    {
+        return response()->json($undo->undo($tdr, $request));
+    }
+
     public function scrap(Request $request, Tdr $tdr)
     {
-        abort_unless($tdr->isComponentTdr(), 422, 'Only component TDRs can be scrapped.');
-        abort_if($tdr->isScrapped(), 422, 'This TDR is already marked as scrapped.');
-
         $data = $request->validate([
             'scrap_reason' => 'required|string|max:1000',
+            'decision' => 'sometimes|in:scrap_only,order_new',
+            'assembly_id' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
+            'expected_order_id' => 'nullable|integer|min:0|prohibited_unless:decision,order_new',
+            'confirm_archived_order' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
+            'scrapped_on' => 'sometimes|date_format:Y-m-d|before_or_equal:today',
+            'process_id' => 'nullable|integer|min:1',
         ]);
+        $part = app(\App\Services\TdrScrap::class)->record($tdr, $request->user(), $data);
 
-        $tdr->update([
-            'result_status' => Tdr::RESULT_SCRAPPED,
-            'scrap_reason'  => $data['scrap_reason'],
-        ]);
-
-        activity()
-            ->performedOn($tdr)
-            ->withProperties(['scrap_reason' => $data['scrap_reason']])
-            ->log('scrapped');
-
-        return response()->json([
-            'success'       => true,
-            'result_status' => $tdr->result_status,
-            'scrap_reason'  => $tdr->scrap_reason,
-        ]);
+        return response()->json(['success' => true, 'result_status' => $part->result_status,
+            'scrap_reason' => $part->scrap_reason, 'replacement_id' => $part->replaced_by_tdr_id]);
     }
 }

@@ -517,7 +517,7 @@
                                             $processData = [];
                                         }
                                         // Получаем имя процесса из связанной модели ProcessName (с проверкой на null)
-                                        $processName = $processes->processName ? $processes->processName->name : 'N/A';
+                                        $processName = $processes->processName?->labelForPart($current_tdr) ?? 'N/A';
                                         // Проверяем, является ли это EC
                                         $isEc = ($ecProcessNameId !== null && (int)$processes->process_names_id === (int)$ecProcessNameId);
                                         // Есть ли Machining(EC) или RIL среди процессов

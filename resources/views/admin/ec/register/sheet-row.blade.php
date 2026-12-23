@@ -7,6 +7,10 @@
         data-ec-entry="{{ $entry->id }}" data-ec-version="{{ $entry->version }}" data-ec-status="{{ $entry->status }}"
         data-ec-added-at="{{ $entry->getRawOriginal('created_at') }}"
         data-ec-correspondence="{{ $entry->correspondence }}"
+        data-ec-order-new="{{ (int) $entry->order_new_event_exists }}"
+        data-ec-scrapped="{{ (int) $entry->part_scrapped }}"
+        data-ec-removes-standalone-process="{{ (int) ($entry->standalone_managed && $entry->tdr_process_id !== null) }}"
+        data-ec-revision-count="{{ $entry->revisions_count ?? 0 }}" data-ec-revision-waiting="{{ (int) $entry->revision_waiting }}"
         data-ec-source-row="{{ $entry->formSourceRow() }}"
         data-ec-update="{{ route('ec.register.update', $entry) }}"
         data-ec-customer-id="{{ $entry->workorder?->customer_id }}"
@@ -48,7 +52,7 @@
                     <span class="ec-approval-label" data-ec-approval-label title="{{ $approvalLabel }}" @if(!$approvalLabel) hidden @endif>{{ $approvalLabel }}</span>
                 </span>
             @else
-                <span data-ec-cell-value>@if($field === 'workorder_number' && $entry?->workorder && filled($display))<a data-ec-workorder-link href="{{ route('mains.show', $entry->workorder) }}">{{ $display }}</a>@else{{ $display }}@endif</span>
+                <span data-ec-cell-value @if($field === 'form_line' && $entry && filled($display)) data-ec-open-card title="{{ $entry->order_new_event_exists ? 'Repair closed · Order New. Double-click to open EC form' : 'Double-click to open EC form' }}" @endif>@if($field === 'workorder_number' && $entry?->workorder && filled($display))<a data-ec-workorder-link href="{{ route('mains.show', $entry->workorder) }}">{{ $display }}</a>@else{{ $display }}@endif</span>
             @endif
         </td>
         @if($field === 'workorder_number')

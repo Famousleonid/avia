@@ -150,7 +150,8 @@ class MainController extends Controller
         $tdrs = $workorder->tdrs()
             ->whereHas('component', fn ($query) => $query->whereIn('manual_id', $workorder->usedManualIds()))
             ->with(['component', 'tdrProcesses.processName'])->orderBy('id')->get();
-        $ecEntries = EcRegisterEntry::query()->visible()->whereBelongsTo($workorder)->get();
+        $ecEntries = EcRegisterEntry::query()->visible()->forActiveRoutes()->whereBelongsTo($workorder)
+            ->with(['revisions' => fn ($revisions) => $revisions->orderBy('number')])->get();
         $matrix = $matrixBuilder->build($lines, $tdrs, $ecEntries);
 
         return response()->json([
@@ -670,10 +671,12 @@ class MainController extends Controller
         }
 
         $mainEcEntries = EcRegisterEntry::query()->visible()->where('workorder_id', $current_workorder->id)
+            ->withExists('orderNewEvent')
             ->with(['events' => fn ($query) => $query->whereIn('action', ['Created', 'Updated', 'Imported'])->latest('id')])
             ->inEntryOrder()->get();
-        $linkedEc = $mainEcEntries->whereNotNull('tdr_process_id')->keyBy('tdr_process_id');
-        $unlinkedEc = $mainEcEntries->whereNull('tdr_process_id');
+        $routeEntries = $mainEcEntries->where('order_new_event_exists', false);
+        $linkedEc = $routeEntries->whereNotNull('tdr_process_id')->keyBy('tdr_process_id');
+        $unlinkedEc = $routeEntries->whereNull('tdr_process_id');
         $workorderEc = $unlinkedEc->first(fn (EcRegisterEntry $entry) => $entry->events->contains(
             fn ($event) => $event->action === 'Created' && ($event->details['source'] ?? null) === EcRegisterEntry::MACHINING_SOURCE
         ));
@@ -687,7 +690,7 @@ class MainController extends Controller
                     && strcasecmp(trim($entry->affected_part_number), trim((string) $component->part_number)) === 0);
                 $entry = $linkedEc->get($process->id) ?? ($matching->count() === 1 ? $matching->first() : null)
                     ?? $workorderEc;
-                if (!$entry && $mainEcEntries->count() === 1 && blank($unlinkedEc->first()?->affected_part_number)) {
+                if (!$entry && $routeEntries->count() === 1 && blank($unlinkedEc->first()?->affected_part_number)) {
                     $entry = $unlinkedEc->first();
                 }
                 if ($entry) {

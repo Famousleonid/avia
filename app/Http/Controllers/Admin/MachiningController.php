@@ -71,7 +71,7 @@ class MachiningController extends Controller
                         ->with(['manual.plane:id,type']);
                 },
                 'tdrs' => function ($q) {
-                    $q->with([
+                    $q->whereNull('result_status')->with([
                         'component:id,part_number,name,ipl_num',
                         'tdrProcesses.processName',
                         'tdrProcesses.machiningWorkSteps.machinist:id,name,selection_name_order',
@@ -151,6 +151,7 @@ class MachiningController extends Controller
 
     public function updateMachiningWorkStep(Request $request, MachiningWorkStep $machiningWorkStep): JsonResponse
     {
+        $machiningWorkStep->tdrProcess?->tdr?->assertActiveRoute();
         $v = Validator::make($request->all(), [
             'machinist_user_id' => 'sometimes|nullable|integer|exists:users,id',
             'date_finish' => 'sometimes|nullable|date',
@@ -192,6 +193,7 @@ class MachiningController extends Controller
 
     public function updateTdrWorkingStepsCount(Request $request, TdrProcess $tdrProcess): JsonResponse
     {
+        $tdrProcess->tdr?->assertActiveRoute();
         $v = Validator::make($request->all(), [
             'working_steps_count' => 'required|integer|min:1|max:50',
         ]);

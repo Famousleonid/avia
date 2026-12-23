@@ -40,6 +40,7 @@
     const approvalSave = approvalForm.querySelector('[type="submit"]');
     let approvalPresets = JSON.parse(register.querySelector('[data-ec-approval-presets]').textContent);
     const approvalActions = JSON.parse(register.querySelector('[data-ec-approval-actions]').textContent);
+    let approvalMenuEditor = null;
     let presetEditor = null;
     let savedPresets = null;
     let savingPresets = false;
@@ -391,6 +392,7 @@
                     moveSelectionFrame(selected);
                 }
                 status.textContent = visible ? 'Saved' : 'Saved outside the current filters';
+                if (result.scrapPrompt) window.openEcScrap(result.scrapPrompt);
                 if (!visible) {
                     const workorder = savedRow.querySelector('[data-ec-field="workorder_number"]').dataset.ecValue;
                     window.showNotification?.(`${workorder || 'EC row'} was saved. Clear the active filters to show it.`, 'info');
@@ -450,22 +452,26 @@
     }
 
     function hideApprovalMenu(editor) {
-        approvalMenu.hidden = true;
         editor.approvalButton.setAttribute('aria-expanded', 'false');
+        if (approvalMenuEditor === editor) {
+            approvalMenu.hidden = true;
+            approvalMenuEditor = null;
+        }
     }
 
     function positionApprovalMenu(editor) {
-        if (placeCellPopup(editor, approvalMenu, 218)) return true;
+        if (editor.cell.isConnected && placeCellPopup(editor, approvalMenu, 218)) return true;
         if (approvalMenu.contains(document.activeElement)) editor.input.focus({ preventScroll: true });
         hideApprovalMenu(editor);
         return false;
     }
 
     function openApprovalMenu(editor, focusChoice = true) {
-        const { ecApprovalLabel, ecStatus } = editor.cell.parentElement.dataset;
+        if (approvalMenuEditor && approvalMenuEditor !== editor) hideApprovalMenu(approvalMenuEditor);
+        const { ecApprovalLabel, ecStatus } = (editor.revision ? editor.cell : editor.cell.parentElement).dataset;
         const selectedLabel = ecApprovalLabel || editor.cell.dataset.ecValue;
         let choices = approvalPresets.options;
-        if (ecStatus === 'rejected' && ecApprovalLabel && !choices.some(({ label, action }) => label === ecApprovalLabel && action === 'rejected')) {
+        if (!editor.revision && ecStatus === 'rejected' && ecApprovalLabel && !choices.some(({ label, action }) => label === ecApprovalLabel && action === 'rejected')) {
             choices = [{ label: ecApprovalLabel, action: 'rejected' }, ...choices.filter(({ label }) => label !== ecApprovalLabel)];
         }
         approvalOptions.replaceChildren(...choices.map(({ label, action }) => {
@@ -474,7 +480,7 @@
             button.className = 'ec-approval-option';
             button.textContent = label;
             const selected = label === selectedLabel && (ecStatus !== 'rejected' || action === 'rejected');
-            const clearRejection = selected && action === 'rejected' &&
+            const clearRejection = !editor.revision && selected && action === 'rejected' &&
                 (ecStatus === 'rejected' || /^(?:(?:denied|declined)(?: by (?:customer|oem))?|rejected)$/i.test(editor.cell.dataset.ecValue.trim()));
             button.title = clearRejection ? 'Clear rejection' : approvalActions[action];
             button.setAttribute('aria-pressed', String(selected));
@@ -485,12 +491,25 @@
                 button.append(mark);
             }
             button.addEventListener('click', () => {
+                if (editor.revision) {
+                    setRevisionApproval(editor, { label, action });
+                    return;
+                }
                 editor.approvalChoice = { label, revision: approvalPresets.revision, clearRejection };
                 editor.input.focus({ preventScroll: true });
                 finishCell(editor).then(saved => { if (saved) focusCell(currentCell(editor.cell)); });
             });
             return button;
         }));
+        if (editor.revision && ecApprovalLabel) {
+            const clear = document.createElement('button');
+            clear.type = 'button';
+            clear.className = 'ec-approval-option';
+            clear.textContent = 'Clear approval choice';
+            clear.addEventListener('click', () => setRevisionApproval(editor, null));
+            approvalOptions.append(clear);
+        }
+        approvalMenuEditor = editor;
         approvalMenu.hidden = false;
         editor.approvalButton.setAttribute('aria-expanded', 'true');
         if (positionApprovalMenu(editor) && focusChoice) {
@@ -498,8 +517,44 @@
         }
     }
 
+    function setRevisionApproval(editor, choice) {
+        const { input, cell, approvalButton } = editor;
+        const fields = input.form.elements;
+        const label = choice?.label ?? '';
+        fields.approval_choice.value = label;
+        fields.approval_choices_revision.value = choice ? approvalPresets.revision : '';
+        fields.clear_approval_choice.value = choice ? '' : '1';
+        cell.dataset.ecApprovalLabel = label;
+        cell.dataset.ecStatus = choice?.action ?? '';
+        const badge = cell.querySelector('[data-ec-revision-approval-label]');
+        badge.textContent = badge.title = label;
+        badge.hidden = !choice;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        approvalButton.focus({ preventScroll: true });
+        hideApprovalMenu(editor);
+    }
+
+    register.addEventListener('click', async event => {
+        const approvalButton = event.target.closest('[data-ec-revision-approval-picker]');
+        if (!approvalButton) return;
+        if (approvalMenuEditor?.approvalButton === approvalButton) {
+            hideApprovalMenu(approvalMenuEditor);
+            return;
+        }
+        if (active && !(await finishCell(active))) return;
+        if (!approvalButton.isConnected) return;
+        const cell = approvalButton.closest('td');
+        openApprovalMenu({ cell, input: cell.querySelector('[name="approval_number"]'), approvalButton, revision: true });
+    });
+
     function leaveApprovalControl(editor, event) {
         const next = event.relatedTarget;
+        if (editor.revision) {
+            if (presetEditor !== editor && !editor.cell.contains(next) && !approvalMenu.contains(next)) {
+                hideApprovalMenu(editor);
+            }
+            return;
+        }
         if (active === editor && presetEditor !== editor && !editor.cell.contains(next) && !approvalMenu.contains(next)) {
             finishCell(editor);
         }
@@ -521,7 +576,7 @@
         editor.cell.append(picker);
 
         picker.addEventListener('click', () => {
-            if (approvalMenu.hidden) openApprovalMenu(editor);
+            if (approvalMenuEditor !== editor) openApprovalMenu(editor);
             else {
                 editor.input.focus({ preventScroll: true });
                 hideApprovalMenu(editor);
@@ -578,14 +633,25 @@
     }
 
     approvalMenu.addEventListener('focusout', event => {
-        if (active?.approvalButton) leaveApprovalControl(active, event);
+        if (approvalMenuEditor) leaveApprovalControl(approvalMenuEditor, event);
+    });
+    document.addEventListener('pointerdown', event => {
+        const editor = approvalMenuEditor;
+        if (editor?.revision && !editor.cell.contains(event.target) && !approvalMenu.contains(event.target)) {
+            hideApprovalMenu(editor);
+        }
+    });
+    register.addEventListener('submit', event => {
+        const editor = approvalMenuEditor;
+        if (editor?.revision && editor.input.form === event.target) hideApprovalMenu(editor);
     });
     approvalMenu.addEventListener('keydown', event => {
-        if (!active?.approvalButton) return;
+        const editor = approvalMenuEditor;
+        if (!editor) return;
         if (event.key === 'Escape') {
             event.preventDefault();
-            active.input.focus({ preventScroll: true });
-            hideApprovalMenu(active);
+            editor.input.focus({ preventScroll: true });
+            hideApprovalMenu(editor);
         } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             const buttons = [...approvalMenu.querySelectorAll('button')];
             const index = buttons.indexOf(event.target);
@@ -595,9 +661,9 @@
         }
     });
     approvalManage.addEventListener('click', () => {
-        if (!active?.approvalButton) return;
-        presetEditor = active;
-        hideApprovalMenu(active);
+        if (!approvalMenuEditor) return;
+        presetEditor = approvalMenuEditor;
+        hideApprovalMenu(presetEditor);
         approvalError.hidden = true;
         approvalReload.hidden = true;
         approvalDialog.returnValue = '';
@@ -615,7 +681,7 @@
         if (savedPresets) approvalPresets = savedPresets;
         savedPresets = null;
         approvalSave.disabled = false;
-        if (editor && active === editor) {
+        if (editor && (active === editor || (editor.revision && editor.cell.isConnected))) {
             editor.input.focus({ preventScroll: true });
             if (approvalDialog.returnValue === 'saved') openApprovalMenu(editor, false);
         }
@@ -873,12 +939,15 @@
             }
 
             const row = currentCell(cell).parentElement;
-            const number = row.querySelector('[data-ec-field="form_line"]').textContent.trim();
+            const number = row.querySelector('[data-ec-field="form_line"]').dataset.ecValue;
             const workorder = row.querySelector('[data-ec-field="workorder_number"]').dataset.ecValue;
             const label = workorder ? `row ${number} (${workorder})` : `row ${number}`;
+            const removeProcess = row.dataset.ecRemovesStandaloneProcess === '1';
             if (!(await window.confirmDialog({
-                title: 'Delete EC row?',
-                message: `Delete ${label} from the EC register? Any PDFs will stay in the Work Order documents.`,
+                title: removeProcess ? 'Archive EC and remove its TDR process?' : 'Delete EC row?',
+                message: removeProcess
+                    ? `Archive ${label} and remove its linked EC process from the part in TDR? Any PDFs will stay in the Work Order documents.`
+                    : `Delete ${label} from the EC register? Any PDFs will stay in the Work Order documents.`,
                 highlightText: label,
                 okText: 'Delete row',
                 danger: true,
@@ -887,11 +956,11 @@
             const response = await fetch(row.dataset.ecUpdate, {
                 method: 'DELETE',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
-                body: JSON.stringify({ version: Number(row.dataset.ecVersion) }),
+                body: JSON.stringify({ version: Number(row.dataset.ecVersion), remove_process: removeProcess }),
             });
             if (!response.ok) {
                 const result = await response.json().catch(() => null);
-                throw new Error(result?.errors?.version?.[0] || 'Could not delete the EC row.');
+                throw new Error(result?.errors?.version?.[0] || result?.errors?.entry?.[0] || result?.message || 'Could not delete the EC row.');
             }
 
             if (selected?.parentElement?.dataset.ecEntry === id) selectCell(null);
@@ -901,7 +970,7 @@
             window.showNotification?.('EC row deleted.', 'success');
         } catch (error) {
             status.textContent = error.message;
-            window.showNotification?.(error.message, 'error');
+            window.showNotification?.(status.innerHTML, 'error');
         } finally {
             deleting = false;
         }
@@ -918,7 +987,7 @@
     suggestions.addEventListener('pointerdown', event => event.preventDefault());
     scroll.addEventListener('scroll', () => {
         if (active?.isWorkorder && !suggestions.hidden) placeSuggestions(active);
-        if (active?.approvalButton && !approvalMenu.hidden) positionApprovalMenu(active);
+        if (approvalMenuEditor) positionApprovalMenu(approvalMenuEditor);
         if (active?.calendarAnchor) {
             const { left, top } = active.cell.getBoundingClientRect();
             if (left !== active.calendarAnchor.left || top !== active.calendarAnchor.top) active.calendar.close();
@@ -927,7 +996,7 @@
     window.addEventListener('resize', () => {
         moveSelectionFrame(selected);
         if (active?.isWorkorder && !suggestions.hidden) placeSuggestions(active);
-        if (active?.approvalButton && !approvalMenu.hidden) positionApprovalMenu(active);
+        if (approvalMenuEditor) positionApprovalMenu(approvalMenuEditor);
         active?.calendar?.close();
     });
     table.addEventListener('paste', event => {

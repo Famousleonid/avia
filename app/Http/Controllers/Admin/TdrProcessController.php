@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Component;
+use App\Models\EcRegisterEntry;
 use App\Models\Manual;
 use App\Models\ManualProcess;
 use App\Models\Process;
@@ -13,6 +14,8 @@ use App\Models\MachiningWorkStep;
 use App\Models\TdrProcess;
 use App\Models\Vendor;
 use App\Models\Workorder;
+use App\Services\EcStandaloneRegister;
+use App\Services\MachiningEcRequests;
 use App\Services\MachiningWorkorderQueueRelease;
 use App\Services\ManualDateRepairOrderSync;
 use App\Services\PaintQueue;
@@ -73,8 +76,12 @@ class TdrProcessController extends Controller
      * Получает массив ID процессов, для которых показывается чекбокс EC и создаётся запись EC.
      * Включает: Machining (EC) / Machining / Machining (Blend), RIL
      */
-    private function getEcEligibleProcessNameIds(): array
+    private function getEcEligibleProcessNameIds(?Tdr $tdr = null): array
     {
+        if ($tdr?->usesStandaloneEc()) {
+            return [];
+        }
+
         $ids = [];
         $machiningId = $this->getMachiningProcessNameId();
         if ($machiningId) {
@@ -85,6 +92,19 @@ class TdrProcessController extends Controller
             $ids[] = $ril->id;
         }
         return $ids;
+    }
+
+    private function processNamesForPart(Tdr $tdr): Collection
+    {
+        $names = ProcessName::forPicker();
+        if (!$tdr->usesStandaloneEc()) {
+            return $names->orderBy('name')->get();
+        }
+
+        return $names->whereIdentityNames(ProcessName::LEGACY_INTERNAL_MACHINING_NAMES, true)->get()
+            ->each(function (ProcessName $name) use ($tdr): void {
+                $name->name = $name->labelForPart($tdr);
+            })->sortBy('name')->values();
     }
 
     /**
@@ -216,8 +236,7 @@ class TdrProcessController extends Controller
             abort(404, 'Manual not found for component or workorder');
         }
 
-        // Получаем имена процессов, отсортированные по алфавиту
-        $processNames = ProcessName::forPicker()->orderBy('name')->get();
+        $processNames = $this->processNamesForPart($current_tdr);
 
         // Получаем процессы, связанные с manual_id
         $processes = Process::whereHas('manuals', function ($query) use ($manual_id) {
@@ -234,7 +253,7 @@ class TdrProcessController extends Controller
         // Получаем все NDT процессы для дополнительного выбора
         $ndtProcessNames = ProcessName::whereIdentityName('NDT-%', 'like')->get();
 
-        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds($current_tdr);
         $ecProcessNameId = ProcessName::whereIdentityName('EC')->value('id');
 
         return view('admin.tdr-processes.createProcesses', compact(
@@ -371,7 +390,8 @@ class TdrProcessController extends Controller
 
         $missingDescriptionRequirements = [];
         foreach ($processesData as $index => $data) {
-            if (! ProcessName::query()->whereKey((int) ($data['process_names_id'] ?? 0))->exists()) {
+            $processName = ProcessName::find((int) ($data['process_names_id'] ?? 0));
+            if (!$processName || ($tdr->usesStandaloneEc() && $processName->hasIdentity(ProcessName::LEGACY_INTERNAL_MACHINING_NAMES))) {
                 return response()->json(['error' => 'Invalid process name selected.'], 422);
             }
 
@@ -408,8 +428,13 @@ class TdrProcessController extends Controller
             ], 422);
         }
 
-        return DB::transaction(function () use ($processesData, $tdrId, $tdr) {
-            Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
+        $ecProcessNameIdForRow = $this->getEcProcessNameId();
+        $createsStandaloneEc = $ecProcessNameIdForRow && collect($processesData)->contains(
+            fn (array $data) => (int) $data['process_names_id'] === (int) $ecProcessNameIdForRow
+        );
+
+        $save = function () use ($processesData, $tdrId, $ecProcessNameIdForRow, $request) {
+            $tdr = Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
             $processesData = \App\Services\TdrMachiningSelection::coalesce($processesData);
             $maxSortOrder = TdrProcess::where('tdrs_id', $tdrId)->max('sort_order') ?? 0;
 
@@ -417,8 +442,7 @@ class TdrProcessController extends Controller
             $sortOrderCounter = 0;
 
             // ID процессов, для которых показывается EC checkbox: Machining (EC)/Machining/Machining (Blend), RIL
-            $ecEligibleIds = $this->getEcEligibleProcessNameIds();
-            $ecProcessNameIdForRow = $this->getEcProcessNameId();
+            $ecEligibleIds = $this->getEcEligibleProcessNameIds($tdr);
 
             // Сохраняем каждый процесс
             foreach ($processesData as $index => $data) {
@@ -472,7 +496,9 @@ class TdrProcessController extends Controller
                     }
                 }
 
-                if ($this->isProcessNameMachiningEc((int) $data['process_names_id'])) {
+                if ($tdr->usesStandaloneEc()) {
+                    $ecValue = $isEcProcessName;
+                } elseif ($this->isProcessNameMachiningEc((int) $data['process_names_id'])) {
                     $ecValue = true;
                 }
 
@@ -498,6 +524,10 @@ class TdrProcessController extends Controller
                     'requires_zone' => $descriptionRequirements['requires_zone'],
                     'notes' => $data['notes'] ?? null, // Добавляем поле notes (необязательное)
                 ]);
+
+                if ($isStandaloneEcRow) {
+                    app(EcStandaloneRegister::class)->createDraft($savedProcess, $tdr, $request->user());
+                }
 
                 $selectedProcessIds = $savedProcess->processes;
                 $isEcEligible = in_array((int) $savedProcess->process_names_id, $ecEligibleIds);
@@ -595,7 +625,9 @@ class TdrProcessController extends Controller
                 'message' => 'Processes saved successfully!',
                 'redirect' => route('tdr-processes.processes', ['tdrId' => $tdrId])
             ], 200);
-        });
+        };
+
+        return $createsStandaloneEc ? EcRegisterEntry::withFormLineLock($save) : DB::transaction($save);
     }
 
     public function attachments(Request $request, \App\Models\Tdr $tdr)
@@ -1400,7 +1432,7 @@ class TdrProcessController extends Controller
         $processGroups = $built['processGroups'];
         $totalQty = $built['totalQty'];
 
-        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds($current_tdr);
 
         return view('admin.tdr-processes.processes',compact('current_tdr',
             'current_wo','tdrProcesses','proces','vendors','processGroups','totalQty','ecEligibleProcessNameIds'
@@ -1413,13 +1445,25 @@ class TdrProcessController extends Controller
     public function processesBodyPartial($tdrId)
     {
         $current_tdr = Tdr::with(['workorder', 'component'])->findOrFail($tdrId);
+        if ($current_tdr->isScrapped()) {
+            $scrap = \Illuminate\Support\Facades\DB::table('tdr_scraps')->where('tdr_id', $current_tdr->id)
+                ->whereNull('undone_at')->latest('id')->first();
+            $undo = app(\App\Services\TdrUndoScrap::class)->prompt($current_tdr, $scrap, auth()->user());
+            $states = json_decode($scrap?->process_states ?? '{}', true);
+            $tdrScopeProcesses = $current_tdr->tdrProcesses()->with('processName')->orderBy('sort_order')->orderBy('id')->get();
+            $specs = $tdrScopeProcesses->flatMap(fn ($step) => TdrProcess::normalizeStoredProcessIds($step->processes));
+            $proces = Process::whereKey($specs->unique()->values()->all())->get();
+            return view('admin.tdr-processes.partials.scrap-history', compact(
+                'current_tdr', 'tdrScopeProcesses', 'proces', 'scrap', 'states', 'undo'
+            ));
+        }
         $current_wo = $current_tdr->workorder_id ? Workorder::find($current_tdr->workorder_id) : null;
         $manual_id = $current_wo?->unit?->manual_id;
-        $processNames = ProcessName::forPicker()->orderBy('name')->get();
+        $processNames = $this->processNamesForPart($current_tdr);
         $tdrProcesses = TdrProcess::where('tdrs_id', $current_tdr->id)->with('processName')->orderBy('sort_order')->orderBy('id')->get();
         $proces = Process::all();
         $vendors = Vendor::all();
-        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds($current_tdr);
         $built = $this->buildProcessGroupsForSingleTdr($current_tdr, $tdrProcesses, $proces);
         $processGroups = $built['processGroups'];
         $totalQty = $built['totalQty'];
@@ -1547,6 +1591,7 @@ class TdrProcessController extends Controller
         ]);
 
         $current_tdr = Tdr::findOrFail($tdrId);
+        $current_tdr->assertActiveRoute();
         $ids = array_values(array_unique(array_map('intval', $validated['process_ids'])));
 
         $processes = TdrProcess::whereIn('id', $ids)->where('tdrs_id', $current_tdr->id)->get();
@@ -1722,6 +1767,7 @@ class TdrProcessController extends Controller
     public function travelerUngroup(Request $request, $tdrId)
     {
         $current_tdr = Tdr::findOrFail($tdrId);
+        $current_tdr->assertActiveRoute();
         $validated = $request->validate([
             'process_ids' => 'sometimes|array|min:1',
             'process_ids.*' => 'integer|exists:tdr_processes,id',
@@ -1874,8 +1920,7 @@ class TdrProcessController extends Controller
         // Находим связанный Workorder
         $current_wo = Workorder::find($workorder_id);
 
-        // Получаем имена процессов, отсортированные по алфавиту
-        $processNames = ProcessName::forPicker()->orderBy('name')->get();
+        $processNames = $this->processNamesForPart($current_tdr);
 
         // Получаем процессы, связанные с manual_id
         $manual_id = $current_wo->unit->manual_id ?? null;
@@ -1886,8 +1931,10 @@ class TdrProcessController extends Controller
         // Получаем все NDT process names для дополнительного селекта
         $ndtProcessNames = ProcessName::whereIdentityName('NDT-%', 'like')->get();
 
-        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds($current_tdr);
 
+        $machiningEcRequests = MachiningEcRequests::available($current_tdr_processes, $current_tdr)
+            ? app(MachiningEcRequests::class)->editorState($current_tdr_processes) : null;
         return view('admin.tdr-processes.edit', compact(
             'current_tdr',
             'current_wo',
@@ -1895,7 +1942,7 @@ class TdrProcessController extends Controller
             'processNames',
             'processes',
             'ndtProcessNames',
-            'ecEligibleProcessNameIds'
+            'ecEligibleProcessNameIds', 'machiningEcRequests'
         ));
     }
 
@@ -1914,7 +1961,7 @@ class TdrProcessController extends Controller
 
         $current_tdr = Tdr::with(['workorder.unit', 'component'])->find($current_tdr_processes->tdrs_id);
         $current_wo = $current_tdr->workorder;
-        $processNames = ProcessName::forPicker()->orderBy('name')->get();
+        $processNames = $this->processNamesForPart($current_tdr);
         $manual_id = $current_wo->unit->manual_id ?? null;
         $processes = Process::whereHas('manuals', fn($q) => $q->where('manual_id', $manual_id))
             ->orWhereIn('id', TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes))
@@ -1922,9 +1969,12 @@ class TdrProcessController extends Controller
             ->whereHas('process_name')
             ->get();
         $ndtProcessNames = ProcessName::whereIdentityName('NDT-%', 'like')->get();
-        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleProcessNameIds = $this->getEcEligibleProcessNameIds($current_tdr);
 
-        $vars = compact('current_tdr', 'current_wo', 'current_tdr_processes', 'processNames', 'processes', 'ndtProcessNames', 'ecEligibleProcessNameIds');
+        $machiningEcRequests = MachiningEcRequests::available($current_tdr_processes, $current_tdr)
+            ? app(MachiningEcRequests::class)->editorState($current_tdr_processes) : null;
+        $vars = compact('current_tdr', 'current_wo', 'current_tdr_processes', 'processNames', 'processes', 'ndtProcessNames',
+            'ecEligibleProcessNameIds', 'machiningEcRequests');
 
         if ($request->query('modal')) {
             return view('admin.tdr-processes.edit-form-modal', $vars);
@@ -1942,10 +1992,21 @@ class TdrProcessController extends Controller
      */
     public function update(Request $request, $id)
     {
-        return DB::transaction(function () use ($request, $id) {
+        $requests = $request->validate([
+            'edit_ec_requests' => ['sometimes', 'boolean'],
+            'ec_request_specs' => ['sometimes', 'array'],
+            'ec_request_specs.*' => ['integer', 'distinct', 'min:1'],
+            'ec_append_confirmation' => ['nullable', 'string', 'regex:/^\d+:\d+$/'],
+        ]);
+        $editsEcRequests = $request->boolean('edit_ec_requests');
+        $save = function () use ($request, $id, $requests, $editsEcRequests) {
         $tdrId = TdrProcess::findOrFail($id)->tdrs_id;
-        Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
+        $tdr = Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
+        $tdr->assertActiveRoute();
         $current_tdr_processes = TdrProcess::lockForUpdate()->findOrFail($id);
+        abort_if($current_tdr_processes->ec_source_machining_id, 422, 'Manage this EC request from its Machining repair or Form #120.');
+        $canEditEcRequests = MachiningEcRequests::available($current_tdr_processes, $tdr);
+        abort_if($editsEcRequests && !$canEditEcRequests, 422, 'EC requests can only be edited on Machining.');
 
         if ($this->assignedRoStructureIsRestricted($request, $current_tdr_processes)) {
             $message = __('A process with an assigned RO can only be changed by an Admin or Manager.');
@@ -1974,14 +2035,14 @@ class TdrProcessController extends Controller
             || (is_string($rawStandaloneIn) && strcasecmp($rawStandaloneIn, 'on') === 0)
             || (is_string($rawStandaloneIn) && strcasecmp($rawStandaloneIn, 'true') === 0);
 
-        if ($current_tdr_processes->standalone_ec_only && ! $requestWantsStandaloneEc) {
+        if (!$tdr->usesStandaloneEc() && $current_tdr_processes->standalone_ec_only && ! $requestWantsStandaloneEc) {
             if ($current_tdr_processes->in_traveler) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'processes' => __('An EC step inside Traveler cannot be removed by editing. Keep EC only selected.'),
                 ]);
             }
             $tdrIdForRedirect = $current_tdr_processes->tdrs_id;
-            $current_tdr_processes->delete();
+            $this->deleteTdrOperation($request, $current_tdr_processes);
             if ($request->wantsJson() || $request->ajax()) {
                 return response()->json(['success' => true, 'tdrId' => $tdrIdForRedirect]);
             }
@@ -2027,11 +2088,27 @@ class TdrProcessController extends Controller
         $oldProcessNamesId = $current_tdr_processes->process_names_id;
         $oldProcesses = TdrProcess::normalizeStoredProcessIds($current_tdr_processes->processes);
         $newProcessNamesId = $processData['process_names_id'];
-        $ecEligibleIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleIds = $this->getEcEligibleProcessNameIds($tdr);
 
         $ecProcessNameId = $this->getEcProcessNameId();
         $isEcName = $ecProcessNameId && (int) $newProcessNamesId === (int) $ecProcessNameId;
         $standaloneEcRow = $isEcName && $requestWantsStandaloneEc;
+        $processName = ProcessName::findOrFail($newProcessNamesId);
+        if ($tdr->usesStandaloneEc()) {
+            if ($processName->hasIdentity(ProcessName::LEGACY_INTERNAL_MACHINING_NAMES)
+                || $isEcName !== ($current_tdr_processes->processName?->hasIdentity('EC') ?? false)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'processes' => __('Use Machining for internal work and add EC as a separate process.'),
+                ]);
+            }
+            $standaloneEcRow = $isEcName;
+        }
+
+        if ($current_tdr_processes->in_traveler && $current_tdr_processes->standalone_ec_only && !$standaloneEcRow) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'processes' => __('An EC step inside Traveler cannot be removed by editing.'),
+            ]);
+        }
 
         if ($standaloneEcRow && count(array_filter($processesArray)) === 0) {
             $msg = __('“EC only” requires at least one specification process selected.');
@@ -2066,7 +2143,6 @@ class TdrProcessController extends Controller
 
         // Обрабатываем plus_process: если это NDT процесс, сохраняем дополнительные NDT process_names_id
         $plusProcess = null;
-        $processName = ProcessName::find($processData['process_names_id']);
         if ($processName && strpos($processName->identityName(), 'NDT-') === 0) {
             $plusProcess = $processData['plus_process'] ?? null;
         }
@@ -2098,14 +2174,23 @@ class TdrProcessController extends Controller
         $oldKind = \App\Services\TdrMachiningSelection::kind(ProcessName::find($oldProcessNamesId));
         $newKind = \App\Services\TdrMachiningSelection::kind($processName);
         if ($oldKind && $newKind) $dataToUpdate['ec'] = $ecValue = $newKind === 'EC';
+        if ($canEditEcRequests && (!$editsEcRequests || !$processName->hasIdentity('Machining'))) {
+            MachiningEcRequests::guardRepairs($current_tdr_processes, $processName->hasIdentity('Machining') ? $processesArray : []);
+        }
+        abort_if($editsEcRequests && !$processName->hasIdentity('Machining'), 422, 'EC requests can only be edited on Machining.');
         $current_tdr_processes->update($dataToUpdate);
+        if ($editsEcRequests) {
+            $current_tdr_processes->setRelation('processName', $processName);
+            app(MachiningEcRequests::class)->sync($current_tdr_processes, $tdr,
+                array_map('intval', $requests['ec_request_specs'] ?? []), $request->user(), $requests['ec_append_confirmation'] ?? null);
+        }
 
         // Обработка EC записи при обновлении EC-eligible процесса (Machining, RIL)
         $isOldEcEligible = in_array((int)$oldProcessNamesId, $ecEligibleIds);
 
         // Ordinary Traveler edits preserve its explicit steps. An intentional
         // AT/EC variant change also synchronizes the undated linked EC operation.
-        if ($oldKind && $newKind && ($oldKind !== $newKind || !$current_tdr_processes->in_traveler)) {
+        if (!$tdr->usesStandaloneEc() && $oldKind && $newKind && ($oldKind !== $newKind || !$current_tdr_processes->in_traveler)) {
             \App\Services\TdrMachiningEc::sync($current_tdr_processes, $oldProcesses);
         } elseif (!$current_tdr_processes->in_traveler && ($isOldEcEligible || $isNewEcEligible)) {
             $this->handleEcProcessOnEcEligibleUpdate(
@@ -2124,7 +2209,9 @@ class TdrProcessController extends Controller
         }
         return redirect()->route('tdr-processes.processes', ['tdrId' => $validated['tdrs_id']])
             ->with('success', 'TDR for Component updated successfully');
-        });
+        };
+
+        return $editsEcRequests ? EcRegisterEntry::withFormLineLock($save) : DB::transaction($save);
     }
 
 
@@ -2148,6 +2235,8 @@ class TdrProcessController extends Controller
 
         // Находим запись по ID
         $tdrProcess = TdrProcess::findOrFail($tdr_process);
+        $standalone = EcStandaloneRegister::isStandaloneProcess($tdrProcess);
+        abort_if($standalone && $tdrProcess->tdrs_id !== $tdr->id, 422, 'This EC belongs to another TDR part.');
 
         $block = $this->processDeletionBlock($request, $tdrProcess);
         if ($block !== null) {
@@ -2159,7 +2248,7 @@ class TdrProcessController extends Controller
             return redirect()->back()->with('error', $message);
         }
 
-        $ecEligibleIds = $this->getEcEligibleProcessNameIds();
+        $ecEligibleIds = $this->getEcEligibleProcessNameIds($tdr);
 
         // Проверяем, является ли удаляемая запись EC-eligible процессом (Machining, RIL)
         $isEcEligible = in_array((int)$tdrProcess->process_names_id, $ecEligibleIds);
@@ -2178,7 +2267,7 @@ class TdrProcessController extends Controller
 
         // Если processes пустой, удаляем всю запись
         if (count($processData) === 0) {
-            $tdrProcess->delete();
+            $this->deleteTdrOperation($request, $tdrProcess);
             $isMachining = in_array((int)$tdrProcess->process_names_id, $this->getEcEligibleProcessNameIds());
             if ($isMachining && $processesToRemoveFromEC) {
                 $this->handleEcProcessOnMachiningDelete($tdrId, $processesToRemoveFromEC);
@@ -2188,10 +2277,10 @@ class TdrProcessController extends Controller
 
         // Machining is one visual row containing several specifications.
         // Its row-level Delete has no individual specification to remove.
-        $deleteMachiningRow = ! $request->filled('process')
-            && ProcessName::isMachiningPrintedForm($tdrProcess->processName);
-        if (count($processData) === 1 || $deleteMachiningRow) {
-            $tdrProcess->delete();
+        $deleteWholeRow = ! $request->filled('process')
+            && ($standalone || ProcessName::isMachiningPrintedForm($tdrProcess->processName));
+        if (count($processData) === 1 || $deleteWholeRow) {
+            $this->deleteTdrOperation($request, $tdrProcess);
             if ($isEcEligible && $processesToRemoveFromEC) {
                 $this->handleEcProcessOnEcEligibleDelete($tdrId, $processesToRemoveFromEC);
             }
@@ -2203,6 +2292,9 @@ class TdrProcessController extends Controller
             return (int)$process !== (int)$processToRemove;
         });
 
+        if (MachiningEcRequests::available($tdrProcess, $tdr)) {
+            MachiningEcRequests::guardRepairs($tdrProcess, array_values($processData));
+        }
         $tdrProcess->processes = array_values($processData);
         $tdrProcess->save();
 
@@ -2252,11 +2344,13 @@ class TdrProcessController extends Controller
                 $remaining[$id] = $wholeRow ? [] : array_values(array_diff($specifications, $selected));
             }
 
-            $remaining = $this->includeSelectedDeletionEcUpdates($request, $processes, $remaining, $ecNameId);
+            if (!$tdr->usesStandaloneEc()) {
+                $remaining = $this->includeSelectedDeletionEcUpdates($request, $processes, $remaining, $ecNameId);
+            }
             foreach ($remaining as $id => $specifications) {
                 $process = $processes->get($id);
                 if ($specifications === []) {
-                    $process->delete();
+                    $this->deleteTdrOperation($request, $process);
                 } else {
                     $process->update([
                         'processes' => $specifications,
@@ -2268,6 +2362,31 @@ class TdrProcessController extends Controller
         });
 
         return response()->noContent();
+    }
+
+    private function deleteTdrOperation(Request $request, TdrProcess $process): void
+    {
+        $machining = $process->processName?->hasIdentity('Machining') ?? false;
+        if (!$machining && !EcStandaloneRegister::isStandaloneProcess($process)) {
+            $process->delete();
+            return;
+        }
+
+        DB::transaction(function () use ($request, $process, $machining): void {
+            $tdr = Tdr::whereKey($process->tdrs_id)->lockForUpdate()->firstOrFail();
+            $locked = $tdr->tdrProcesses()->whereKey($process->id)->lockForUpdate()->firstOrFail();
+            abort_unless($machining ? $locked->processName?->hasIdentity('Machining') : EcStandaloneRegister::isStandaloneProcess($locked),
+                422, 'This process changed. Reload the process list.');
+            if ($block = $this->processDeletionBlock($request, $locked)) {
+                abort($block[0], $block[1]);
+            }
+            if ($machining) {
+                MachiningEcRequests::guardRepairs($locked, []);
+            } else {
+                app(EcStandaloneRegister::class)->archiveDraftFromTdr($locked, $request->user());
+            }
+            abort_unless($locked->delete(), 422, 'The process could not be removed.');
+        });
     }
 
     private function processDeletionBlock(Request $request, TdrProcess $process): ?array
@@ -2593,7 +2712,8 @@ class TdrProcessController extends Controller
 
             // Обновляем порядок процессов в транзакции
             return DB::transaction(function() use ($processIds, $tdrId, $request) {
-                Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
+                $tdr = Tdr::whereKey($tdrId)->lockForUpdate()->firstOrFail();
+                $tdr->assertActiveRoute();
                 $current = TdrProcess::with('processName')->where('tdrs_id', $tdrId)->orderBy('id')->lockForUpdate()->get();
                 $visibleIds = $current->filter(fn ($row) => !$row->ignore_row && $row->processName)->pluck('id')->all();
                 if (array_diff($visibleIds, $processIds)) {
@@ -2640,7 +2760,7 @@ class TdrProcessController extends Controller
                 }
                 foreach ($plan as $ids) {
                     $source = TdrProcess::findOrFail($ids[0]);
-                    if ($mergeService::kind($source->processName) === 'EC') {
+                    if (!$tdr->usesStandaloneEc() && $mergeService::kind($source->processName) === 'EC') {
                         \App\Services\TdrMachiningEc::sync($source, $source->processes);
                     }
                 }
@@ -2662,6 +2782,9 @@ class TdrProcessController extends Controller
 
     public function updateDate(\Illuminate\Http\Request $request, \App\Models\TdrProcess $tdrProcess)
     {
+        if (!$tdrProcess->hasAssignedExternalRo() || $request->has('date_start')) {
+            $tdrProcess->tdr?->assertActiveRoute();
+        }
         $isAjax = $request->ajax()
             || $request->expectsJson()
             || $request->header('X-Requested-With') === 'XMLHttpRequest';

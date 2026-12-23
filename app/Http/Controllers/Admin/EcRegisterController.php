@@ -9,7 +9,10 @@ use App\Models\ProjectSetting;
 use App\Models\TdrProcess;
 use App\Models\UserUiSetting;
 use App\Models\Workorder;
+use App\Services\EcApprovalPresets;
+use App\Services\EcDocumentLibrary;
 use App\Services\EcForm120;
+use App\Services\EcStandaloneRegister;
 use App\Services\EcWorkorderFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -24,7 +27,6 @@ use Throwable;
 
 class EcRegisterController extends Controller
 {
-    private const APPROVAL_PRESET_SETTING = 'ec.approval_presets';
     private const TEXT_FILTER_COLUMNS = [
         'C' => 'description', 'D' => 'assembly_part_number', 'E' => 'affected_part_number',
         'H' => 'approval_number', 'J' => 'workorder_number', 'K' => 'notes',
@@ -43,6 +45,10 @@ class EcRegisterController extends Controller
             .EcRegisterEntry::WO_SORT.") ELSE workorder_number END",
         'K' => 'notes',
     ];
+
+    public function __construct(private readonly EcApprovalPresets $approvalPresets)
+    {
+    }
 
     public function index(Request $request, EcForm120 $form)
     {
@@ -63,7 +69,7 @@ class EcRegisterController extends Controller
         $all = EcRegisterEntry::query()->visible();
         $query = $this->filteredRegister(clone $all, $filters);
         $matching = !$json && $filters ? $query->pluck('id')->flip() : null;
-        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()
+        $entries = ($json ? $query : $all)->withCorrespondence()->withWorksheetDocuments()->withRevisionSummary()
             ->inEntryOrder($filters['sort'] ?? null)->get();
         $total = $matching?->count() ?? $entries->count();
         $sampleClasses = $this->sampleClasses($form, $entries);
@@ -92,14 +98,14 @@ class EcRegisterController extends Controller
                 $sampleClasses[$entry->id] ?? [], !$matching || $matching->has($entry->id),
             )),
             'customers' => $customers,
-            'approvalPresets' => $this->approvalPresets(),
+            'approvalPresets' => $this->approvalPresets->current(),
         ] + $this->themeSettings($request));
     }
 
     public function updateApprovalPresets(Request $request): JsonResponse
     {
         if (is_array($request->input('options'))) {
-            $request->merge(['options' => $this->normalizeApprovalChoices($request->input('options'))]);
+            $request->merge(['options' => $this->approvalPresets->normalize($request->input('options'))]);
         }
         $data = $request->validate([
             'revision' => ['required', 'integer', 'min:0'],
@@ -112,13 +118,13 @@ class EcRegisterController extends Controller
 
         return DB::transaction(function () use ($data, $options): JsonResponse {
             DB::table('project_settings')->insertOrIgnore([
-                'key' => self::APPROVAL_PRESET_SETTING,
-                'value' => json_encode($this->defaultApprovalPresets(), JSON_THROW_ON_ERROR),
+                'key' => EcApprovalPresets::SETTING,
+                'value' => json_encode($this->approvalPresets->defaults(), JSON_THROW_ON_ERROR),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
-            $setting = ProjectSetting::query()->where('key', self::APPROVAL_PRESET_SETTING)->lockForUpdate()->firstOrFail();
-            $current = $this->approvalPresets($setting->value);
+            $setting = ProjectSetting::query()->where('key', EcApprovalPresets::SETTING)->lockForUpdate()->firstOrFail();
+            $current = $this->approvalPresets->current($setting->value);
             if ((int) $data['revision'] !== $current['revision']) {
                 return response()->json([
                     'message' => 'The choices changed since you opened this list. Load the saved choices before applying your edits.',
@@ -130,50 +136,6 @@ class EcRegisterController extends Controller
 
             return response()->json($setting->value);
         });
-    }
-
-    private function defaultApprovalPresets(): array
-    {
-        return ['revision' => 0, 'options' => EcRegisterEntry::DEFAULT_APPROVAL_CHOICES];
-    }
-
-    private function approvalPresets(?array $presets = null): array
-    {
-        $presets ??= ProjectSetting::valueFor(self::APPROVAL_PRESET_SETTING, $this->defaultApprovalPresets());
-        $presets['options'] = $this->normalizeApprovalChoices($presets['options']);
-
-        return $presets;
-    }
-
-    private function normalizeApprovalChoices(array $options): array
-    {
-        return array_map(static function ($option) {
-            if (is_string($option)) {
-                $label = trim($option);
-                return ['label' => $label, 'action' => EcRegisterEntry::legacyApprovalAction($label) ?? 'text'];
-            }
-            if (is_array($option) && is_string($option['label'] ?? null)) {
-                $option['label'] = trim($option['label']);
-            }
-            return $option;
-        }, $options);
-    }
-
-    private function selectedApprovalChoice(Request $request): ?array
-    {
-        if (!$request->filled('approval_choice')) return null;
-
-        $data = $request->validate([
-            'approval_choice' => 'required|string|max:100',
-            'approval_choices_revision' => 'required|integer|min:0',
-        ]);
-        $presets = $this->approvalPresets();
-        $choice = collect($presets['options'])->firstWhere('label', $data['approval_choice']);
-        if (!$choice || $presets['revision'] !== (int) $data['approval_choices_revision']) {
-            throw ValidationException::withMessages(['approval_choice' => 'The approval choices changed. Reload the worksheet to choose again.']);
-        }
-
-        return $choice;
     }
 
     private function worksheetPosition(mixed $value): ?array
@@ -420,6 +382,7 @@ class EcRegisterController extends Controller
                 'description' => $component?->name ?: ($source->description ?: $tdr->description),
                 'assembly_part_number' => $component?->assy_part_number ?: $tdr->workorder->unit?->part_number,
                 'affected_part_number' => $component?->part_number,
+                'affected_serial_number' => EcRegisterEntry::knownSerial($tdr->serial_number),
                 'applicability' => $manual?->plane?->type,
                 'workorder_number' => (string) $tdr->workorder->number,
                 'approval_number' => $source->concession_number,
@@ -428,14 +391,16 @@ class EcRegisterController extends Controller
             ]);
         }
 
-        return view('admin.ec.register.edit', compact('entry', 'source') + $this->themeSettings($request));
+        return view('admin.ec.register.edit', compact('entry', 'source') + [
+            'approvalPresets' => $this->approvalPresets->current(),
+        ] + $this->themeSettings($request));
     }
 
     public function store(Request $request, EcForm120 $form)
     {
         $inline = $request->boolean('inline');
         $data = $this->validatedEntry($request);
-        $choice = $this->selectedApprovalChoice($request);
+        $choice = $this->approvalPresets->selected($request);
         $options = $request->validate([
             'source' => 'nullable|integer|min:1',
             'draft_token' => ['required_if:inline,1', 'nullable', 'regex:/\A[a-f0-9]{32}\z/'],
@@ -469,6 +434,9 @@ class EcRegisterController extends Controller
             if ($source && $source->tdr->workorder_id !== $workorder?->id) {
                 throw ValidationException::withMessages(['workorder_number' => 'Use the Work Order from the selected EC process.']);
             }
+            if ($source) {
+                $data['affected_serial_number'] = EcRegisterEntry::knownSerial($source->tdr->serial_number);
+            }
             if ($inline) {
                 $data += $workorder ? array_filter($this->workorderDetails($workorder), fn ($value) => $value !== null) : [];
                 $data += ['type' => 'CONC', 'status' => 'draft', 'description' => ''];
@@ -485,23 +453,73 @@ class EcRegisterController extends Controller
             return $entry;
         });
 
-        return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
-            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
+        $prompt = $entry->wasRecentlyCreated ? \App\Services\EcScrap::prompt($entry) : null;
+        return $inline ? $this->inlineResponse($entry, $form, $filters, $prompt)
+            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.')
+                ->with('ec_scrap_prompt', (bool) $prompt);
     }
 
     public function edit(Request $request, int $entry)
     {
-        $entry = EcRegisterEntry::query()->visible()->with('workorder')->findOrFail($entry);
+        $entry = EcRegisterEntry::query()->visible()->with(['workorder', 'orderNewEvent', 'tdrProcess.tdr',
+            'tdrProcess.ecSourceMachining', 'tdrProcess.ecSourceSpecification',
+            'revisions' => fn ($revisions) => $revisions->orderBy('number')])->findOrFail($entry);
+        $selection = $request->query('revision');
+        $revision = null;
+        if ($selection === 'new') {
+            abort_unless($entry->canAddRevision(), 404);
+        } elseif ($selection !== null) {
+            abort_unless(is_string($selection) && ctype_digit($selection), 404);
+            $revision = $entry->revisions->find($selection);
+            abort_unless($revision, 404);
+        }
+        $documents = !$entry->workorder || $selection === 'new' ? collect()
+            : ($revision ? $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $revision->id)->get()
+                : $entry->documents()->get());
 
         return view('admin.ec.register.edit', [
             'entry' => $entry,
+            'embedded' => $request->boolean('card_window'),
+            'revision' => $revision,
+            'selection' => $selection,
+            'approvalPresets' => $this->approvalPresets->current(),
             'worksheetUrl' => $this->worksheetReturnUrl($request->query('worksheet_query')),
-            'documents' => $entry->workorder ? $entry->documents()->get() : collect(),
-            'history' => $entry->events()
+            'documents' => $documents,
+            'history' => $request->user()->roleIs('Admin') ? $entry->events()
                 ->whereNot(fn ($query) => $query->where('action', 'Updated')
                     ->whereNull('user_id')->where('actor', 'Form #120 colors import'))
-                ->latest('id')->get(),
+                ->latest('id')->get() : collect(),
         ] + $this->themeSettings($request));
+    }
+
+    public function library(int $entry, EcDocumentLibrary $library): JsonResponse
+    {
+        $record = EcRegisterEntry::query()->visible()->with('workorder')->findOrFail($entry);
+        abort_unless($record->workorder, 404);
+
+        return response()->json(['workorder_id' => $record->workorder_id, 'documents' => $library->list($record->workorder)])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function row(int $entry, EcForm120 $form): JsonResponse
+    {
+        return response()->json(['row' => $this->worksheetRowMarkup($entry, $form)])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function scrap(Request $request, int $entry, \App\Services\EcScrap $scrap): JsonResponse
+    {
+        $data = $request->validate([
+            'confirmed' => 'required|accepted', 'token' => 'required|string|size:64',
+            'revision_id' => 'nullable|integer|min:1', 'decision' => 'required|in:scrap_only,order_new',
+            'assembly_id' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
+            'expected_order_id' => 'nullable|integer|min:0|prohibited_unless:decision,order_new',
+            'confirm_archived_order' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
+            'scrapped_on' => 'required|date_format:Y-m-d|before_or_equal:today',
+            'scrap_reason' => 'required|string|max:1000',
+        ]);
+
+        return response()->json($scrap->confirm($entry, $request->user(), $data));
     }
 
     public function update(Request $request, int $entry, EcForm120 $form)
@@ -509,7 +527,7 @@ class EcRegisterController extends Controller
         $inline = $request->boolean('inline');
         $worksheetUrl = $inline ? null : $this->worksheetReturnUrl($request->input('worksheet_query'));
         $data = $this->validatedEntry($request);
-        $choice = $this->selectedApprovalChoice($request);
+        $choice = $this->approvalPresets->selected($request);
         $request->validate(['clear_approval_rejection' => ['sometimes', 'boolean', 'prohibits:approval_choice']]);
         $clearRejection = $request->boolean('clear_approval_rejection');
         $version = $request->validate(['version' => 'required|integer|min:1'])['version'];
@@ -519,12 +537,15 @@ class EcRegisterController extends Controller
             if ($entry->version !== (int) $version) {
                 throw ValidationException::withMessages(['version' => 'This record changed. Reopen it before saving again.']);
             }
+            if ($entry->tdr_process_id || $entry->orderNewEvent) {
+                unset($data['affected_serial_number']);
+            }
             $woNumber = $data['workorder_number'] ?? null;
             if (array_key_exists('workorder_number', $data) && ($woNumber !== $entry->workorder_number || (!$entry->workorder_id && $woNumber))) {
                 $workorder = $this->resolveWorkorder($woNumber, $woNumber !== $entry->workorder_number);
-                if ($workorder?->id !== $entry->workorder_id && ($entry->tdr_process_id || $entry->documents()->exists()
+                if ($workorder?->id !== $entry->workorder_id && ($entry->tdr_process_id || $entry->orderNewEvent || $entry->documents()->exists() || $entry->revisions()->exists()
                     || EcRegisterEntry::query()->whereKey($entry->id)->managedByMachining()->exists())) {
-                    throw ValidationException::withMessages(['workorder_number' => 'This record is linked to an EC process or PDF on its Work Order.']);
+                    throw ValidationException::withMessages(['workorder_number' => 'This record is linked to an EC process, PDF or revision on its Work Order.']);
                 }
                 $entry->workorder_id = $workorder?->id;
                 if ($inline && $workorder) {
@@ -556,7 +577,16 @@ class EcRegisterController extends Controller
             return $entry;
         });
 
-        return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters)
+        $prompt = $entry->wasChanged(['status', 'approval_choice', 'approval_number'])
+            ? \App\Services\EcScrap::prompt($entry) : null;
+        if (!$inline && ($request->boolean('card_window') || $prompt)) {
+            return redirect()->route('ec.register.edit', ['entry' => $entry,
+                'card_window' => $request->boolean('card_window') ? 1 : null,
+                'worksheet_query' => $request->input('worksheet_query')])
+                ->with('ec_notice', 'EC record saved.')->with('ec_scrap_prompt', (bool) $prompt);
+        }
+
+        return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters, $prompt)
             : redirect($worksheetUrl ?? route('ec.register.edit', $entry))->with('ec_notice', 'EC record saved.');
     }
 
@@ -638,7 +668,7 @@ class EcRegisterController extends Controller
 
     private function submittedChoice(string $source): array
     {
-        $choice = collect($this->approvalPresets()['options'])->firstWhere('action', 'sent')
+        $choice = collect($this->approvalPresets->current()['options'])->firstWhere('action', 'sent')
             ?? ['label' => 'Submitted', 'action' => 'sent'];
 
         return $choice + ['source' => $source];
@@ -659,42 +689,28 @@ class EcRegisterController extends Controller
         return empty($change['sent_on']);
     }
 
-    public function destroy(Request $request, int $entry)
+    public function destroy(Request $request, int $entry, EcStandaloneRegister $standalone)
     {
-        $version = (int) $request->validate(['version' => 'required|integer|min:1'])['version'];
-        DB::transaction(function () use ($request, $entry, $version): void {
-            $record = EcRegisterEntry::withTrashed()->visible()->lockForUpdate()->findOrFail($entry);
-            if ($record->trashed()) {
-                return;
-            }
-            if ($record->version !== $version) {
-                throw ValidationException::withMessages(['version' => 'This record changed. Reload the worksheet before deleting it.']);
-            }
-
-            $record->recordEvent('Deleted', $record->only(['version', 'form_line', 'workorder_id', 'tdr_process_id', 'approval_number']), $request->user());
-            // Release the unique link so a new register row can be created from the same TDR process.
-            $record->tdr_process_id = null;
-            $record->version++;
-            $record->save();
-            $record->delete();
-        });
+        $data = $request->validate(['version' => 'required|integer|min:1', 'remove_process' => 'sometimes|boolean']);
+        $standalone->archiveFromRegister($entry, (int) $data['version'], $request->boolean('remove_process'), $request->user());
 
         return response()->noContent();
     }
 
-    public function upload(Request $request, int $entry)
+    public function upload(Request $request, EcDocumentLibrary $library, int $entry)
     {
         $data = $request->validate([
             'direction' => ['required', Rule::in(array_keys(EcRegisterEntry::DOCUMENT_DIRECTIONS))],
             'workorder_id' => 'sometimes|required|integer|min:1',
             'approval_number' => 'sometimes|required|string|max:100',
             'version' => 'required_with:approval_number|integer|min:1',
-            'pdf' => 'required|file|mimes:pdf|mimetypes:application/pdf|max:51200',
+            'pdf' => 'required_without:library_pdf_id|prohibits:library_pdf_id|file|mimes:pdf|mimetypes:application/pdf|max:51200',
+            'library_pdf_id' => 'sometimes|required|integer|min:1',
         ]);
         $media = null;
         $approval = null;
         try {
-            $media = DB::transaction(function () use ($request, $entry, $data, &$media, &$approval) {
+            $media = DB::transaction(function () use ($request, $library, $entry, $data, &$media, &$approval) {
                 $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
                 $workorder = $entry->workorder;
                 if (!$workorder) {
@@ -717,7 +733,11 @@ class EcRegisterController extends Controller
                     ]);
                 }
 
-                $hash = hash_file('sha256', $data['pdf']->getRealPath());
+                $source = isset($data['library_pdf_id']) ? $library->file($workorder, $data['library_pdf_id']) : null;
+                $file = $source ? $source->getPath() : $data['pdf'];
+                $originalName = $source ? $library->originalName($source) : $data['pdf']->getClientOriginalName();
+                $hash = hash_file('sha256', $source ? $file : $file->getRealPath());
+                abort_if($hash === false, 422, 'The PDF could not be read.');
                 $duplicate = $entry->documents()
                     ->where('custom_properties->direction', $data['direction'])
                     ->where('custom_properties->sha256', $hash)->first();
@@ -747,9 +767,15 @@ class EcRegisterController extends Controller
                     return $duplicate;
                 }
 
-                $name = $data['direction'] === 'send' ? 'Send' : 'EC '.preg_replace('/^EC\s+/i', '', $number);
+                $name = match ($data['direction']) {
+                    'preparation' => 'Preparation',
+                    'send' => 'Send',
+                    'received' => 'EC '.preg_replace('/^EC\s+/i', '', $number),
+                };
                 $fileName = preg_replace('/[^A-Za-z0-9._ -]/', '-', Str::ascii($name));
-                $media = $workorder->addMedia($data['pdf'])
+                $attachment = $workorder->addMedia($file);
+                if ($source) $attachment->preservingOriginal();
+                $media = $attachment
                     ->usingName($name)
                     ->usingFileName($fileName.'.pdf')
                     ->withCustomProperties([
@@ -758,9 +784,9 @@ class EcRegisterController extends Controller
                         'ec_register_entry_id' => $entry->id,
                         'direction' => $data['direction'],
                         'document_name' => $name,
-                        'original_name' => $data['pdf']->getClientOriginalName(),
+                        'original_name' => $originalName,
                         'sha256' => $hash,
-                    ])->toMediaCollection('pdfs', 'private');
+                    ] + ($source ? ['library_media_id' => $source->id] : []))->toMediaCollection('pdfs', 'private');
                 $entry->recordEvent('PDF attached', ['name' => $name, 'media_id' => $media->id], $request->user());
 
                 return $media;
@@ -861,13 +887,14 @@ class EcRegisterController extends Controller
 
     private function validatedEntry(Request $request): array
     {
-        $this->normalizeDates($request, ['issue_date', 'sent_on']);
+        $this->normalizeDates($request, ['issue_date', 'sent_on', 'received_on']);
 
         $inline = $request->boolean('inline');
         $rules = [
             'inline' => 'nullable|boolean',
             'approval_number' => ($inline ? '' : 'required_if:status,approved|').'nullable|string|max:100',
             'sent_on' => 'nullable|date_format:Y-m-d',
+            'received_on' => 'nullable|date_format:Y-m-d',
             'issue_date' => ($inline ? '' : 'required_if:status,approved|').'nullable|date_format:Y-m-d',
             'workorder_number' => 'nullable|string|max:100',
             'notes' => 'nullable|string|max:4000',
@@ -878,16 +905,21 @@ class EcRegisterController extends Controller
             'cell_colors.*.bold' => 'sometimes|required|boolean',
         ];
         $formRules = [
+            'ec_fee' => EcRegisterEntry::FEE_RULES,
             'description' => 'required|string|max:500',
             'type' => 'required|in:CONC,RDA',
             'assembly_part_number' => 'nullable|string|max:150',
             'affected_part_number' => 'nullable|string|max:150',
+            'affected_serial_number' => 'nullable|string|max:255',
             'applicability' => 'nullable|string|max:150',
             'applicability_variant' => 'nullable|string|max:150',
             'status' => ['required', Rule::in(array_keys(EcRegisterEntry::STATUSES))],
         ];
         $data = $request->validate($rules + ($inline ? [] : $formRules));
         unset($data['inline']);
+        if (array_key_exists('affected_serial_number', $data)) {
+            $data['affected_serial_number'] = EcRegisterEntry::knownSerial($data['affected_serial_number']);
+        }
         if ($inline) {
             if (preg_match('/^(?:WO?\s*)?(\d{1,12})$/iD', $data['workorder_number'] ?? '', $number)) {
                 $data['workorder_number'] = 'W '.(int) $number[1];
@@ -903,17 +935,25 @@ class EcRegisterController extends Controller
             ? $form->sampleClasses($entries, config('archive.ec_form_120_template')) : [];
     }
 
-    private function inlineResponse(EcRegisterEntry $entry, EcForm120 $form, array $filters)
+    private function inlineResponse(EcRegisterEntry $entry, EcForm120 $form, array $filters, ?array $prompt = null)
     {
-        $entry = EcRegisterEntry::query()->visible()->withCorrespondence()->withWorksheetDocuments()->findOrFail($entry->id);
         $query = $this->filteredRegister(EcRegisterEntry::query()->visible(), $filters);
-        $styles = $this->sampleClasses($form, [$entry]);
 
         return response()->json([
-            'row' => view('admin.ec.register.sheet-row', ['entry' => $entry, 'format' => $styles[$entry->id] ?? []])->render(),
+            'row' => $this->worksheetRowMarkup($entry->id, $form),
+            'scrapPrompt' => $prompt,
             'visible' => (clone $query)->whereKey($entry->id)->exists(),
             'total' => $query->count(),
         ]);
+    }
+
+    private function worksheetRowMarkup(int $id, EcForm120 $form): string
+    {
+        $entry = EcRegisterEntry::query()->visible()->withCorrespondence()->withWorksheetDocuments()
+            ->withRevisionSummary()->findOrFail($id);
+        $styles = $this->sampleClasses($form, [$entry]);
+
+        return view('admin.ec.register.sheet-row', ['entry' => $entry, 'format' => $styles[$id] ?? []])->render();
     }
 
     private function normalizeDates(Request $request, array $fields): void

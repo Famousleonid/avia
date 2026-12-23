@@ -11,6 +11,7 @@
         init(config) {
             this.config = config;
             this.descriptionDrafts = {...(config?.specificationDescriptions || {})};
+            this.ecRequests = new Set(Object.keys(config?.machiningEcRequests || {}));
             this.specificationCache = new Map();
             this.processLoadVersion = 0;
             if (!this.config || !document.getElementById('editCPForm')) return;
@@ -53,10 +54,13 @@
                 label.className = 'edit-spec-description-label';
                 const title = document.createElement('span');
                 title.textContent = input.nextElementSibling.textContent;
+                if (this.config.machiningEcRequests !== null && this.config.machiningEcRequests !== undefined) {
+                    title.textContent = '• ' + title.textContent;
+                }
                 const field = document.createElement('textarea');
                 field.className = 'form-control form-control-sm';
                 field.name = 'specification_descriptions[' + input.value + ']';
-                field.maxLength = 10000; field.rows = 3; field.placeholder = 'Description';
+                field.maxLength = 10000; field.rows = 2; field.placeholder = 'Description';
                 field.setAttribute('aria-label', 'Description: ' + title.textContent);
                 this.descriptionDrafts ??= {...(this.config.specificationDescriptions || {})};
                 field.value = this.descriptionDrafts[input.value] ?? (document.querySelector('#editCPForm [name="description"]')?.value || '');
@@ -67,10 +71,64 @@
                     next?.focus({preventScroll: true});
                 });
                 label.append(title, remove);
-                row.append(label, field);
+                row.append(label);
+                if (this.config.machiningEcRequests !== null && this.config.machiningEcRequests !== undefined) {
+                    row.classList.add('has-ec-request');
+                    row.append(this.renderEcRequest(input.value, title));
+                }
+                row.append(field);
                 target.append(row);
             });
             this.showDescriptions(container, true);
+            this.syncEcRequestFields();
+        },
+
+        renderEcRequest(id, title) {
+            const repair = title.textContent.slice(2);
+            const control = document.createElement('div');
+            control.className = 'form-check edit-spec-ec-request';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.className = 'form-check-input';
+            input.id = 'ec-request-repair-' + id;
+            input.checked = this.ecRequests.has(id);
+            input.disabled = this.config.machiningEcRequests[id]?.locked === true;
+            input.setAttribute('aria-label', 'Request EC: ' + repair);
+            const renderTitle = () => { title.textContent = '• ' + repair + (input.checked ? ' (EC)' : ''); };
+            renderTitle();
+            const label = document.createElement('label');
+            label.className = 'form-check-label';
+            label.htmlFor = input.id;
+            label.textContent = 'Request EC';
+            control.append(input, label);
+            if (input.disabled) {
+                const note = document.createElement('div');
+                note.className = 'small text-body-secondary';
+                note.id = input.id + '-note';
+                note.textContent = 'To change the EC request, contact a manager or administrator.';
+                input.setAttribute('aria-describedby', note.id);
+                control.append(note);
+            }
+            input.addEventListener('change', () => {
+                if (input.checked) this.ecRequests.add(id);
+                else this.ecRequests.delete(id);
+                renderTitle();
+                this.syncEcRequestFields();
+            });
+            return control;
+        },
+
+        syncEcRequestFields() {
+            const target = document.querySelector('#editCPForm [data-ec-repair-fields]');
+            if (!target) return;
+            target.replaceChildren();
+            const field = (name, value) => {
+                const input = document.createElement('input');
+                input.type = 'hidden'; input.name = name; input.value = value;
+                target.append(input);
+            };
+            field('edit_ec_requests', '1');
+            this.ecRequests.forEach(id => field('ec_request_specs[]', id));
         },
 
         removeSpecificationButton(input, label, restoreFocus) {
@@ -574,7 +632,7 @@
 
                 const optionsContainer = processRow?.querySelector('.process-options');
                 optionsContainer?.querySelectorAll('.ndt-submit-value').forEach(input => input.remove());
-                optionsContainer?.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach(input => {
+                optionsContainer?.querySelectorAll('.edit-spec-list input:is([type="radio"], [type="checkbox"])').forEach(input => {
                     input.name = 'processes[0][process][]';
                 });
 

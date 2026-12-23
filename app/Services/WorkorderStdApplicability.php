@@ -57,6 +57,10 @@ class WorkorderStdApplicability
             return $process->workorder?->usesStdProcesses() && $this->appliesTo($process);
         }
 
+        if ($process->tdr?->isScrapped()) {
+            return false;
+        }
+
         if (in_array($process->processName?->identityName(), WorkorderStdListProcessesService::NAME_BY_KEY, true)
             && ! $process->tdr?->workorder?->usesStdProcesses()) {
             return false;

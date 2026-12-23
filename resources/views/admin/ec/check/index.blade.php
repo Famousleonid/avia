@@ -28,6 +28,52 @@
             background-color: var(--avia-surface-raised, var(--bs-body-bg));
         }
 
+        .ec-check-tdr {
+            min-width: 54rem;
+            table-layout: fixed;
+        }
+
+        .ec-check-results:has(.ec-check-tdr) {
+            container-type: inline-size;
+        }
+
+        .ec-check-tdr-part { width: 27%; }
+        .ec-check-tdr-status { width: 15%; }
+        .ec-check-tdr-explanation { width: 39%; }
+        .ec-check-tdr-decision { width: 19%; }
+
+        .ec-check-tdr > :is(thead, tbody) > tr > * {
+            padding: .55rem .75rem;
+            overflow-wrap: anywhere;
+        }
+
+        .ec-check-tdr .ec-check-guidance {
+            background-color: var(--bs-tertiary-bg);
+            line-height: 1.4;
+        }
+
+        .ec-check-guidance summary { cursor: pointer; }
+        .ec-check-decision {
+            /* Keep the visually hidden legend inside the table's scroll container. */
+            position: relative;
+        }
+
+        .ec-check-decision .form-check { min-height: 1.45em; margin-bottom: .2rem; }
+        .ec-check-decision .form-select {
+            width: calc(100% - 1.5em);
+            max-width: 13rem;
+            margin: .25rem 0 .35rem 1.5em;
+        }
+
+        @container (max-width: 54rem) {
+            .ec-check-tdr { min-width: 43rem; }
+            .ec-check-tdr-part { width: 23%; }
+            .ec-check-tdr-status { width: 19%; }
+            .ec-check-tdr-explanation { width: 34%; }
+            .ec-check-tdr-decision { width: 24%; }
+            .ec-check-tdr > :is(thead, tbody) > tr > * { padding: .45rem .55rem; }
+        }
+
         body:has([data-ec-apply]) #globalConfirmBody {
             max-height: 55dvh;
             overflow: auto;
@@ -47,7 +93,11 @@
             @endif
         </div>
         <p class="small text-body-secondary mb-3">
-            {{ $source === 'excel' ? 'Compare workbook values with Form #120.' : 'Review your selections before applying changes to Form #120.' }}
+            @if($source === 'excel')
+                Compare workbook values with Form #120.
+            @else
+                Choose a decision, then use <strong>Review selected</strong> to preview changes and <strong>Apply selected</strong> to save them to Form #120.
+            @endif
         </p>
         <nav class="nav nav-pills gap-1 border-bottom pb-2 mb-3" aria-label="Comparison source">
             <a href="{{ route('ec.check.index') }}" class="nav-link py-1 {{ $source === 'tdr' ? 'active' : '' }}"
@@ -128,9 +178,10 @@
                     @include('admin.ec.check.excel')
                 @endif
             </div>
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 py-2">
+            <div @class(['d-flex align-items-center flex-wrap gap-2 py-2', 'justify-content-between' => $source === 'excel'])>
                 <span class="small text-body-secondary" data-ec-selected aria-live="polite">0 selected</span>
-                <button class="btn btn-sm btn-info" type="button" data-ec-review disabled>Review selected</button>
+                <button @class(['btn btn-sm', 'btn-primary' => $source === 'tdr', 'btn-info' => $source === 'excel'])
+                        type="button" data-ec-review disabled>Review selected</button>
             </div>
             @if($source === 'tdr')
                 <div class="alert alert-danger" role="alert" data-ec-confirm-error hidden>Unable to open confirmation. Reload Check EC and try again.</div>

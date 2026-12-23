@@ -179,6 +179,9 @@
         ],
     ]);
     $logDetailOptions = collect($logRows)
+        ->filter(fn (array $row): bool => (! \App\Services\LogCardChildPositions::missing($row)
+                && ! \App\Services\LogCardChildPositions::missingFromTdr($row))
+            || \App\Services\LogCardChildPositions::hasOutgoingReplacement($row))
         ->map(function (array $row, int $index) use ($firstNonBlank, $formatDetailOptionLabel, $certificateLogComponents, $logRowLifeRemarkText, $lifeRemarkFallbackText): array {
             $component = $certificateLogComponents->get((int) ($row['component_id'] ?? 0));
             $description = $firstNonBlank(
@@ -201,7 +204,7 @@
                 : '';
 
             return [
-                'key' => 'log:' . $index,
+                'key' => 'log:' . (\App\Services\LogCardChildPositions::reference($row) ?? $index),
                 'label' => $formatDetailOptionLabel(
                     $description,
                     collect([$primaryPartNumber, $secondaryPartNumber])->filter()->implode(' / '),

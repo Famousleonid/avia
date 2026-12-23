@@ -92,6 +92,7 @@ class MainQuantumRoTest extends TestCase
         $first = \App\Models\ProcessName::create(['name' => 'Plan First', 'process_sheet_name' => 'QA', 'code' => 'PLAN1', 'sp_sort_order' => 1, 'show_in_process_picker' => true]);
         $second = \App\Models\ProcessName::create(['name' => 'Plan Second', 'process_sheet_name' => 'QA', 'code' => 'PLAN2', 'sp_sort_order' => 2, 'show_in_process_picker' => true]);
         $ec = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'show_in_process_picker' => true]);
+        $ril = ProcessName::query()->firstOrCreate(['name' => 'RIL'], ['process_sheet_name' => 'RIL', 'show_in_process_picker' => true]);
         $part = new \App\Models\Component(['part_number' => 'PART-PLAN', 'name' => 'Planned part']);
         $tdr = new \App\Models\Tdr(['serial_number' => 'SN1']);
         $make = function ($id, $name, $attrs = []) {
@@ -105,8 +106,9 @@ class MainQuantumRoTest extends TestCase
             $make(3, $ec, ['in_traveler' => true, 'traveler_group' => 1]),
             $make(4, $ec, ['in_traveler' => true, 'traveler_group' => 2]),
             $make(5, $second),
-            $make(6, $second, ['in_traveler' => true, 'traveler_group' => 1]),
-            $make(7, $first, ['in_traveler' => true, 'traveler_group' => 1]),
+            $make(6, $ril, ['in_traveler' => true, 'traveler_group' => 3]),
+            $make(7, $second, ['in_traveler' => true, 'traveler_group' => 1]),
+            $make(8, $first, ['in_traveler' => true, 'traveler_group' => 1]),
         ]));
         $lines = collect([
             new QuantumRoLine(['pn' => 'PART-PLAN', 'serial_number' => 'SN1', 'bom_ref' => 'PLAN1', 'ro_number' => 'R1', 'returned_date' => '2026-10-02']),
@@ -119,7 +121,10 @@ class MainQuantumRoTest extends TestCase
         $rows = collect($matrix['rows'])->keyBy('label');
         $this->assertTrue($rows->has('EC'));
         $this->assertArrayNotHasKey('pending', $rows['EC']);
+        $this->assertTrue($rows->has('RIL'));
+        $this->assertArrayNotHasKey('pending', $rows['RIL']);
         $this->assertFalse($rows->has('Traveler 2'));
+        $this->assertFalse($rows->has('Traveler 3'));
         $this->assertSame([2], $rows['Traveler 1']['pending'][$key]);
         $this->assertSame([3], $rows['Plan Second']['pending'][$key]);
         foreach ($tdr->tdrProcesses as $process) $process->date_finish = '2026-10-03';
@@ -136,12 +141,19 @@ class MainQuantumRoTest extends TestCase
         $part = \App\Models\Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'PLAN-ONLY', 'name' => 'No RO yet', 'ipl_num' => '1-1']);
         $tdr = \App\Models\Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'serial_number' => 'PLAN-SN', 'qty' => 1]);
         $name = \App\Models\ProcessName::create(['name' => 'Planned operation', 'process_sheet_name' => 'QA', 'show_in_process_picker' => true]);
+        $ril = ProcessName::query()->firstOrCreate(['name' => 'RIL'], ['process_sheet_name' => 'RIL', 'show_in_process_picker' => true]);
+        $next = ProcessName::create(['name' => 'Planned finishing', 'process_sheet_name' => 'QA', 'show_in_process_picker' => true]);
         \App\Models\TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $name->id, 'sort_order' => 1]);
+        TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $ril->id, 'sort_order' => 2]);
+        TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $next->id, 'sort_order' => 3]);
         $user = $this->createUserWithRole('Manager');
         $html = $this->actingAs($user)->getJson(route('mains.quantum-ro-lines', $wo))->assertOk()->json('html');
         $this->assertStringContainsString('PLAN-ONLY', $html);
         $this->assertStringContainsString('Planned operation', $html);
         $this->assertStringContainsString('Process 1: not sent, RO not assigned', $html);
+        $this->assertMatchesRegularExpression('/<th scope="row">RIL<\/th>\s*<td[^>]*>\s*<span class="main-ro-orders">\s*<\/span>/', $html);
+        $this->assertMatchesRegularExpression('/<th scope="row">Planned finishing<\/th>\s*<td[^>]*>\s*<span class="main-ro-orders">\s*<span[^>]*>2<\/span>/', $html);
+        $this->assertStringNotContainsString('Process 3: not sent, RO not assigned', $html);
         $this->assertStringNotContainsString('main-ro-part-complete', $html);
     }
 

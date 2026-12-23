@@ -55,5 +55,5 @@ html[data-bs-theme="light"] .main-ro-number.main-ro-pending:focus-visible { outl
 html[data-bs-theme="light"] .main-ro-step-pending { color: #6c757d; }
 .main-ro-number:hover { text-decoration: underline; }
 .main-ro-number:focus-visible { outline: 2px solid var(--bs-info); outline-offset: 3px; }
-.main-ro-popover { font-size: .8rem; line-height: 1.5; }
+.main-ro-popover { font-size: .8rem; line-height: 1.5; max-height: min(320px, 60vh); overflow-y: auto; }
 .main-ro-popover span { white-space: nowrap; }

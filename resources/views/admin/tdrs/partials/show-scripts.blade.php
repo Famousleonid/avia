@@ -198,6 +198,8 @@ window.TdrshowConfig1InitTransfers = function () {
 };
 </script>
 <script src="{{ asset('js/quantum-traveler-rebind.js') }}?v={{ filemtime(public_path('js/quantum-traveler-rebind.js')) }}"></script>
+<script src="{{ asset('js/scrap-assembly.js') }}?v={{ filemtime(public_path('js/scrap-assembly.js')) }}"></script>
+<script src="{{ asset('js/scrap-reasons.js') }}?v={{ filemtime(public_path('js/scrap-reasons.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/tabs.js') }}?v={{ filemtime(public_path('js/tdrs/show/tabs.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/workorder-form-handler.js') }}"></script>
 <script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-badge-handler.js')) }}"></script>

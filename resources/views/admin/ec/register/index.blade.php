@@ -14,7 +14,9 @@
              data-ec-store="{{ route('ec.register.store') }}"
              data-ec-workorders="{{ route('ec.register.workorders') }}"
              data-ec-row-edit="{{ route('ec.register.edit', '__entry__') }}"
+             data-ec-row-refresh="{{ route('ec.register.row', '__entry__') }}"
              data-ec-row-update="{{ route('ec.register.update', '__entry__') }}"
+             data-ec-row-revisions="{{ route('ec.register.revisions.index', '__entry__') }}"
              data-ec-document-category="{{ route('ec.register.documents.category', ['entry' => '__entry__', 'document' => '__document__']) }}"
              data-ec-document-delete="{{ route('ec.register.documents.destroy', ['entry' => '__entry__', 'document' => '__document__']) }}"
              data-ec-export-url="{{ route('ec.register.export') }}"
@@ -83,6 +85,7 @@
         </div>
         <script type="application/json" data-ec-worksheet-rows>@json($worksheetRows)</script>
         <div id="ec-row-pdf-list" class="ec-panel ec-row-pdf-list" data-ec-row-pdf-list aria-label="EC attachments" hidden></div>
+        @include('admin.ec.register.pdf-preview')
         <div class="ec-panel ec-row-menu" data-ec-pdf-menu role="menu" aria-label="EC PDF actions" hidden>
             <button class="dropdown-item text-danger" type="button" role="menuitem">
                 <i class="bi bi-trash" aria-hidden="true"></i> Delete PDF
@@ -92,11 +95,11 @@
             <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="open">
                 <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Open Form
             </button>
-            <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="file">
+            <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="file" data-ec-original-action>
                 <i class="bi bi-paperclip" aria-hidden="true"></i> Add file
             </button>
-            <hr class="dropdown-divider my-1" role="separator">
-            <button class="dropdown-item text-danger" type="button" role="menuitem" data-ec-row-action="delete">
+            <hr class="dropdown-divider my-1" role="separator" data-ec-original-action>
+            <button class="dropdown-item text-danger" type="button" role="menuitem" data-ec-row-action="delete" data-ec-original-action>
                 <i class="bi bi-trash" aria-hidden="true"></i> Delete row
             </button>
         </div>
@@ -116,7 +119,7 @@
                     <button class="btn btn-outline-primary" type="button" data-ec-pdf-browse autofocus>Choose PDFs</button>
                     <input type="file" accept=".pdf,application/pdf" data-ec-pdf-input multiple hidden>
                 </div>
-                <div class="ec-pdf-approval">
+                <div class="ec-pdf-approval" data-ec-pdf-approval-section>
                     <label for="ec-pdf-approval">Concession number (Approval No.)</label>
                     <input id="ec-pdf-approval" class="form-control" type="text" maxlength="100" autocomplete="off"
                            data-ec-pdf-approval aria-describedby="ec-pdf-approval-help">
@@ -130,6 +133,9 @@
                         <p id="ec-pdf-category-help">Add a PDF, then choose a category to upload it.</p>
                     </div>
                     <div class="ec-pdf-category-actions">
+                        <button class="btn" type="button" data-ec-pdf-direction="preparation" disabled>
+                            <i class="bi bi-folder2-open" aria-hidden="true"></i> Preparation
+                        </button>
                         <button class="btn" type="button" data-ec-pdf-direction="send" disabled>
                             <i class="bi bi-send" aria-hidden="true"></i> Send
                         </button>
@@ -157,7 +163,7 @@
                     <button type="button" class="btn-close" aria-label="Close" data-ec-approval-cancel></button>
                 </header>
                 <div class="ec-approval-dialog-body">
-                    <p class="small text-body-secondary mb-0">Adding a Sent Date applies the first Sent choice. Choose a status for each label, or use Display only.</p>
+                    <p class="small text-body-secondary mb-0">Adding a Sent Date to the main concession applies the first Sent choice. Choose a status for each label, or use Display only.</p>
                     <div class="ec-approval-choice-list" data-ec-approval-rows></div>
                     <button type="button" class="btn btn-sm btn-outline-primary" data-ec-approval-add>
                         <i class="bi bi-plus" aria-hidden="true"></i> Add choice
@@ -198,9 +204,24 @@
             </div>
         </section>
     </section>
+    <div class="modal ec-card-window" tabindex="-1" aria-labelledby="ec-card-window-title" data-ec-card-modal>
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title" id="ec-card-window-title">EC record</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close EC record"></button>
+                </div>
+                <iframe title="EC record" data-ec-card-window-frame></iframe>
+            </div>
+        </div>
+    </div>
+    @include('admin.ec.register.scrap-dialog')
 @endsection
 
 @section('scripts')
+    <script src="{{ asset('js/scrap-assembly.js') }}?v={{ filemtime(public_path('js/scrap-assembly.js')) }}" defer></script>
+    <script src="{{ asset('js/scrap-reasons.js') }}?v={{ filemtime(public_path('js/scrap-reasons.js')) }}" defer></script>
+    <script src="{{ asset('js/ec-scrap.js') }}?v={{ hash_file('sha256', public_path('js/ec-scrap.js')) }}" defer></script>
     <script src="{{ asset('js/ec-worksheet.js') }}?v={{ hash_file('sha256', public_path('js/ec-worksheet.js')) }}" defer></script>
     <script src="{{ asset('js/ec-column-filters.js') }}?v={{ hash_file('sha256', public_path('js/ec-column-filters.js')) }}" defer></script>
     <script src="{{ asset('js/ec-inline-edit.js') }}?v={{ hash_file('sha256', public_path('js/ec-inline-edit.js')) }}" defer></script>

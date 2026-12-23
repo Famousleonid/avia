@@ -638,6 +638,10 @@
         </div>
         <div class="spec-process-table-body border-t" data-column-count="{{ count($columnSlots) }}">
         @foreach($pageProcessNames as $name)
+            @if(isset($name->standaloneEcCells))
+                @include('shared.spec-process-forms._standalone-ec-row')
+                @continue
+            @endif
             <div class="row g-0 fs-7 spec-process-data-row spec-process-name-row">
                 <div class="col-2 border-l-b ps-1 spec-process-name-cell">
                     <div class="spec-process-name-inner"><strong>{{ $name->name }}</strong></div>

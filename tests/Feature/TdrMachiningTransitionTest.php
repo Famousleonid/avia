@@ -16,6 +16,8 @@ class TdrMachiningTransitionTest extends TestCase
         $wo = $this->createWorkorder(['user_id' => $user->id]);
         $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'MACH-SWITCH', 'name' => 'Rod']);
         $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id]);
+        // AT/EC switching belongs to routes saved before standalone EC.
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $this->actingAs($user);
         $names = [];
         foreach (['AT', 'EC', 'Bake', 'Companion', 'Outside'] as $kind) {

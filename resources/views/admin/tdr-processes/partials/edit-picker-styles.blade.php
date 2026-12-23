@@ -14,6 +14,9 @@
     }
     #editCPForm .edit-spec-list .form-check { margin-bottom: 8px; }
     #editCPForm .edit-spec-description { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
+    #editCPForm .edit-spec-description.has-ec-request { grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1fr); gap: 6px 8px; }
+    #editCPForm .edit-spec-ec-request { margin-bottom: 0; }
+    #editCPForm .edit-spec-ec-request .form-check-label { white-space: nowrap; }
     #editCPForm .edit-spec-description-label { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
     #editCPForm .edit-spec-description-label span { white-space: pre-line; overflow-wrap: anywhere; }
     #editCPForm .edit-spec-remove {
@@ -28,9 +31,11 @@
     }
     #editCPForm .edit-spec-list input:not(:checked) ~ .edit-spec-remove { display: none; }
     #editCPForm .edit-spec-list .edit-spec-remove { margin-inline-start: 8px; }
-    #editCPForm .edit-spec-description textarea { min-height: 84px; flex: none; }
+    #editCPForm .edit-spec-description textarea { min-height: 0; flex: none; }
     @media (max-width: 767px) {
         #editCPForm .edit-spec-description { grid-template-columns: minmax(0, 1fr); }
+        #editCPForm .edit-spec-description.has-ec-request { grid-template-columns: minmax(0, 1fr) 8rem; }
+        #editCPForm .edit-spec-description.has-ec-request textarea { grid-column: 1 / -1; }
         #editCPForm .edit-spec-list, #editCPForm .edit-spec-descriptions { max-height: 240px; }
         #editCPForm .edit-spec-remove { width: 36px; height: 36px; }
     }

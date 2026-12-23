@@ -10,6 +10,10 @@
     $logCardEditMode = (bool) ($editMode ?? false);
     $renderDraft = !$hasSavedLogCard || $logCardEditMode;
     $logCardTdrReadOnly = (bool) ($logCardTdrAccess['read_only'] ?? false);
+    $positionLayout = (bool) ($positionLayout ?? false);
+    $legacyActuatorPositions = $legacyActuatorPositions ?? collect();
+    $legacyDetailPreviews = $legacyDetailPreviews ?? collect();
+    $primaryPositionManualId = (int) (collect($componentData)->firstWhere('log_card_layout', \App\Services\LogCardChildPositions::LAYOUT)['manual_id'] ?? 0);
     $logCardTdrReadOnlyMessage = $logCardTdrAccess['message'] ?? '';
 @endphp
 
@@ -23,6 +27,9 @@
     <script type="application/json" id="log-card-tab-meta">@json($tabMeta)</script>
 
     <style>
+        .log-card-partial tr[data-lc-child-position][hidden] { display: none; }
+        .log-card-partial tr[data-lc-child-position] > td:nth-child(2),
+        .log-card-partial .lc-saved-child > td:first-child { padding-inline-start: 1.75rem; }
         .log-card-partial .table-scroll-container {
             flex: 1 1 auto;
             min-height: 0;
@@ -115,6 +122,8 @@
                             'sectionKey' => $manualSection['sectionKey'],
                             'componentData' => $componentData,
                             'orderedComponents' => $manualSection['orderedComponents'],
+                            'sectionParentPositions' => (int) $manualSection['manual']->id === ($positionConfig['primary_id'] ?? 0)
+                                ? $positionConfig['positions'] : [],
                         ])
                     @endforeach
                 </tbody>
@@ -159,6 +168,11 @@
                             if (!$component) {
                                 continue;
                             }
+                            $savedPosition = $item['log_card_position'] ?? '';
+                            $legacyPosition = $legacyActuatorPositions->get((int) $component->id);
+                            $legacyPreview = $legacyDetailPreviews->get($legacyPosition);
+                            $isSavedChild = $savedPosition !== '' && (int) $component->manual_id !== $primaryPositionManualId;
+                            $tdrMissing = \App\Services\LogCardChildPositions::missingFromTdr($item);
                             $assemblyId = $item['component_assembly_id'] ?? '';
                             $assyPartNumber = $item['assy_part_number'] ?? '';
                             $assyIplNum = $item['assy_ipl_num'] ?? '';
@@ -178,8 +192,9 @@
                                 $assyPartNumber = $component->assy_part_number;
                             }
                         @endphp
-                        <tr class="lc-saved-row"
+                        <tr @class(['lc-saved-row', 'lc-saved-child' => $isSavedChild])
                             data-row-index="{{ $item['_storage_index'] ?? $index }}"
+                            data-row-reference="{{ \App\Services\LogCardChildPositions::reference($item) }}"
                             data-component-id="{{ $component->id }}"
                             data-ipl-group="{{ $item['ipl_group'] ?? '' }}"
                             data-manual-part-group-id="{{ $item['manual_part_group_id'] ?? '' }}"
@@ -193,6 +208,9 @@
                             data-units-assy="{{ $item['units_assy'] ?? '' }}"
                             data-unit-index="{{ $item['unit_index'] ?? '' }}">
                             <td>
+                                @if(filled($savedPosition) || $legacyPosition)
+                                    <span class="fw-semibold me-2">{{ $savedPosition ?: $legacyPosition }}</span>
+                                @endif
                                 {{ $item['part_number'] ?? $component->part_number }} <span class="lc-ipl text-secondary">({{ $component->ipl_num }})</span> {{ $item['name'] ?? $item['description'] ?? $component->name }}
                                 @if(!empty($item['unit_index']) && !empty($item['units_assy']))
                                     <small class="text-muted text-nowrap ms-2">{{ __('Unit') }} {{ $item['unit_index'] }} {{ __('of') }} {{ $item['units_assy'] }}</small>
@@ -203,7 +221,7 @@
                                        class="form-control form-control-sm lc-inline-input lc-saved-field"
                                        name="serial_number"
                                        value="{{ $item['serial_number'] ?? '' }}"
-                                       @readonly($logCardTdrReadOnly)
+                                       @readonly($logCardTdrReadOnly || $tdrMissing)
                                        placeholder="{{ __('Serial Number') }}">
                             </td>
                             <td class="text-start ps-3">
@@ -218,7 +236,7 @@
                                        class="form-control form-control-sm lc-inline-input lc-saved-field"
                                        name="assy_serial_number"
                                        value="{{ $item['assy_serial_number'] ?? '' }}"
-                                       @readonly($logCardTdrReadOnly)
+                                       @readonly($logCardTdrReadOnly || $tdrMissing)
                                        placeholder="{{ __('ASSY Serial Number') }}">
                             </td>
                             <td>
@@ -227,7 +245,7 @@
                                     $hasSavedReasonOption = $savedReasonValue !== ''
                                         && $codes->contains(fn ($code) => (string) $code->id === $savedReasonValue);
                                 @endphp
-                                <select class="form-control form-control-sm lc-inline-input lc-saved-field" name="reason" @disabled($logCardTdrReadOnly)>
+                                <select class="form-control form-control-sm lc-inline-input lc-saved-field" name="reason" @disabled($logCardTdrReadOnly || $tdrMissing)>
                                     <option value="">{{ __('Reason') }}</option>
                                     @if($savedReasonValue !== '' && !$hasSavedReasonOption)
                                         <option value="{{ $savedReasonValue }}" selected>{{ $savedReasonValue }}</option>
@@ -246,6 +264,21 @@
                                        placeholder="{{ __('New Serial Number') }}">
                             </td>
                         </tr>
+                        @if($legacyPreview)
+                            <tr class="lc-legacy-actuator-template" data-lc-position-preview="{{ $legacyPosition }}">
+                                <td colspan="6" class="ps-4">
+                                    <details>
+                                        <summary>{{ $legacyPosition }} · {{ __('Internal parts template') }} · {{ $legacyPreview['manual']->number }}</summary>
+                                        <dl class="row small mt-2 mb-0">
+                                            @foreach($legacyPreview['rows'] as $variants)
+                                                <dt class="col-sm-3">{{ $variants->pluck('name')->unique()->implode(' / ') }}</dt>
+                                                <dd class="col-sm-9">{{ $variants->pluck('part_number')->unique()->implode(' / ') }}</dd>
+                                            @endforeach
+                                        </dl>
+                                    </details>
+                                </td>
+                            </tr>
+                        @endif
                     @endforeach
                 </tbody>
             </table>

@@ -706,6 +706,9 @@
                 }
             @endphp
             @if(($item['row_type'] ?? '') === 'manual')
+                @if(\App\Services\LogCardChildPositions::missing($item))
+                    @php $manualLabel = \App\Services\LogCardChildPositions::label($item); @endphp
+                @endif
                 <div class="log-card-record-row">
                     <div class="border-l-b-r text-start align-content-center ps-2 pt-1 fs-7" style="grid-column: 1 / -1; min-height: 27px;">
                         {{ $manualLabel }}
@@ -720,6 +723,7 @@
                 $assyPartNumber = trim((string) ($item['assy_part_number'] ?? ($comp->assy_part_number ?? '')));
                 $hasAssyPartNumber = $assyPartNumber !== '';
                 $displayName = $item['name'] ?? $item['description'] ?? ($comp->name ?? '');
+                $displayName = \App\Services\LogCardChildPositions::description($item, $displayName);
                 $displayPartNumber = $item['part_number'] ?? ($comp->part_number ?? '');
                 $hasDualPartNumber = $hasAssyPartNumber && trim((string) $displayPartNumber) !== '';
             @endphp
@@ -875,6 +879,9 @@
                     }
                 @endphp
                 @if(($item['row_type'] ?? '') === 'manual')
+                    @if(\App\Services\LogCardChildPositions::missing($item))
+                        @php $manualLabel = \App\Services\LogCardChildPositions::label($item); @endphp
+                    @endif
                     <div class="log-card-record-row">
                         <div class="border-l-b-r text-start align-content-center ps-2 pt-1 fs-7" style="grid-column: 1 / -1; min-height: 27px;">
                             {{ $manualLabel }}
@@ -889,6 +896,7 @@
                     $assyPartNumber = trim((string) ($item['assy_part_number'] ?? ($comp->assy_part_number ?? '')));
                     $hasAssyPartNumber = $assyPartNumber !== '';
                     $displayName = $item['name'] ?? $item['description'] ?? ($comp->name ?? '');
+                    $displayName = \App\Services\LogCardChildPositions::description($item, $displayName);
                     $displayPartNumber = $item['part_number'] ?? ($comp->part_number ?? '');
                     $hasDualPartNumber = $hasAssyPartNumber && trim((string) $displayPartNumber) !== '';
                 @endphp

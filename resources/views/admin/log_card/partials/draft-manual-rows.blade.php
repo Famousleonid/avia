@@ -1,20 +1,30 @@
 @php
     $manual = $manual ?? null;
     $sectionKey = $sectionKey ?? '';
+    $nestedPosition = $nestedPosition ?? '';
+    $sectionParentPositions = $sectionParentPositions ?? [];
+    $childPositionSections = $childPositionSections ?? collect();
+    $tdrMissingActuators = $tdrMissingActuators ?? [];
     $manualLabel = trim((string) ($manual->number ?? ''));
     $manualLabel = $manualLabel !== '' ? $manualLabel : __('Manual').' #'.($manual->id ?? '');
     $savedComponentRows = collect(isset($componentData) && is_array($componentData) ? $componentData : [])
         ->filter(fn ($row) => is_array($row)
             && ($row['row_type'] ?? '') !== 'manual'
-            && !empty($row['component_id']));
+            && !empty($row['component_id'])
+            && ($nestedPosition === '' || ($row['log_card_position'] ?? '') === $nestedPosition));
     $orderedComponents = collect($orderedComponents ?? []);
 @endphp
 
 <tr class="table-secondary lc-manual-heading"
+    @if($nestedPosition !== '') data-lc-child-position="{{ $nestedPosition }}" hidden @endif
     data-manual-id="{{ $manual->id ?? '' }}"
     data-manual-label="{{ $manualLabel }}">
     <td colspan="3" class="fw-semibold text-dark">
-        {{ __('Manual') }}: {{ $manualLabel }}
+        @if($nestedPosition !== '')
+            {{ $nestedPosition }} · {{ __('Internal parts') }} · {{ $manualLabel }}
+        @else
+            {{ __('Manual') }}: {{ $manualLabel }}
+        @endif
     </td>
 </tr>
 
@@ -23,6 +33,16 @@
         @php
             $assyGroup = $orderedRow['assy_group'];
             $choices = collect($assyGroup['choices']);
+            $detailNames = $choices->pluck('label')->filter()->unique();
+            $sharedDetailName = $nestedPosition !== '' && $detailNames->count() === 1 ? $detailNames->first() : null;
+            $parentPosition = \App\Services\LogCardChildPositions::positionForRow($sectionParentPositions, $choices->pluck('ipl_num')->all()) ?? '';
+            $position = $sectionParentPositions[$parentPosition] ?? [];
+            $parentDescription = $position['description'] ?? null;
+            $choicePositions = $choices->mapWithKeys(fn ($choice) => [$choice['choice_key'] =>
+                \App\Services\LogCardChildPositions::positionForRow($sectionParentPositions, [$choice['ipl_num']])])->filter();
+            $candidatePositions = $choicePositions->unique()->values();
+            $missingParentChoices = $candidatePositions->flatMap(fn ($candidate) => $tdrMissingActuators[$candidate] ?? [])->all();
+            $tdrPositionMissing = $missingParentChoices !== [] || isset($tdrMissingActuators[$nestedPosition]);
             $baseGroupKey = (string) $assyGroup['group_key'];
             $rowGroupKey = $sectionKey !== '' ? $sectionKey.'_'.$baseGroupKey : $baseGroupKey;
             $savedRowsForGroup = $savedComponentRows->filter(function ($saved) use ($choices) {
@@ -41,9 +61,21 @@
             }
             // Single parts need no radio. A new multi-variant row requires an explicit choice.
             if ($choices->count() === 1) $selectedChoiceKey = (string) $choices->first()['choice_key'];
+            if ($missingParentChoices !== []) {
+                $missingChoices = $choices->filter(fn ($choice) => in_array((int) $choice['component_id'], $missingParentChoices, true));
+                if ($missingChoices->count() === 1) {
+                    $selectedChoiceKey = (string) $missingChoices->first()['choice_key'];
+                } elseif (!$missingChoices->contains('choice_key', $selectedChoiceKey)) {
+                    $selectedChoiceKey = null;
+                }
+            }
         @endphp
 
         <tr class="lc-assy-group-row"
+            @if($parentPosition !== '') data-lc-parent-position="{{ $parentPosition }}" @endif
+            @if($parentPosition === '' && $candidatePositions->isNotEmpty()) data-lc-parent-choices @endif
+            @if($nestedPosition !== '') data-lc-child-position="{{ $nestedPosition }}" hidden @endif
+            @if($tdrPositionMissing) data-lc-tdr-missing="1" @endif
             data-manual-id="{{ $manual->id ?? '' }}"
             data-manual-label="{{ $manualLabel }}">
             <td class="text-center">
@@ -53,12 +85,15 @@
                        value="1"
                        data-group-key="{{ $rowGroupKey }}"
                        data-ipl-group="{{ $baseGroupKey }}"
-                       @checked($savedRowsForGroup->isNotEmpty())
-                       @disabled($logCardTdrReadOnly)>
+                       @checked($tdrPositionMissing || $savedRowsForGroup->isNotEmpty())
+                       @disabled($logCardTdrReadOnly || $tdrPositionMissing)>
             </td>
             <td>
                 @if($savedRowsForGroup->count() > 1)
                     <div class="small text-warning">{{ __('Multiple variants were saved. Select the one to keep before saving.') }}</div>
+                @endif
+                @if($sharedDetailName)
+                    <div class="fw-semibold">{{ $sharedDetailName }}</div>
                 @endif
                 <div class="lc-assy-group-options" @if($choices->count() > 1) role="radiogroup" aria-label="{{ __('Select a part') }}" @endif>
                     @foreach($choices as $choice)
@@ -68,6 +103,9 @@
                                    name="lc_selected_component[{{ $rowGroupKey }}]"
                                    value="{{ $choice['component_id'] }}"
                                    data-component-id="{{ $choice['component_id'] }}"
+                                   @if($choicePositions->has($choice['choice_key']))
+                                       data-lc-choice-position="{{ $choicePositions->get($choice['choice_key']) }}"
+                                   @endif
                                    data-ipl-group="{{ $baseGroupKey }}"
                                    data-manual-part-group-id="{{ $choice['manual_part_group_id'] ?? '' }}"
                                    data-manual-part-group-option-id="{{ $choice['manual_part_group_option_id'] ?? '' }}"
@@ -75,13 +113,16 @@
                                    data-assy-part-number="{{ $choice['assy_part_number'] }}"
                                    data-assy-ipl-num="{{ $choice['assy_ipl_num'] }}"
                                    @checked($selectedChoiceKey === (string) $choice['choice_key'])
-                                   @disabled($logCardTdrReadOnly)>
+                                   @disabled($logCardTdrReadOnly || ($missingParentChoices !== [] && !in_array((int) $choice['component_id'], $missingParentChoices, true)))>
                             <span class="lc-part-description">
                                 <strong>{{ $choice['part_number'] }}</strong>
                                 @if(filled($choice['ipl_num']))
                                     <span class="lc-ipl text-secondary">({{ $choice['ipl_num'] }})</span>
                                 @endif
-                                {{ $choice['label'] }}
+                                @unless($sharedDetailName) {{ $parentDescription ?? $choice['label'] }} @endunless
+                                @if($parentPosition !== '' && $parentDescription === null && ($position['show_label'] ?? true))
+                                    <small class="text-muted text-nowrap ms-2">{{ $parentPosition }}</small>
+                                @endif
                             </span>
                         </label>
                     @endforeach
@@ -139,15 +180,31 @@
                         @endif
                     </div>
                 @endforeach
+                @if($candidatePositions->isNotEmpty() || $nestedPosition !== '')
+                    @include('admin.log_card.partials.position-serial')
+                @endif
             </td>
         </tr>
+        @foreach($candidatePositions as $candidatePosition)
+            @php
+                $childPositionSection = $childPositionSections->get($sectionParentPositions[$candidatePosition]['child_id']);
+            @endphp
+            @if(!empty($childPositionSection['orderedComponents']) && $childPositionSection['orderedComponents']->isNotEmpty())
+                @include('admin.log_card.partials.draft-manual-rows', [
+                    'manual' => $childPositionSection['manual'],
+                    'sectionKey' => $childPositionSection['sectionKey'].'_'.$candidatePosition,
+                    'orderedComponents' => $childPositionSection['orderedComponents'],
+                    'sectionParentPositions' => [],
+                    'nestedPosition' => $candidatePosition,
+                ])
+            @endif
+        @endforeach
         @continue
     @endif
 
     @php
         $isMultipleUnit = ($orderedRow['row_type'] ?? '') === 'unit';
         $component = $orderedRow['component'];
-
         if ($isMultipleUnit) {
             $unitRow = $orderedRow['unit_row'];
             $unitIndex = (int) ($unitRow['unit_index'] ?? 0);
@@ -175,6 +232,12 @@
             });
         }
 
+        $parentPosition = \App\Services\LogCardChildPositions::positionForRow($sectionParentPositions, [$component->ipl_num], $unitIndex) ?? '';
+        $position = $sectionParentPositions[$parentPosition] ?? [];
+        $parentDescription = $position['description'] ?? null;
+        $childPositionSection = $childPositionSections->get($position['child_id'] ?? null);
+        $tdrPositionMissing = isset($tdrMissingActuators[$parentPosition ?: $nestedPosition]);
+
         $assemblyRows = ($component->relationLoaded('assemblies') ? $component->assemblies : collect())
             ->filter(function ($assembly) {
                 return filled($assembly->assy_part_number ?? null)
@@ -198,7 +261,10 @@
         $hasUnitAssembly = $unitAssemblyChoices->contains('option_id', $unitAssemblyOptionId);
     @endphp
 
-    <tr data-manual-id="{{ $manual->id ?? '' }}" data-manual-label="{{ $manualLabel }}">
+    <tr data-manual-id="{{ $manual->id ?? '' }}" data-manual-label="{{ $manualLabel }}"
+        @if($parentPosition !== '') data-lc-parent-position="{{ $parentPosition }}" @endif
+        @if($tdrPositionMissing) data-lc-tdr-missing="1" @endif
+        @if($nestedPosition !== '') data-lc-child-position="{{ $nestedPosition }}" hidden @endif>
         <td class="text-center">
             <input type="checkbox"
                    class="form-check-input lc-include-checkbox"
@@ -207,8 +273,8 @@
                    data-component-id="{{ $component->id }}"
                    data-group-key="{{ $rowGroupKey }}"
                    @if(!$isMultipleUnit) data-ipl-group="{{ $iplGroup }}" @endif
-                   @checked((bool) $savedRow)
-                   @disabled($logCardTdrReadOnly)>
+                   @checked($tdrPositionMissing || (bool) $savedRow)
+                   @disabled($logCardTdrReadOnly || $tdrPositionMissing)>
         </td>
         <td>
             <input type="hidden"
@@ -222,7 +288,10 @@
                    @endif>
             <div class="lc-part-line">
                 <span class="lc-part-description">
-                    {{ $component->part_number }} <span class="lc-ipl text-secondary">({{ $component->ipl_num }})</span> {{ $component->name }}
+                    {{ $component->part_number }} <span class="lc-ipl text-secondary">({{ $component->ipl_num }})</span> {{ $parentDescription ?? $component->name }}
+                    @if($parentPosition !== '' && $parentDescription === null && ($position['show_label'] ?? true))
+                        <small class="text-muted text-nowrap ms-2">{{ $parentPosition }}</small>
+                    @endif
                     @if($isMultipleUnit)
                         <small class="text-muted text-nowrap ms-2">{{ __('Unit') }} {{ $unitIndex }} {{ __('of') }} {{ $unitsAssy }}</small>
                     @endif
@@ -280,6 +349,18 @@
             @else
                 <span class="text-muted">-</span>
             @endif
+            @if($parentPosition !== '' || $nestedPosition !== '')
+                @include('admin.log_card.partials.position-serial')
+            @endif
         </td>
     </tr>
+    @if($parentPosition !== '' && !empty($childPositionSection['orderedComponents']) && $childPositionSection['orderedComponents']->isNotEmpty())
+        @include('admin.log_card.partials.draft-manual-rows', [
+            'manual' => $childPositionSection['manual'],
+            'sectionKey' => $childPositionSection['sectionKey'].'_'.$parentPosition,
+            'orderedComponents' => $childPositionSection['orderedComponents'],
+            'sectionParentPositions' => [],
+            'nestedPosition' => $parentPosition,
+        ])
+    @endif
 @endforeach

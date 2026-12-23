@@ -503,20 +503,20 @@ class WorkorderStdProcessItemsService
     {
         $byComponent = [];
         $byIpl = [];
-        $tdrs = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+        $tdrs = Tdr::originalStdParts()->where('workorder_id', $workorder->id)->whereNotNull('component_id')
             ->whereHas('component', fn ($query) => $query->whereNull('components.deleted_at'))
             ->with(['component:id,manual_id,ipl_num', 'necessaries:id,name', 'codes:id,name'])
-            ->get(['component_id', 'necessaries_id', 'codes_id']);
+            ->get(['component_id', 'necessaries_id', 'codes_id', 'result_status']);
         foreach ($tdrs as $tdr) {
             $necessary = strtolower((string) $tdr->necessaries?->name);
             $code = trim((string) $tdr->codes?->name);
-            if (! in_array($necessary, ['repair', 'missing', 'order new'], true)
+            if (!$tdr->isScrapped() && ! in_array($necessary, ['repair', 'missing', 'order new'], true)
                 && ! in_array(strtolower($code), ['repair', 'missing'], true)) {
                 continue;
             }
             // Missing can also be recorded in Necessary without a defect code.
-            $reason = $code !== '' ? $this->shortDefectLabel($code)
-                : ($necessary === 'missing' ? 'Missing' : 'Excluded');
+            $reason = $tdr->isScrapped() ? 'Scrap' : ($code !== '' ? $this->shortDefectLabel($code)
+                : ($necessary === 'missing' ? 'Missing' : 'Excluded'));
             $byComponent[(int) $tdr->component_id][$reason] = true;
             if ($tdr->component) {
                 foreach ($this->baseIplKeys((string) $tdr->component->ipl_num) as $key) {
@@ -662,11 +662,10 @@ class WorkorderStdProcessItemsService
     {
         $necessaryIds = Necessary::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing', 'order new'])->pluck('id');
         $codeIds = Code::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing'])->pluck('id');
-        if ($necessaryIds->isEmpty() && $codeIds->isEmpty()) return [[], []];
 
         $byComponent = [];
         $byIpl = [];
-        $rows = Tdr::query()->whereNotNull('component_id')
+        $rows = Tdr::originalStdParts()->whereNotNull('component_id')
             // Historical TDR relations include archived parts. They must not
             // subtract work from a current component sharing the same IPL.
             // Keep active Missing/Order New even when hidden from the repair table.
@@ -678,11 +677,17 @@ class WorkorderStdProcessItemsService
                     $missingAction = Necessary::where('name', 'Missing')->value('id');
                     $query->where('workorder_id', $workorder->id)
                         ->where(fn ($orders) => $orders
-                            ->where(fn ($prl) => $prl->prlParts($workorder->id, $orderNew, $missingCode)->withActivePrlComponent())
+                            ->where('result_status', Tdr::RESULT_SCRAPPED)
+                            // Older Order New rows may only have component_id or lack a defect code.
+                            // They still consume one original, even if no PRL row can be printed.
+                            ->orWhere(fn ($prl) => $prl->withActivePrlComponent()
+                                ->where(fn ($q) => $q->where('necessaries_id', $orderNew)
+                                    ->when($missingCode, fn ($q) => $q->orWhere('codes_id', $missingCode))))
                             ->when($missingAction, fn ($missing) => $missing->orWhere('necessaries_id', $missingAction)));
                 },
                 fn ($query) => $query->where('workorder_id', $workorder->id)
-                    ->where(fn ($q) => $q->whereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds)))
+                    ->where(fn ($q) => $q->where('result_status', Tdr::RESULT_SCRAPPED)
+                        ->orWhereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds)))
             ->with('component:id,manual_id,ipl_num')->get(['component_id', 'qty']);
         foreach ($rows as $tdr) {
             $componentId = (int) $tdr->component_id;

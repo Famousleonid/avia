@@ -59,15 +59,20 @@
                             @php
                                 $ec = $marker['entry'];
                                 $notRequired = $marker['notRequired'];
-                                $received = $ec->issue_date !== null;
+                                $received = $ec->received_on !== null || $ec->issue_date !== null;
+                                $revisions = $marker['revisions'] ?? collect();
                                 $state = $notRequired ? 'Not required' : ($received ? 'Received' : 'Sent, awaiting reply');
+                                if (!$notRequired && !$received && !$ec->sent_on) $state = 'Draft';
                                 $style = $notRequired ? 'main-ro-ec-not-required' : ($received ? 'main-ro-returned' : 'main-ro-ec-sent');
                             @endphp
                             <span class="main-ro-entry">
                                 <button type="button" class="main-ro-number main-ro-ec {{ $style }}" aria-expanded="false"
-                                        aria-label="Details for {{ $marker['process'] }} — {{ $state }}">
+                                        aria-label="Details for {{ $marker['process'] }} — {{ $state }}"
+                                        @if($ec->form_line) title="Sec {{ $ec->form_line }}" @endif>
                                     @if($notRequired)
                                         NR
+                                    @elseif($state === 'Draft')
+                                        <i class="bi bi-file-earmark" aria-hidden="true"></i>
                                     @else
                                         <i class="bi {{ $received ? 'bi-box-arrow-in-left' : 'bi-arrow-right' }}" aria-hidden="true"></i>
                                     @endif
@@ -75,6 +80,7 @@
                                 <template class="main-ro-details">
                                     <div class="main-ro-popover">
                                         <strong>{{ $marker['process'] }} · {{ $notRequired && $marker['process'] !== 'EC' ? 'EC not required' : $state }}</strong>
+                                        @if($ec->form_line)<div>Sec {{ $ec->form_line }}</div>@endif
                                         @if(!$notRequired && $received && $ec->status === 'rejected')
                                             <div>Rejected</div>
                                         @endif
@@ -83,9 +89,30 @@
                                         @endif
                                         <div class="mt-2">Sent: <span>@projectDate($ec->sent_on)</span></div>
                                         <div>Issue Date: <span>{{ format_project_date($ec->issue_date) ?: $ec->issue_date_text ?: '—' }}</span></div>
+                                        @if($ec->received_on)<div>Received: <span>@projectDate($ec->received_on)</span></div>@endif
                                     </div>
                                 </template>
                             </span>
+                            @foreach($revisions->filter(fn ($revision) => $revision->sent_on || $revision->received_on) as $revision)
+                                @php($revisionLabel = 'Rev. '.$revision->number)
+                                <span class="main-ro-entry">
+                                    <button type="button" class="main-ro-number main-ro-ec {{ $revision->received_on ? 'main-ro-returned' : 'main-ro-ec-sent' }}"
+                                            aria-expanded="false" aria-label="Details for EC {{ $revisionLabel }} — {{ $revision->correspondenceLabel() }}"
+                                            title="Sec {{ $ec->form_line }} · {{ $revisionLabel }}">
+                                        <i class="bi {{ $revision->received_on ? 'bi-box-arrow-in-left' : 'bi-arrow-right' }}" aria-hidden="true"></i>
+                                    </button>
+                                    <template class="main-ro-details">
+                                        <div class="main-ro-popover">
+                                            <strong>Sec {{ $ec->form_line }} · {{ $revisionLabel }} · {{ $revision->correspondenceLabel() }}</strong>
+                                            @if($revision->approval_number)<div>Approval No. {{ $revision->approval_number }}</div>@endif
+                                            @if($revision->approval_choice)<div>{{ $revision->approval_choice['label'] }}</div>@endif
+                                            <div>Sent: <span>@projectDate($revision->sent_on)</span></div>
+                                            @if($revision->issue_date)<div>Issue Date: <span>@projectDate($revision->issue_date)</span></div>@endif
+                                            <div>Received: <span>@projectDate($revision->received_on)</span></div>
+                                        </div>
+                                    </template>
+                                </span>
+                            @endforeach
                         @endforeach
                         @foreach($row['pending'][$key] ?? [] as $position)
                             <span class="main-ro-entry main-ro-step-pending" title="Process {{ $position }}: not sent, RO not assigned" aria-label="Process {{ $position }}: not sent, RO not assigned">{{ $position }}</span>

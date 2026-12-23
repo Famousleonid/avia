@@ -12,27 +12,28 @@
     const empty = root.querySelector('[data-ec-empty]');
     const applyForm = root.querySelector('[data-ec-apply]');
     const confirmError = root.querySelector('[data-ec-confirm-error]');
+    let reviewPending = false;
 
     function selections() {
         return rows.flatMap(row => {
-            const control = row.querySelector('[data-ec-action]');
-            if (!control) return [];
+            const control = row.querySelector('[data-ec-action]:checked');
+            if (!control?.value) return [];
             if (control.type === 'checkbox') {
-                return control.checked ? [{ label: row.dataset.ecLabel + ' · ' + control.value }] : [];
+                return [{ label: row.dataset.ecLabel + ' · ' + control.value }];
             }
-            if (!control.value) return [];
             const action = control.value;
-            const selectedTarget = action === 'link' ? row.querySelector('[data-ec-target]').selectedOptions[0] : null;
-            if (action === 'link' && !selectedTarget?.value) return [];
+            const selectedTarget = action === 'link' ? row.querySelector('[data-ec-target]')?.selectedOptions[0] : null;
+            const targetEntry = control.dataset.ecEntry || selectedTarget?.value;
+            if (action === 'link' && !targetEntry) return [];
             const payload = { action };
             if (action !== 'restore') payload.process_id = Number(row.dataset.ecProcess);
             if (action === 'restore' || action === 'link') {
-                payload.entry_id = Number(selectedTarget?.value ?? row.dataset.ecEntry);
-                payload.version = Number(selectedTarget?.dataset.ecVersion ?? row.dataset.ecVersion);
+                payload.entry_id = Number(targetEntry ?? row.dataset.ecEntry);
+                payload.version = Number(control.dataset.ecVersion ?? selectedTarget?.dataset.ecVersion ?? row.dataset.ecVersion);
             }
             return [{
                 payload,
-                label: row.dataset.ecLabel + ' · ' + control.selectedOptions[0].textContent +
+                label: row.dataset.ecLabel + ' · ' + control.labels[0].textContent.trim() +
                     (selectedTarget ? ' · ' + selectedTarget.textContent : ''),
             }];
         });
@@ -40,8 +41,18 @@
 
     function refresh() {
         const size = selections().length;
-        review.disabled = size === 0;
+        review.disabled = reviewPending || size === 0;
         count.textContent = size + ' selected';
+    }
+
+    function syncTarget(row) {
+        const target = row.querySelector('[data-ec-target]');
+        if (target) target.hidden = target.disabled = row.querySelector('[data-ec-action]:checked')?.value !== 'link';
+    }
+
+    function refreshDecisions() {
+        rows.forEach(syncTarget);
+        refresh();
     }
 
     root.addEventListener('change', event => {
@@ -53,14 +64,14 @@
             empty.hidden = rows.some(row => !row.hidden);
             results.scrollTop = 0;
         }
-        if (event.target.matches('select[data-ec-action]')) {
-            const target = event.target.closest('tr').querySelector('[data-ec-target]');
-            if (target) target.hidden = event.target.value !== 'link';
+        if (event.target.matches('input[type="radio"][data-ec-action]')) {
+            syncTarget(event.target.closest('[data-ec-row]'));
         }
         refresh();
     });
 
     review.addEventListener('click', async () => {
+        if (reviewPending) return;
         const selected = selections();
         if (!selected.length) return;
 
@@ -69,7 +80,7 @@
                 confirmError.hidden = false;
                 return;
             }
-            review.disabled = true;
+            reviewPending = review.disabled = true;
             let submitted = false;
             try {
                 const confirmed = await window.confirmDialog({
@@ -87,6 +98,7 @@
                 confirmError.hidden = false;
             } finally {
                 if (!submitted) {
+                    reviewPending = false;
                     refresh();
                     review.focus();
                 }
@@ -101,5 +113,12 @@
         });
         summary.replaceChildren(...items);
         dialog.showModal();
+    });
+
+    refreshDecisions();
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        reviewPending = false;
+        refreshDecisions();
     });
 })();

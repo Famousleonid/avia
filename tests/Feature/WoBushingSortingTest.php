@@ -844,8 +844,8 @@ class WoBushingSortingTest extends TestCase
             'wo_bushing_id' => $woBushing->id,
             'workorder_id' => $workorder->id,
             'component_id' => $batchedComponent->id,
-            'qty' => 2,
-            'qty_remaining' => 2,
+            'qty' => 9,
+            'qty_remaining' => 9,
             'group_key' => '8-230',
             'sort_order' => 1,
         ]);
@@ -910,6 +910,7 @@ class WoBushingSortingTest extends TestCase
         $processFormWithoutSelection->assertOk();
         $processFormWithoutSelection->assertDontSee('BATCH-PN', false);
         $processFormWithoutSelection->assertDontSee('LOOSE-PN', false);
+        $processFormWithoutSelection->assertDontSee('Total QTY:');
 
         $processForm = $this->actingAs($admin)->get(route('wo_bushings.processesForm', [
             'id' => $woBushing->id,
@@ -921,6 +922,9 @@ class WoBushingSortingTest extends TestCase
         $processForm->assertSee('BATCH-PN', false);
         $processForm->assertDontSee('LOOSE-PN', false);
         $processForm->assertDontSee('BATCH2-PN', false);
+        $processForm->assertSee('Total QTY: <strong>2</strong>', false)
+            ->assertDontSee('MPI:')->assertDontSee('FPI:')->assertViewHas('bushing_batch_total_qty', 2);
+        $this->assertSame([2], array_column($processForm->viewData('table_data'), 'qty'));
 
         $processFormWithTwoBatches = $this->actingAs($admin)->get(route('wo_bushings.processesForm', [
             'id' => $woBushing->id,
@@ -1313,6 +1317,7 @@ class WoBushingSortingTest extends TestCase
         $manualId = $wo->unit->manual_id;
         $specs = collect(['Selected ASTM E 1417', 'Selected DCMP-161', 'Other batch specification'])
             ->map(fn ($text) => $this->attachProcessToManual($manualId, 'NDT-4', $text));
+        $ndt1 = $this->attachProcessToManual($manualId, 'NDT-1', 'Selected magnetic particle specification');
         $this->attachProcessToManual($manualId, 'NDT-4', 'Unselected catalog specification');
         $bushing = WoBushing::create(['workorder_id' => $wo->id]);
         $batch = WoBushingBatch::create(['workorder_id' => $wo->id, 'process_id' => $specs[0]->id, 'process_column_key' => 'ndt']);
@@ -1321,19 +1326,31 @@ class WoBushingSortingTest extends TestCase
         foreach ($specs as $index => $spec) {
             $component = Component::create(['manual_id' => $manualId, 'ipl_num' => '1-'.($index + 1), 'part_number' => 'SPEC-PART-'.$index, 'name' => 'Bushing', 'is_bush' => true]);
             $components[] = $component;
-            $line = WoBushingLine::create(['wo_bushing_id' => $bushing->id, 'workorder_id' => $wo->id, 'component_id' => $component->id, 'qty' => 2, 'qty_remaining' => 2, 'group_key' => $component->ipl_num, 'sort_order' => $index]);
+            $line = WoBushingLine::create(['wo_bushing_id' => $bushing->id, 'workorder_id' => $wo->id, 'component_id' => $component->id, 'qty' => 9, 'qty_remaining' => 9, 'group_key' => $component->ipl_num, 'sort_order' => $index]);
             WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $spec->id, 'batch_id' => $index === 2 ? $otherBatch->id : $batch->id, 'qty' => 2]);
+            if ($index === 0) {
+                WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $ndt1->id, 'batch_id' => $batch->id, 'qty' => 1]);
+                WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $specs[2]->id, 'batch_id' => $otherBatch->id, 'qty' => 5]);
+            }
         }
         $url = route('wo_bushings.processesForm', ['id' => $bushing->id, 'processNameId' => $specs[0]->process_names_id]);
         $response = $this->actingAs($admin)->get($url.'?'.http_build_query(['bushing_batch_ids' => [$batch->id]]))->assertOk();
         $response->assertSee('Selected ASTM E 1417')->assertSee('Selected DCMP-161')
             ->assertDontSee('Other batch specification')->assertDontSee('Unselected catalog specification');
+        $response->assertSee('Selected magnetic particle specification')
+            ->assertSee('Total QTY: <strong>4</strong>', false)
+            ->assertSee('( MPI: <strong>1</strong> ; FPI: <strong>4</strong> )', false)
+            ->assertViewHas('bushing_ndt_quantities', ['mpi' => 1, 'fpi' => 4]);
         $rows = $response->viewData('table_data');
         $this->assertCount(2, $rows);
+        $this->assertSame([2, 2], array_column($rows, 'qty'));
+        $this->assertSame('1 / 4', $rows[0]['combined_ndt_number']);
         $this->assertSame('4: Selected ASTM E 1417', $rows[0]['ndt_specification_text']);
         $this->assertSame('4: Selected DCMP-161', $rows[1]['ndt_specification_text']);
         $filtered = $this->get($url.'?'.http_build_query(['bushing_batch_ids' => [$batch->id], 'bushing_component_ids' => [$components[0]->id]]))->assertOk();
         $filtered->assertSee('Selected ASTM E 1417')->assertDontSee('Selected DCMP-161');
+        $filtered->assertViewHas('bushing_batch_total_qty', 2);
+        $filtered->assertViewHas('bushing_ndt_quantities', ['mpi' => 1, 'fpi' => 2]);
         $this->assertSame('', $filtered->viewData('table_data')[0]['ndt_specification_text']);
         $this->get($url)->assertOk()->assertDontSee('Selected ASTM E 1417')->assertDontSee('Selected DCMP-161');
     }
