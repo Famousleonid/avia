@@ -11,17 +11,17 @@
         <form data-ec-upload method="POST" enctype="multipart/form-data"
               action="{{ $revision ? route('ec.register.revisions.update', [$entry, $revision]) : route('ec.register.upload', $entry) }}"
               data-ec-library-url="{{ route('ec.register.library', $entry) }}" data-ec-workorder="{{ $entry->workorder_id }}"
-              @if($revision)
-                  data-ec-revision-version="{{ $revision->version }}"
-                  data-ec-revision-delete-pdf="{{ route('ec.register.revisions.documents.destroy', [$entry, $revision, '__document__']) }}"
-              @endif>
+              data-ec-document-url="{{ $revision
+                  ? route('ec.register.revisions.documents.destroy', [$entry, $revision, '__document__'])
+                  : route('ec.register.documents.destroy', [$entry, '__document__']) }}"
+              @if($revision) data-ec-revision-version="{{ $revision->version }}" @endif>
             @csrf
             <div class="ec-card-file-controls">
                 <label class="ec-upload-direction">
                     <span @class(['visually-hidden' => $embedded ?? false])>Document type</span>
                     <select class="form-select form-select-sm" name="direction">
                         @foreach(\App\Models\EcRegisterEntry::DOCUMENT_GROUPS as $key => $label)
-                            <option value="{{ $key }}" @selected($key === 'send')>{{ $label }}</option>
+                            <option value="{{ $key }}">{{ $label }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -47,26 +47,27 @@
                             <li data-media-id="{{ $document->id }}">
                                 <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
                                 <a href="{{ $file['url'] }}" target="_blank" rel="noopener"
-                                   data-ec-card-pdf="{{ $file['downloadUrl'] }}">{{ $file['originalName'] ?: $file['name'] }}</a>
+                                   data-ec-card-pdf="{{ $file['downloadUrl'] }}">{{ $file['displayName'] }}</a>
                                 <small>{{ $file['date'] }}</small>
+                                <button type="button" class="ec-pdf-more" aria-label="PDF actions" aria-haspopup="menu" title="PDF actions">⋯</button>
                             </li>
                         @endforeach
                     </ul>
                 </section>
             @endforeach
         </div>
-        @if($revision)
-            <div class="ec-panel ec-row-menu" data-ec-card-pdf-menu role="menu" aria-label="Revision PDF actions" hidden>
-                <button type="button" class="dropdown-item text-danger" role="menuitem">
-                    <i class="bi bi-trash" aria-hidden="true"></i> Delete PDF
-                </button>
-            </div>
-        @endif
+        @include('admin.ec.register.pdf-actions')
         @include('admin.ec.register.pdf-preview')
         <dialog class="ec-panel ec-card-library-dialog" aria-labelledby="ec-card-library-title" data-ec-card-library>
             <form method="dialog" data-ec-card-library-form>
                 <h2 id="ec-card-library-title">WO Documents</h2>
                 <p class="text-body-secondary">WO {{ $entry->workorder->number }} · Sec {{ $entry->form_line }} · {{ $correspondence }}</p>
+                <fieldset class="ec-attach-destination">
+                    <legend>Attach to</legend>
+                    @foreach(\App\Models\EcRegisterEntry::DOCUMENT_GROUPS as $key => $label)
+                        <label><input type="radio" name="folder" value="{{ $key }}" required> {{ $label }}</label>
+                    @endforeach
+                </fieldset>
                 <p data-ec-library-status role="status"></p>
                 <div class="ec-card-library-files" data-ec-library-files></div>
                 <div class="ec-card-library-actions">

@@ -28,7 +28,7 @@ final class EcDocumentLibrary
 
         return $this->documents($workorder)->latest()->orderByDesc('id')->get()->map(fn (Media $media) => [
             'id' => $media->id,
-            'name' => $this->originalName($media),
+            'name' => $this->displayName($media),
             'category' => $media->collection_name === 'quality' ? 'Scans'
                 : ($labels[$media->getCustomProperty('doc_kind', 'general')] ?? 'General'),
             'date' => format_project_date($media->created_at),
@@ -43,6 +43,11 @@ final class EcDocumentLibrary
         }
 
         return $media;
+    }
+
+    public function displayName(Media $media): string
+    {
+        return trim((string) $media->getCustomProperty('document_name')) ?: $this->originalName($media);
     }
 
     public function originalName(Media $media): string

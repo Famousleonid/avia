@@ -921,7 +921,27 @@ body:has([data-ec-card-window]) { background-color: var(--bs-body-bg) !important
 .ec-card-document-groups :is(ul, p) { margin: 0; padding: 4px 9px; }
 .ec-card-document-groups p { color: var(--bs-secondary-color); font-size: .79rem; }
 .ec-card-document-groups a { overflow-wrap: anywhere; }
+.ec-pdf-actions { max-height: calc(100vh - 8px); overflow-y: auto; }
+.ec-pdf-actions .dropdown-item[hidden] { display: none; }
+.ec-pdf-actions .dropdown-divider { margin: 4px; }
+.ec-pdf-more {
+    background: transparent; border: 0; color: var(--bs-link-color);
+    font-weight: bold; line-height: 1.15; padding: 2px 5px; border-radius: 4px;
+}
+.ec-pdf-more:is(:hover,:focus-visible) { background: var(--bs-tertiary-bg); }
+.ec-card-document-groups .ec-documents li {
+    display: grid; grid-template-columns: 1em minmax(0, 1fr) auto auto;
+    align-items: baseline; gap: 6px;
+}
+.ec-attach-destination { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; }
+.ec-attach-destination legend { float: none; font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
+.ec-attach-destination label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.ec-attach-destination label:has(:checked) { color: var(--bs-link-color); }
 .ec-card-library-dialog { width: min(100% - 24px, 520px); padding: 16px; color: var(--bs-body-color); }
+.ec-card-library-dialog h2 { margin-bottom: 6px; }
+.ec-card-library-dialog [data-ec-library-status]:empty { display: none; }
+.ec-card-library-files span { overflow-wrap: anywhere; }
+.ec-card-library-actions { flex-wrap: wrap; }
 .ec-card-library-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .ec-card-library-files { max-height: min(45vh, 380px); overflow: auto; }
 .ec-card-library-files label {
@@ -1080,13 +1100,7 @@ body:has([data-ec-card-window]) { background-color: var(--bs-body-bg) !important
 [data-ec-card-window] .ec-card-document-groups h3 { padding: 4px 8px; }
 [data-ec-card-window] [data-ec-doc-empty] { display: none; }
 [data-ec-card-window] .ec-card-document-groups ul { max-height: 8rem; padding: 0 8px; overflow: auto; }
-[data-ec-card-window] .ec-documents li {
-    display: grid;
-    grid-template-columns: 1em minmax(0, 1fr) auto;
-    align-items: baseline;
-    gap: 6px;
-    padding: 4px 0;
-}
+[data-ec-card-window] .ec-documents li { padding: 4px 0; }
 [data-ec-card-window] .ec-documents li:last-child { border-bottom: 0; }
 [data-ec-card-window] .ec-card-activity { padding-block: 4px; }
 

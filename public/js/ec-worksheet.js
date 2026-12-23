@@ -434,7 +434,7 @@
         link.target = '_blank';
         link.rel = 'noopener';
         link.textContent = text;
-        link.title = documentInfo.originalName || documentInfo.name;
+        link.title = documentInfo.displayName || documentInfo.originalName || documentInfo.name;
         if (documentInfo.downloadUrl) link.dataset.ecCardPdf = documentInfo.downloadUrl;
         link.dataset.ecPdfName = link.title;
         link.dataset.ecDocumentId = documentInfo.id;
@@ -556,7 +556,7 @@
         const files = groupFiles(documents, trigger.dataset.ecPdfGroup);
         if (!files.length) return;
         pdfList.replaceChildren(...files.map(pdf => {
-            const link = pdfLink(pdf, pdf.originalName || pdf.name, entry);
+            const link = pdfLink(pdf, pdf.displayName || pdf.originalName || pdf.name, entry);
             const category = revisionCell ? pdf.category : (pdf.direction === 'legacy' ? pdfCategories.legacy : null);
             const details = [category, pdf.date].filter(Boolean).join(' · ');
             if (details) {
@@ -578,7 +578,7 @@
                 button.className = 'btn btn-outline-secondary btn-sm';
                 button.dataset.ecAssignCategory = group;
                 button.textContent = pdfCategories[group];
-                button.setAttribute('aria-label', `Mark ${pdf.originalName || pdf.name} as ${pdfCategories[group]}`);
+                button.setAttribute('aria-label', `Mark ${pdf.displayName || pdf.originalName || pdf.name} as ${pdfCategories[group]}`);
                 actions.append(button);
             }
             item.append(link, actions);
@@ -650,28 +650,27 @@
         const { ecDocumentId: documentId, ecPdfGroup: group } = control.dataset;
         event.preventDefault();
         closePdfMenu();
-        const files = group ? groupFiles(documents, group) : documents.filter(pdf => String(pdf.id) === documentId);
-        if (files.length > 1) {
+        if (group) {
             openPdfList(control);
             return;
         }
-        if (!files.length) return;
+        const pdf = documents.find(item => String(item.id) === documentId);
+        if (!pdf) return;
 
-        pdfMenuTarget = { control, record, pdf: files[0], revisionCell };
-        pdfMenu.hidden = false;
+        pdfMenuTarget = { control, record, pdf, revisionCell };
         const bounds = control.getBoundingClientRect();
-        const x = fromKeyboard ? bounds.left : event.clientX;
-        const y = fromKeyboard ? bounds.bottom : event.clientY;
-        pdfMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - pdfMenu.offsetWidth - 4))}px`;
-        pdfMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - pdfMenu.offsetHeight - 4))}px`;
-        pdfMenu.querySelector('button').focus({ preventScroll: true });
+        window.EcPdfActions.show(pdfMenu, pdf.direction,
+            fromKeyboard ? bounds.left : event.clientX, fromKeyboard ? bounds.bottom : event.clientY);
     }
 
-    function removeRevisionPdf(cell, form, pdfId, version) {
+    function updateRevisionPdf(cell, form, pdfId, change) {
+        const { action, result } = change;
         const group = cell.contains(pdfTrigger) ? pdfTrigger.dataset.ecPdfGroup : null;
-        const documents = JSON.parse(cell.dataset.ecRevisionDocuments).filter(pdf => pdf.id !== pdfId);
+        const documents = JSON.parse(cell.dataset.ecRevisionDocuments)
+            .filter(pdf => action !== 'delete' || pdf.id !== pdfId)
+            .map(pdf => pdf.id === pdfId ? { ...pdf, ...result, category: pdfCategories[result.direction] } : pdf);
         cell.dataset.ecRevisionDocuments = JSON.stringify(documents);
-        form.elements.version.value = version;
+        form.elements.version.value = result.version;
         form.querySelector('[data-ec-revision-delete]').dataset.ecRevisionPdfCount = documents.length;
         renderRevisionPdfLinks(cell);
         if (!cell.isConnected) return;
@@ -690,48 +689,34 @@
             if (event.key === 'Escape') event.preventDefault();
             closePdfMenu(true);
         });
-        pdfMenu.querySelector('button').addEventListener('click', async () => {
-            if (!pdfMenuTarget || deletingPdf) return;
-            const { record, pdf, revisionCell } = pdfMenuTarget;
+        pdfMenu.addEventListener('click', async event => {
+            const button = event.target.closest('[data-action]');
+            if (!button || !pdfMenuTarget || deletingPdf) return;
+            const { control, record, pdf, revisionCell } = pdfMenuTarget;
             const revision = revisionCell?.closest('tr');
             const form = revision?.querySelector('[data-ec-revision-form]');
             const panel = revisionCell ? expandedRevision : null;
             closePdfMenu(true);
             if (revisionCell && (!panel?.rows.includes(revision) || panel.saving || !form)) return;
-            if (typeof window.confirmDialog !== 'function') {
-                window.showNotification?.('The confirmation dialog could not be opened.', 'error');
-                return;
-            }
-
             deletingPdf = true;
             if (panel) panel.saving = true;
             try {
-                const name = pdf.originalName || pdf.name;
-                const target = revisionCell?.dataset.ecRevisionPdf;
-                const accepted = await window.confirmDialog({
-                    title: 'Delete PDF?',
-                    message: target ? `Remove ${name} from ${target} and its Work Order documents?`
-                        : `Remove ${name} from the EC register and Work Order documents?`,
-                    highlightText: name,
-                    okText: 'Delete PDF',
-                    danger: true,
+                const change = await window.EcPdfActions.perform(button, {
+                    name: pdf.displayName || pdf.originalName || pdf.name, link: control, token: csrfToken,
+                    version: form?.elements.version.value,
+                    target: revisionCell?.dataset.ecRevisionPdf || 'the EC register',
+                    url: form ? pdf.deleteUrl : entryUrl(register.dataset.ecDocumentDelete, record.id).replace('__document__', pdf.id),
                 });
-                if (!accepted) return;
-                const url = form ? pdf.deleteUrl : entryUrl(register.dataset.ecDocumentDelete, record.id).replace('__document__', pdf.id);
-                const response = await fetch(url, {
-                    method: 'DELETE',
-                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-                    body: form ? JSON.stringify({ version: Number(form.elements.version.value) }) : undefined,
-                });
-                const result = await response.json().catch(() => null);
-                if (!response.ok || !result) throw new Error(result?.message || 'The PDF could not be deleted. Refresh the worksheet and try again.');
+                if (!change) return;
                 if (form) {
-                    removeRevisionPdf(revisionCell, form, pdf.id, result.version);
-                } else {
+                    updateRevisionPdf(revisionCell, form, pdf.id, change);
+                } else if (change.action === 'delete') {
                     record.documents = record.documents.filter(document => document.id !== pdf.id);
-                    refreshDocumentRow(record, result.correspondence);
+                    refreshDocumentRow(record, change.result.correspondence);
+                } else {
+                    updateDocuments(String(record.id), [change.result], change.result.correspondence);
                 }
-                window.showNotification?.('PDF deleted.', 'success');
+                window.showNotification?.(change.notice, 'success');
             } catch (error) {
                 window.showNotification?.(error.message, 'error');
             } finally {

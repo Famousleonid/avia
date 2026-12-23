@@ -1129,6 +1129,67 @@ class EcRegisterTest extends TestCase
         $this->get($url)->assertOk();
     }
 
+    public function test_pdf_actions_use_wo_titles_and_keep_original_and_revision_files_separate(): void
+    {
+        Storage::fake('private');
+        $this->actingAs($this->createUserWithRole('Admin', ['ec_access' => true]));
+        $wo = $this->createWorkorder();
+        $entry = EcRegisterEntry::create(['type' => 'CONC', 'workorder_id' => $wo->id, 'description' => 'Rod']);
+        $other = EcRegisterEntry::create(['type' => 'CONC', 'workorder_id' => $wo->id, 'description' => 'Pin']);
+        $source = $wo->addMedia(UploadedFile::fake()->createWithContent('scan.pdf', "%PDF-1.4\n%scan\n"))
+            ->toMediaCollection('pdfs', 'private');
+        $this->patchJson(route('workorders.pdf.rename', $source->id), ['name' => 'EC Dimensions'])->assertOk();
+        $this->getJson(route('ec.register.library', $entry))->assertOk()->assertJsonFragment(['name' => 'EC Dimensions']);
+        $payload = ['direction' => 'send', 'library_pdf_id' => $source->id];
+        $id = $this->postJson(route('ec.register.upload', $entry), $payload)->assertOk()
+            ->assertJsonPath('displayName', 'EC Dimensions')->assertJsonPath('originalName', 'scan.pdf')->json('id');
+        $copy = $entry->documents()->findOrFail($id);
+        $url = route('ec.register.documents.update', [$entry, $id]);
+        $this->get(route('ec.register.edit', $entry))->assertOk()->assertSee('EC Dimensions')
+            ->assertSee('data-ec-pdf-menu', false)->assertSee('name="folder"', false)->assertSee('Rename PDF');
+        $this->patchJson(route('ec.register.documents.update', [$other, $id]), ['name' => 'wrong'])->assertNotFound();
+        $this->patchJson(route('ec.register.documents.update', [$entry, $source]), ['name' => 'wrong'])->assertNotFound();
+        $this->patchJson(route('ec.register.revisions.documents.update', [$entry, 0, $id]),
+            ['version' => 1, 'name' => 'wrong'])->assertNotFound();
+        $this->patchJson($url, ['direction' => 'legacy'])->assertUnprocessable();
+        $this->patchJson($url, ['direction' => 'received'])->assertUnprocessable();
+        $this->patchJson($url, ['name' => '   '])->assertUnprocessable();
+        $this->patchJson($url, ['name' => 'wrong', 'direction' => 'send'])->assertUnprocessable();
+        $this->patchJson($url, ['name' => 'EC A'])->assertOk()->assertJsonPath('displayName', 'EC A');
+        $this->patchJson($url, ['direction' => 'preparation'])->assertOk()->assertJsonPath('direction', 'preparation')
+            ->assertJsonPath('id', $id)->assertJsonPath('displayName', 'EC A');
+        $this->assertSame($copy->getPath(), $copy->fresh()->getPath());
+        $this->assertNull($entry->fresh()->sent_on);
+        $this->postJson(route('ec.register.upload', $entry), $payload)->assertOk();
+        $this->patchJson($url, ['direction' => 'send'])->assertConflict();
+        $entry->update(['approval_number' => 'GRE 44']);
+        $this->patchJson($url, ['direction' => 'received'])->assertOk()->assertJsonPath('correspondence', 'received');
+        $this->assertNull($entry->fresh()->received_on);
+
+        $revision = $entry->revisions()->make();
+        $revision->number = 1;
+        $revision->save();
+        $rId = $this->patchJson(route('ec.register.revisions.update', [$entry, $revision]),
+            $payload + ['version' => 1, 'card_attachment' => true])->assertOk()
+            ->assertJsonPath('documents.0.displayName', 'EC Dimensions')->json('documents.0.id');
+        $revUrl = route('ec.register.revisions.documents.update', [$entry, $revision, $rId]);
+        $this->patchJson(route('ec.register.revisions.documents.update', [$entry, $revision, $id]),
+            ['version' => 2, 'name' => 'wrong'])->assertNotFound();
+        $this->patchJson($revUrl, ['version' => 1, 'name' => 'stale'])->assertConflict();
+        $this->patchJson($revUrl, ['version' => 2, 'name' => 'EC Rev 1'])->assertOk()->assertJsonPath('version', 3);
+        $this->patchJson($revUrl, ['version' => 3, 'direction' => 'preparation'])->assertOk()
+            ->assertJsonPath('version', 4)->assertJsonPath('displayName', 'EC Rev 1')->assertJsonPath('originalName', 'scan.pdf');
+        $this->get(route('ec.register.edit', ['entry' => $entry, 'revision' => $revision->id]))->assertOk()->assertSee('EC Rev 1');
+        $this->assertSame('EC A', $copy->fresh()->getCustomProperty('ec_display_name'));
+        $this->assertSame('EC Dimensions', $source->fresh()->getCustomProperty('document_name'));
+        $this->assertSame(1, $entry->events()->where('action', 'Revision PDF moved')->count());
+        $this->deleteJson($revUrl, ['version' => 4])->assertOk()->assertJsonPath('version', 5);
+        $this->deleteJson($url)->assertOk();
+        $this->assertSame(1, $entry->documents()->count());
+        Storage::disk('private')->assertExists($source->getPathRelativeToRoot());
+        $this->assertSame(1, $entry->revisions()->count());
+    }
+
     public function test_deleting_an_ec_pdf_removes_only_that_attachment_and_logs_it(): void
     {
         Storage::fake('private');

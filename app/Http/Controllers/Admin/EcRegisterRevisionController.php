@@ -122,7 +122,9 @@ class EcRegisterRevisionController extends Controller
                         if (!$alreadyAttached) {
                             $uploaded[] = $workorder->addMedia($source->getPath())->preservingOriginal()->usingName($name)
                                 ->usingFileName($name.'.pdf')->withCustomProperties($properties + [
-                                    'original_name' => $library->originalName($source), 'library_media_id' => $source->id,
+                                    'original_name' => $library->originalName($source),
+                                    'ec_display_name' => $library->displayName($source),
+                                    'library_media_id' => $source->id,
                                 ])->toMediaCollection('pdfs', 'private');
                         }
                     }

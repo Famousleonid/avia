@@ -688,12 +688,16 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
             ->whereNumber(['entry', 'revision'])->name('revisions.update');
         Route::delete('/{entry}/revisions/{revision}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroy'])
             ->whereNumber(['entry', 'revision'])->name('revisions.destroy');
+        Route::patch('/{entry}/revisions/{revision}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateDocument'])
+            ->whereNumber(['entry', 'revision', 'document'])->name('revisions.documents.update');
         Route::delete('/{entry}/revisions/{revision}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroyDocument'])
             ->whereNumber(['entry', 'revision', 'document'])->name('revisions.documents.destroy');
         Route::post('/{entry}/documents', [\App\Http\Controllers\Admin\EcRegisterController::class, 'upload'])
             ->whereNumber('entry')->name('upload');
         Route::patch('/{entry}/documents/{document}/category', [\App\Http\Controllers\Admin\EcRegisterController::class, 'categorizeDocument'])
             ->whereNumber(['entry', 'document'])->name('documents.category');
+        Route::patch('/{entry}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateDocument'])
+            ->whereNumber(['entry', 'document'])->name('documents.update');
         Route::delete('/{entry}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroyDocument'])
             ->whereNumber(['entry', 'document'])->name('documents.destroy');
     });

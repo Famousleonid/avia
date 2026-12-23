@@ -402,8 +402,9 @@
         }
 
         function contextTarget(element) {
+            if (element.closest('a[data-ec-document-id], [data-ec-pdf-group]')) return null;
             const revision = element.closest('[data-ec-revision-id]');
-            if (revision) return element.closest('a[data-ec-document-id], [data-ec-pdf-group]') ? null : revision;
+            if (revision) return revision;
             if (element.closest('input, textarea, select, [contenteditable]')) return null;
             return element.closest('[data-ec-field]');
         }
@@ -804,7 +805,7 @@
     let revisionVersion = upload.dataset.ecRevisionVersion;
     let libraryRequest;
 
-    const documentMenu = editor.querySelector('[data-ec-card-pdf-menu]');
+    const documentMenu = editor.querySelector('[data-ec-pdf-menu]');
     if (documentMenu) {
         let selectedPdf;
 
@@ -816,19 +817,20 @@
         }
 
         function openMenu(event) {
-            const link = event.target.closest('.ec-documents a[data-ec-card-pdf]');
+            const link = event.target.closest('.ec-documents a[data-ec-card-pdf]')
+                || event.target.closest('.ec-pdf-more')?.parentElement.querySelector('a[data-ec-card-pdf]');
             if (!link || pending) return;
             event.preventDefault();
             selectedPdf = link;
-            documentMenu.hidden = false;
             const bounds = link.getBoundingClientRect();
             const x = event.type === 'contextmenu' ? event.clientX : bounds.left;
             const y = event.type === 'contextmenu' ? event.clientY : bounds.bottom;
-            documentMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - documentMenu.offsetWidth - 4))}px`;
-            documentMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - documentMenu.offsetHeight - 4))}px`;
-            documentMenu.querySelector('button').focus({ preventScroll: true });
+            window.EcPdfActions.show(documentMenu, link.closest('[data-ec-doc-group]').dataset.ecDocGroup, x, y);
         }
 
+        editor.addEventListener('click', event => {
+            if (event.target.closest('.ec-pdf-more')) openMenu(event);
+        });
         editor.addEventListener('contextmenu', openMenu);
         editor.addEventListener('keydown', event => {
             if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(event);
@@ -842,45 +844,34 @@
         document.addEventListener('scroll', () => closeMenu(), true);
         window.addEventListener('resize', () => closeMenu());
 
-        documentMenu.querySelector('button').addEventListener('click', async () => {
-            if (!selectedPdf || pending) return;
+        documentMenu.addEventListener('click', async event => {
+            const button = event.target.closest('[data-action]');
+            if (!button || !selectedPdf || pending) return;
             const link = selectedPdf;
             const item = link.closest('[data-media-id]');
             const group = item.closest('[data-ec-doc-group]');
-            const name = link.textContent.trim();
             closeMenu(true);
-            if (typeof window.confirmDialog !== 'function') {
-                message.textContent = 'The confirmation dialog could not be opened.';
-                return;
-            }
-
             pending = true;
             try {
-                if (!(await window.confirmDialog({
-                    title: 'Delete PDF?',
-                    message: `Remove ${name} from this EC revision and its Work Order documents?`,
-                    highlightText: name,
-                    okText: 'Delete PDF',
-                    danger: true,
-                }))) return;
-
-                const url = upload.dataset.ecRevisionDeletePdf.replace('__document__', item.dataset.mediaId);
-                const response = await fetch(url, {
-                    method: 'DELETE',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': upload.elements._token.value,
-                    },
-                    body: JSON.stringify({ version: Number(revisionVersion) }),
+                const change = await window.EcPdfActions.perform(button, {
+                    name: link.textContent.trim(), link, token: upload.elements._token.value,
+                    version: revisionVersion, target: revisionVersion ? 'this EC revision' : 'this EC',
+                    url: upload.dataset.ecDocumentUrl.replace('__document__', item.dataset.mediaId),
                 });
-                const result = await response.json().catch(() => null);
-                if (!response.ok || !result?.version) throw new Error(result?.message || 'The PDF could not be deleted.');
-                revisionVersion = result.version;
-                form.elements.version.value = result.version;
-                item.remove();
-                updateDocumentGroup(group);
-                message.textContent = 'PDF deleted.';
+                if (!change) return;
+                const { result, action, notice } = change;
+                if (revisionVersion !== undefined) {
+                    revisionVersion = result.version;
+                    form.elements.version.value = result.version;
+                }
+                if (action === 'rename') {
+                    link.textContent = result.displayName;
+                } else {
+                    item.remove();
+                    updateDocumentGroup(group);
+                    if (action === 'move') showDocument(result, result.direction);
+                }
+                message.textContent = notice;
                 notifyUpdated();
             } catch (error) {
                 message.textContent = error.message;
@@ -935,10 +926,17 @@
         link.target = '_blank';
         link.rel = 'noopener';
         link.dataset.ecCardPdf = documentInfo.downloadUrl;
-        link.textContent = documentInfo.originalName || documentInfo.name;
+        link.textContent = documentInfo.displayName || documentInfo.originalName || documentInfo.name;
         const date = document.createElement('small');
         date.textContent = documentInfo.date;
-        item.append(icon, ' ', link, date);
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'ec-pdf-more';
+        more.setAttribute('aria-haspopup', 'menu');
+        more.setAttribute('aria-label', 'PDF actions');
+        more.title = 'PDF actions';
+        more.textContent = '⋯';
+        item.append(icon, ' ', link, date, more);
         list.append(item);
         updateDocumentGroup(group);
     }
@@ -976,9 +974,46 @@
         if (saved) notifyUpdated();
     }
 
-    const localFiles = files => Array.from(files, file => ({ file, name: file.name }));
-    browse.addEventListener('click', () => input.click());
-    input.addEventListener('change', () => uploadFiles(localFiles(input.files)));
+    let localSelection = [];
+    const destination = libraryForm.elements.folder;
+    function openAttachmentPicker(files) {
+        localSelection = files;
+        library.querySelector('h2').textContent = files.length ? 'Upload PDFs' : 'WO Documents';
+        destination.value = direction.value;
+        libraryFiles.replaceChildren();
+        libraryStatus.textContent = files.length ? '' : 'Loading PDFs…';
+        files.forEach(({ name }, i) => addPickerItem(i, name, '', true));
+        updateLibraryButton();
+        library.showModal();
+    }
+
+    function addPickerItem(id, name, info, checked = false) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = id;
+        box.dataset.name = name;
+        box.checked = checked;
+        const detail = document.createElement('span');
+        detail.textContent = name;
+        if (info) {
+            const category = document.createElement('small');
+            category.textContent = info;
+            detail.append(category);
+        }
+        label.append(box, detail);
+        libraryFiles.append(label);
+    }
+
+    function chooseLocal(files) {
+        if (!files.length || !canAttach()) return;
+        openAttachmentPicker(Array.from(files, file => ({ file, name: file.name })));
+    }
+    browse.addEventListener('click', () => { if (canAttach()) input.click(); });
+    input.addEventListener('change', () => {
+        chooseLocal(input.files);
+        input.value = '';
+    });
     zone.addEventListener('dragover', event => {
         event.preventDefault();
         zone.classList.add('is-dragging');
@@ -994,20 +1029,19 @@
             message.textContent = 'No file was provided. Save the email attachment as a PDF and drop it here.';
             return;
         }
-        uploadFiles(localFiles(files));
+        chooseLocal(files);
     });
     upload.addEventListener('submit', event => event.preventDefault());
 
     function updateLibraryButton() {
+        const folder = direction.querySelector('option[value="' + destination.value + '"]');
+        libraryAttach.textContent = 'Attach to ' + folder.textContent.trim();
         libraryAttach.disabled = !libraryFiles.querySelector('input:checked');
     }
 
     chooser.addEventListener('click', async () => {
         if (!canAttach()) return;
-        libraryFiles.replaceChildren();
-        libraryStatus.textContent = 'Loading PDFs…';
-        updateLibraryButton();
-        library.showModal();
+        openAttachmentPicker([]);
         const lookup = new AbortController();
         libraryRequest = lookup;
         try {
@@ -1016,19 +1050,9 @@
             if (!response.ok || String(result.workorder_id) !== workorderId || !Array.isArray(result.documents)) {
                 throw new Error(result.message || 'The Work Order library is unavailable.');
             }
+            if (lookup !== libraryRequest || !library.open) return;
             for (const item of result.documents) {
-                const label = document.createElement('label');
-                const box = document.createElement('input');
-                box.type = 'checkbox';
-                box.value = item.id;
-                box.dataset.name = item.name;
-                const detail = document.createElement('span');
-                detail.textContent = item.name;
-                const category = document.createElement('small');
-                category.textContent = [item.category, item.date].filter(Boolean).join(' · ');
-                detail.append(category);
-                label.append(box, detail);
-                libraryFiles.append(label);
+                addPickerItem(item.id, item.name, [item.category, item.date].filter(Boolean).join(' · '));
             }
             libraryStatus.textContent = result.documents.length ? '' : 'No PDFs are available in this Work Order.';
         } catch (error) {
@@ -1036,12 +1060,18 @@
         }
     });
     library.querySelector('[data-ec-library-cancel]').addEventListener('click', () => library.close());
-    library.addEventListener('close', () => libraryRequest?.abort());
-    libraryFiles.addEventListener('change', updateLibraryButton);
+    library.addEventListener('close', () => {
+        libraryRequest?.abort();
+        libraryRequest = null;
+        localSelection = [];
+    });
+    libraryForm.addEventListener('change', updateLibraryButton);
     libraryForm.addEventListener('submit', event => {
         event.preventDefault();
-        const files = Array.from(libraryFiles.querySelectorAll('input:checked'), box => ({ id: box.value, name: box.dataset.name }));
+        const files = Array.from(libraryFiles.querySelectorAll('input:checked'), box =>
+            localSelection.length ? localSelection[Number(box.value)] : { id: box.value, name: box.dataset.name });
         if (!files.length) return;
+        direction.value = destination.value;
         library.close();
         uploadFiles(files);
     });

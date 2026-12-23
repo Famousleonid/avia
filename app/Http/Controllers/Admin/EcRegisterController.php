@@ -786,7 +786,10 @@ class EcRegisterController extends Controller
                         'document_name' => $name,
                         'original_name' => $originalName,
                         'sha256' => $hash,
-                    ] + ($source ? ['library_media_id' => $source->id] : []))->toMediaCollection('pdfs', 'private');
+                    ] + ($source ? [
+                        'library_media_id' => $source->id,
+                        'ec_display_name' => $library->displayName($source),
+                    ] : []))->toMediaCollection('pdfs', 'private');
                 $entry->recordEvent('PDF attached', ['name' => $name, 'media_id' => $media->id], $request->user());
 
                 return $media;
@@ -807,6 +810,64 @@ class EcRegisterController extends Controller
         $number = trim((string) $value);
 
         return EcRegisterEntry::legacyApprovalAction($number) ? '' : $number;
+    }
+
+    public function updateDocument(Request $request, int $entry)
+    {
+        $revisionId = $request->route('revision');
+        $data = $request->validate([
+            'name' => ['required_without:direction', 'prohibits:direction', 'string', 'max:255', 'not_regex:/[\x00-\x1F\x7F]/u'],
+            'direction' => ['required_without:name', Rule::in(array_keys(EcRegisterEntry::DOCUMENT_DIRECTIONS))],
+            'version' => $revisionId !== null ? 'required|integer|min:1' : 'prohibited',
+        ]);
+
+        return DB::transaction(function () use ($entry, $revisionId, $request, $data) {
+            $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
+            $revision = null;
+            if ($revisionId !== null) {
+                abort_unless($record->type === 'CONC', 404);
+                $revision = $record->revisions()->lockForUpdate()->findOrFail($revisionId);
+                abort_if($revision->version !== (int) $data['version'], 409, 'The revision changed. Reopen it before editing a PDF.');
+            }
+            $documents = $revision
+                ? $record->revisionDocuments()->where('custom_properties->ec_register_revision_id', $revision->id)
+                : $record->documents()->whereNull('custom_properties->ec_register_revision_id');
+            $media = (clone $documents)->where('mime_type', 'application/pdf')->lockForUpdate()
+                ->findOrFail($request->route('document'));
+            $rename = isset($data['name']);
+            $key = $rename ? 'ec_display_name' : 'direction';
+            $before = $rename ? EcRegisterEntry::worksheetDocumentLink($media)['displayName'] : $media->getCustomProperty('direction');
+            $after = $rename ? trim($data['name']) : $data['direction'];
+            if ($before !== $after) {
+                if (!$rename) {
+                    if (!$revision && $after === 'received' && $this->receivedApprovalNumber($record->approval_number) === '') {
+                        throw ValidationException::withMessages(['direction' => 'Enter the concession number in Approval No. first.']);
+                    }
+                    $hash = $media->getCustomProperty('sha256');
+                    $source = $media->getCustomProperty('library_media_id');
+                    if ($hash || $source) {
+                        $duplicate = $documents->where('custom_properties->direction', $after)
+                            ->where(function ($query) use ($hash, $source) {
+                                if ($hash) $query->where('custom_properties->sha256', $hash);
+                                if ($source) $query->orWhere('custom_properties->library_media_id', $source);
+                            })->exists();
+                        abort_if($duplicate, 409, 'This PDF is already in that folder.');
+                    }
+                }
+                $media->setCustomProperty($key, $after);
+                // Keep the archive filename and the WO library source intact.
+                $media->setCustomProperty('document_name', EcRegisterEntry::worksheetDocumentLink($media)['displayName'])->save();
+                $revision?->increment('version');
+                $record->recordEvent(($revision ? 'Revision ' : '').($rename ? 'PDF renamed' : 'PDF moved'), [
+                    'media_id' => $media->id, 'revision_id' => $revision?->id, 'number' => $revision?->number,
+                    'before' => [$key => $before], 'after' => [$key => $after],
+                ], $request->user());
+            }
+
+            return $revision
+                ? response()->json(EcRegisterEntry::worksheetDocumentLink($media) + ['version' => $revision->version])
+                : $this->worksheetDocumentResponse($media, $entry);
+        });
     }
 
     public function categorizeDocument(Request $request, int $entry, int $document)

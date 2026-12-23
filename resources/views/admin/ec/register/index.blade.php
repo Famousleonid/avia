@@ -86,11 +86,7 @@
         <script type="application/json" data-ec-worksheet-rows>@json($worksheetRows)</script>
         <div id="ec-row-pdf-list" class="ec-panel ec-row-pdf-list" data-ec-row-pdf-list aria-label="EC attachments" hidden></div>
         @include('admin.ec.register.pdf-preview')
-        <div class="ec-panel ec-row-menu" data-ec-pdf-menu role="menu" aria-label="EC PDF actions" hidden>
-            <button class="dropdown-item text-danger" type="button" role="menuitem">
-                <i class="bi bi-trash" aria-hidden="true"></i> Delete PDF
-            </button>
-        </div>
+        @include('admin.ec.register.pdf-actions')
         <div class="ec-panel ec-row-menu" data-ec-row-menu role="menu" aria-label="EC row actions" hidden>
             <button class="dropdown-item" type="button" role="menuitem" data-ec-row-action="open">
                 <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Open Form
