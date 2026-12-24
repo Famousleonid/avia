@@ -308,15 +308,15 @@
      data-traveler-group-url="{{ route('tdr-processes.traveler-group', ['tdrId' => $current_tdr->id]) }}"
      data-traveler-ungroup-url="{{ route('tdr-processes.traveler-ungroup', ['tdrId' => $current_tdr->id]) }}">
     @php
-        $canScrapPart = $current_tdr->isComponentTdr() && !$current_tdr->workorder->done_at
-            && !$current_tdr->workorder->is_draft && !$current_tdr->replaced_by_tdr_id
-            && $current_tdr->necessaries?->name !== 'Order New'
-            && \App\Services\TdrScrap::hasStarted($tdrScopeProcesses->loadMissing('machiningWorkSteps'));
+        $canScrapPart = \App\Services\TdrScrap::available($current_tdr);
     @endphp
     @if($canScrapPart)
         @include('admin.tdr-processes.partials.scrap-dialog')
     @endif
     <div class="processes-toolbar gap-2">
+        @if($canScrapPart)
+            <button type="button" data-scrap-part class="btn btn-sm btn-outline-danger text-nowrap">Scrap Part</button>
+        @endif
         @include('admin.tdr-processes.partials.traveler-template-picker')
         <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" hidden disabled
                 data-delete-selected-processes="{{ route('tdr-processes.destroy-selected', $current_tdr) }}"
@@ -471,7 +471,6 @@
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled"><i class="bi bi-pencil-square"></i></button>
                                     <button type="button" class="btn btn-outline-danger btn-sm disabled"><i class="bi bi-trash"></i></button>
                                 @endif
-                                @include('admin.tdr-processes.partials.scrap-button')
                             </td>
                             @if($inTr)
                                 @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
@@ -540,7 +539,6 @@
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
                                     <button type="button" class="btn btn-outline-danger btn-sm ajax-delete-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" data-tdr-id="{{ $current_tdr->id }}"><i class="bi bi-trash"></i></button>
                                 @endif
-                                @include('admin.tdr-processes.partials.scrap-button')
                             </td>
                             @if($inTr)
                                 @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
@@ -588,7 +586,6 @@
                                             <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
                                             <button type="button" class="btn btn-outline-danger btn-sm ajax-delete-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" data-tdr-id="{{ $current_tdr->id }}" data-process="{{ $process }}"><i class="bi bi-trash"></i></button>
                                         @endif
-                                        @include('admin.tdr-processes.partials.scrap-button')
                                     </td>
                                     @if($inTr)
                                         @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp
@@ -628,7 +625,6 @@
                                         <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}"><i class="bi bi-pencil-square"></i></button>
                                         <button type="button" class="btn btn-outline-danger btn-sm ajax-delete-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" data-tdr-id="{{ $current_tdr->id }}"><i class="bi bi-trash"></i></button>
                                     @endif
-                                    @include('admin.tdr-processes.partials.scrap-button')
                                 </td>
                                 @if($inTr)
                                     @php $travelerGroup = (int) ($tdrProcessRow->traveler_group ?: 1); @endphp

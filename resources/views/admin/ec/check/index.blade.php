@@ -95,6 +95,8 @@
         <p class="small text-body-secondary mb-3">
             @if($source === 'excel')
                 Compare workbook values with Form #120.
+            @elseif($source === 'legacy')
+                Verify the original decision against the supporting document. Record scrap and replacement separately in Form 120.
             @else
                 Choose a decision, then use <strong>Review selected</strong> to preview changes and <strong>Apply selected</strong> to save them to Form #120.
             @endif
@@ -104,7 +106,12 @@
                @if($source === 'tdr') aria-current="page" @endif>Compare with TDR</a>
             <a href="{{ route('ec.check.index', ['source' => 'excel']) }}" class="nav-link py-1 {{ $source === 'excel' ? 'active' : '' }}"
                @if($source === 'excel') aria-current="page" @endif>Compare with Excel</a>
+            <a href="{{ route('ec.check.index', ['source' => 'legacy']) }}" class="nav-link py-1 {{ $source === 'legacy' ? 'active' : '' }}"
+               @if($source === 'legacy') aria-current="page" @endif>Review Legacy Decisions</a>
         </nav>
+        @if($source === 'legacy')
+            @include('admin.ec.check.legacy')
+        @endif
 
         @if($source === 'excel')
             <form method="post" enctype="multipart/form-data" action="{{ route('ec.check.excel') }}"

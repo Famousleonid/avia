@@ -16,6 +16,22 @@
                     $before = $event->details['before'] ?? [];
                 @endphp
                 <dl>
+                    @if($event->action === \App\Services\EcOemCorrection::EVENT)
+                        @php
+                            $review = $event->details['review'];
+                        @endphp
+                        <dt>Decision</dt>
+                        <dd>{{ $review['reference'] }} · {{ $review['part'] }} · Denied by OEM → {{ $review['result'] }}</dd>
+                        <dt>Correction reason</dt><dd>{{ $review['reason'] }}</dd>
+                        <dt>Supporting PDF</dt><dd>{{ $review['document'] }} (#{{ $event->details['media_id'] }})</dd>
+                        <dt>Effect at confirmation</dt><dd>{{ $review['effect'] }}</dd>
+                    @endif
+                    @if($event->action === 'Legacy decision reviewed')
+                        <dt>Review outcome</dt>
+                        <dd>{{ $event->details['previous'] }} → {{ $event->details['label'] }}</dd>
+                        <dt>Document reference or review note</dt>
+                        <dd>{{ $event->details['reference'] }}</dd>
+                    @endif
                     @foreach(\Illuminate\Support\Arr::except($details, ['sample_key', 'draft_token', 'workorder_id', 'tdr_process_id', 'updated_at', 'created_at', 'id']) as $field => $value)
                         @php
                             $previous = array_key_exists($field, $before)

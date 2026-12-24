@@ -19,7 +19,17 @@ class EcApprovalPresets
     public function current(?array $presets = null): array
     {
         $presets ??= ProjectSetting::valueFor(self::SETTING, $this->defaults());
-        $presets['options'] = $this->normalize($presets['options']);
+        // Only the picker changes. Never rewrite historical decisions, numbers or audit entries.
+        $options = $this->normalize($presets['options']);
+        $hasOem = collect($options)->contains(fn ($item) => strcasecmp($item['label'], 'Denied by OEM') === 0);
+        $presets['options'] = [];
+        foreach ($options as $option) {
+            if ($option['action'] === 'rejected' && strcasecmp($option['label'], 'Denied') === 0) {
+                if ($hasOem) continue;
+                $option['label'] = 'Denied by OEM';
+            }
+            $presets['options'][] = $option;
+        }
 
         return $presets;
     }

@@ -52,15 +52,7 @@
 @endif
 @php
     $closure = $entry->orderNewEvent;
-    $repairLines = $closure ? ($closure->details['repair_lines'] ?? []) : ($entry->tdrProcess?->ecRepairLines() ?? []);
-    $repair = $entry->tdrProcess?->ecSourceSpecification;
-    $repairName = $closure
-        ? ($closure->details['repair'] ?? $closure->details['description'] ?? null)
-        : ($repair?->process ?? $entry->tdrProcess?->description);
-    $repairDescription = $closure
-        ? ($closure->details['repair_description'] ?? null)
-        : ($repair ? $entry->tdrProcess->ecSourceMachining?->descriptionForSpecification($repair->id) : null);
-    $relatedProcess = collect([$repairName, $repairDescription])->filter(fn ($value) => filled($value))->implode(' · ');
+    $repairLines = $entry->relatedRepairLines();
     $totalCents = $entry->totalEcFeeCents();
     $otherFeeCount = $entry->revisions->whereNotNull('ec_fee')->count() + (int) ($entry->ec_fee !== null) - (int) ($currentFee !== null);
 @endphp
@@ -71,7 +63,7 @@
             @forelse($repairLines as $line)
                 <div>{{ $line }}</div>
             @empty
-                {{ $relatedProcess ?: '—' }}
+                —
             @endforelse
         </div>
     </div>

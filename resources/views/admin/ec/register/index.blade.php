@@ -14,6 +14,7 @@
              data-ec-store="{{ route('ec.register.store') }}"
              data-ec-workorders="{{ route('ec.register.workorders') }}"
              data-ec-row-edit="{{ route('ec.register.edit', '__entry__') }}"
+             data-ec-row-processes="{{ route('ec.register.part-processes', '__entry__') }}"
              data-ec-row-refresh="{{ route('ec.register.row', '__entry__') }}"
              data-ec-row-update="{{ route('ec.register.update', '__entry__') }}"
              data-ec-row-revisions="{{ route('ec.register.revisions.index', '__entry__') }}"
@@ -212,6 +213,7 @@
         </div>
     </div>
     @include('admin.ec.register.scrap-dialog')
+    @include('admin.ec.register.part-processes-dialog')
 @endsection
 
 @section('scripts')

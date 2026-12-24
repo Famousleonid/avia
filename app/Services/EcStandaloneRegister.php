@@ -187,6 +187,9 @@ final class EcStandaloneRegister
             if ($entry->trashed()) {
                 return;
             }
+            if ($entry->tdrProcess?->tdrs_id) {
+                EcRepairHold::assertReleased($entry->tdrProcess->tdrs_id);
+            }
             if ($entry->tdrProcess?->tdr?->isScrapped()) {
                 throw ValidationException::withMessages(['entry' => 'This concession belongs to the scrap history.']);
             }
@@ -256,6 +259,7 @@ final class EcStandaloneRegister
 
     private function archive(EcRegisterEntry $entry, ?User $actor, string $via, ?TdrProcess $process = null): void
     {
+        EcOemCorrection::guardHistory($entry);
         $snapshot = $process?->only(['tdrs_id', ...self::RESTORABLE_FIELDS]);
         if ($snapshot !== null) {
             $snapshot += $process->tdr->only(['component_id', 'order_component_id', 'serial_number']);

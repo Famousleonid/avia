@@ -15,7 +15,8 @@
         const input = field.querySelector('textarea');
         const current = input.value.trimEnd();
         // Preserve a prefilled EC decision or a technician's own notes.
-        const base = current === input.dataset.lastChoice ? input.dataset.beforeChoice : current;
+        const base = input.closest('[data-scrap-dialog]') ? ''
+            : current === input.dataset.lastChoice ? input.dataset.beforeChoice : current;
         const next = base && base !== reason ? base + ' — ' + reason : reason;
         if (next.length > input.maxLength) {
             field.querySelector('[data-reason-list]').textContent = 'Shorten the reason first. Maximum 1,000 characters.';

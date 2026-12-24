@@ -1891,8 +1891,7 @@ class TdrController extends Controller
             ->get();
         $ordersParts = $this->sortTdrsByDisplayedIpl($ordersParts);
 
-        $orderedPartsCount = (clone $orderedPartsQuery)->sum('qty');
-        $hasOrderedParts = $orderedPartsCount > 0;
+        $hasOrderedParts = $ordersParts->isNotEmpty();
 
         $ordersPartsNew = (clone $orderedPartsQuery)
             ->with(['codes', 'orderComponent' => function($query) {
@@ -1913,7 +1912,11 @@ class TdrController extends Controller
             ->get();
         // Count the final printed quantities, including KIT/Kit_E supply,
         // assembly coverage and the routing of overhaul bushings to KIT.
-        $prlPartsCount = (int) $this->showCalculation->printedPrlRows()->sum('qty');
+        $assemblyDeductions = collect();
+        $prlPartsCount = (int) $this->showCalculation->printedPrlRows($assemblyDeductions)->sum('qty');
+        $orderedPartsCount = $ordersPartsNew->sum(fn ($order) =>
+            max(0, (int) $order->qty - ($assemblyDeductions->get($order->id)['qty'] ?? 0))
+        );
 
         $planes = Plane::all();
         $builders = Builder::all();
@@ -2023,7 +2026,7 @@ class TdrController extends Controller
             'current_wo', 'tdrs', 'units', 'components', 'user', 'customers',
             'manuals', 'builders', 'planes', 'instruction', 'necessary',
             'necessaries', 'unit_conditions', 'component_conditions',
-            'codes', 'conditions', 'missingParts', 'ordersParts', 'inspectsUnit',
+            'codes', 'conditions', 'missingParts', 'ordersParts', 'inspectsUnit', 'assemblyDeductions',
             'processParts', 'ordersPartsNew', 'trainings', 'user_wo', 'manual_id', 'log_card', 'woBushing', 'hasBushings', 'bushingPrlCount', 'kitPrlCount', 'prl_parts', 'prlPartsCount', 'tdrEcIds', 'roLockedTdrIds', 'vendors', 'processGroups', 'totalQty', 'hasTransfers',
             'transfersIncomingGroupsWithMultiple', 'transfersHasOutgoingGroup',
             'hasMissingParts', 'missingCondition', 'missingPartsCount', 'orderedPartsCount', 'hasOrderedParts', 'hasProcessFormTdrs',
@@ -2863,22 +2866,47 @@ class TdrController extends Controller
     // B2 Scrap & Order New
     // -------------------------------------------------------------------------
 
+    public function verifyScrapPartsList(Request $request, Tdr $tdr)
+    {
+        $data = $request->validate([
+            'scrap_id' => 'required|integer|min:1', 'replacement_id' => 'required|integer|min:1',
+            'verified' => 'accepted',
+        ]);
+        \App\Services\EcScrap::verifyPartsList($tdr, $request->user(), (int) $data['scrap_id'], (int) $data['replacement_id']);
+        return $request->expectsJson() ? response()->json(['verified' => true]) : back()->with('success', 'Parts List verified.');
+    }
+
     public function undoScrap(Request $request, Tdr $tdr, \App\Services\TdrUndoScrap $undo)
     {
         return response()->json($undo->undo($tdr, $request));
     }
 
+    public function editScrap(Request $request, Tdr $tdr, \App\Services\TdrScrapDetails $details)
+    {
+        $data = $request->validate([
+            'scrap_id' => 'required|integer|min:1',
+            'version' => 'required|integer|min:0',
+            'decision' => 'missing',
+            'assembly_id' => 'missing',
+            'replacement_id' => 'missing',
+            'replacement_origin' => 'missing',
+            'decision_source' => 'missing',
+            'ec_register_entry_id' => 'missing',
+            'ec_register_revision_id' => 'missing',
+        ] + \App\Services\TdrScrapDetails::rules());
+        $details->edit($tdr, $request->user(), $data);
+
+        return response()->json(['success' => true]);
+    }
+
     public function scrap(Request $request, Tdr $tdr)
     {
         $data = $request->validate([
-            'scrap_reason' => 'required|string|max:1000',
             'decision' => 'sometimes|in:scrap_only,order_new',
             'assembly_id' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
             'expected_order_id' => 'nullable|integer|min:0|prohibited_unless:decision,order_new',
             'confirm_archived_order' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
-            'scrapped_on' => 'sometimes|date_format:Y-m-d|before_or_equal:today',
-            'process_id' => 'nullable|integer|min:1',
-        ]);
+        ] + \App\Services\TdrScrapDetails::rules());
         $part = app(\App\Services\TdrScrap::class)->record($tdr, $request->user(), $data);
 
         return response()->json(['success' => true, 'result_status' => $part->result_status,

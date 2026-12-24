@@ -49,8 +49,8 @@ class WorkorderFormCalculation
         return $this->std->applicablePreviewTypes($this->workorder, $types);
     }
 
-    public function printedPrlRows()
+    public function printedPrlRows(?\Illuminate\Support\Collection $assemblyDeductions = null)
     {
-        return $this->print->prlPrintRows($this->workorder);
+        return $this->print->prlPrintRows($this->workorder, $assemblyDeductions);
     }
 }

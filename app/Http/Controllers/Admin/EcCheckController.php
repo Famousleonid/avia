@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\EcLegacyDecisions;
 use App\Services\EcTdrReconciliation;
 use App\Services\EcWorkbookComparison;
 use Illuminate\Contracts\View\View;
@@ -16,11 +17,35 @@ class EcCheckController extends Controller
 {
     public function index(Request $request, EcTdrReconciliation $reconciliation): View
     {
+        if ($request->query('source') === 'legacy') {
+            return view('admin.ec.check.index', [
+                'source' => 'legacy', 'decisions' => app(EcLegacyDecisions::class)->rows(),
+            ]);
+        }
         if ($request->query('source') === 'excel') {
             return view('admin.ec.check.index', ['source' => 'excel']);
         }
 
         return view('admin.ec.check.index', ['source' => 'tdr', 'rows' => $reconciliation->rows()]);
+    }
+
+    public function reviewLegacy(Request $request, int $entry, EcLegacyDecisions $review): RedirectResponse
+    {
+        $data = $request->validate([
+            'revision_id' => 'nullable|integer|min:1',
+            'token' => 'required|string|size:64',
+            'result' => 'required|in:oem,customer,review,historical,scrapped',
+            'reference' => 'required|string|max:500',
+            'confirmed' => 'accepted',
+        ]);
+        $review->review($entry, $data, $request->user());
+
+        return redirect()->route('ec.check.index', ['source' => 'legacy'])
+            ->with('ec_legacy_saved', match ($data['result']) {
+                'oem' => 'OEM decision recorded. Repair locked. Open Form 120 to record scrap.',
+                'customer' => 'Customer decision recorded. Repair on hold. Review the disposition in Form 120.',
+                default => 'Review logged in Activity. The decision and repair route are unchanged.',
+            });
     }
 
     public function apply(Request $request, EcTdrReconciliation $reconciliation): RedirectResponse

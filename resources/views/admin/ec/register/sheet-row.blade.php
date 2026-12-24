@@ -9,6 +9,7 @@
         data-ec-correspondence="{{ $entry->correspondence }}"
         data-ec-order-new="{{ (int) $entry->order_new_event_exists }}"
         data-ec-scrapped="{{ (int) $entry->part_scrapped }}"
+        data-ec-unsent-draft="{{ (int) $entry->isUnsentDraft() }}"
         data-ec-removes-standalone-process="{{ (int) ($entry->standalone_managed && $entry->tdr_process_id !== null) }}"
         data-ec-revision-count="{{ $entry->revisions_count ?? 0 }}" data-ec-revision-waiting="{{ (int) $entry->revision_waiting }}"
         data-ec-source-row="{{ $entry->formSourceRow() }}"

@@ -1483,11 +1483,24 @@ class TdrProcessController extends Controller
             $undo = app(\App\Services\TdrUndoScrap::class)->prompt($current_tdr, $scrap, auth()->user());
             $states = json_decode($scrap?->process_states ?? '{}', true);
             $tdrScopeProcesses = $current_tdr->tdrProcesses()->with('processName')->orderBy('sort_order')->orderBy('id')->get();
+            $cards = \App\Models\EcRegisterEntry::where('workorder_id', $current_tdr->workorder_id)
+                ->whereIn('tdr_process_id', $tdrScopeProcesses->modelKeys())->where('type', 'CONC')
+                ->withCorrespondence()->withRevisionSummary()->get()->groupBy('tdr_process_id');
+            $history = json_decode($scrap?->edit_history ?? '[]', true, 512, JSON_THROW_ON_ERROR);
+            $record = $scrap ? \App\Services\TdrScrapDetails::snapshot($scrap, $tdrScopeProcesses) : null;
+            $creator = $scrap?->user_id ? \App\Models\User::withTrashed()->find($scrap->user_id)?->name : null;
+            $canEdit = $scrap && !$current_tdr->workorder->done_at && !$current_tdr->workorder->is_draft
+                && \App\Services\TdrScrapDetails::canEdit(auth()->user(), $scrap);
             $specs = $tdrScopeProcesses->flatMap(fn ($step) => TdrProcess::normalizeStoredProcessIds($step->processes));
             $proces = Process::whereKey($specs->unique()->values()->all())->get();
             return view('admin.tdr-processes.partials.scrap-history', compact(
-                'current_tdr', 'tdrScopeProcesses', 'proces', 'scrap', 'states', 'undo'
+                'current_tdr', 'tdrScopeProcesses', 'proces', 'scrap', 'states', 'undo',
+                'cards', 'history', 'record', 'creator', 'canEdit'
             ));
+        }
+        if ($hold = \App\Services\EcRepairHold::forPart($current_tdr->id)) {
+            $steps = $current_tdr->tdrProcesses()->with('processName')->orderBy('sort_order')->orderBy('id')->get();
+            return view('admin.tdr-processes.partials.ec-hold', compact('current_tdr', 'hold', 'steps'));
         }
         $current_wo = $current_tdr->workorder_id ? Workorder::find($current_tdr->workorder_id) : null;
         $manual_id = $current_wo?->unit?->manual_id;

@@ -392,6 +392,9 @@ class Tdr extends Model
         if ($this->isScrapped()) {
             throw \Illuminate\Validation\ValidationException::withMessages(['part' => 'This part was scrapped. Its repair history is read-only.']);
         }
+        if ($this->exists) {
+            \App\Services\EcRepairHold::assertReleased($this->id);
+        }
     }
 
     public function isScrapped(): bool

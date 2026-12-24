@@ -12,6 +12,9 @@ use App\Models\Workorder;
 use App\Services\EcApprovalPresets;
 use App\Services\EcDocumentLibrary;
 use App\Services\EcForm120;
+use App\Services\EcPartProcesses;
+use App\Services\EcRepairHold;
+use App\Services\EcScrap;
 use App\Services\EcStandaloneRegister;
 use App\Services\EcWorkorderFields;
 use Illuminate\Database\Eloquent\Builder;
@@ -449,19 +452,19 @@ class EcRegisterController extends Controller
             $this->applyApprovalWorkflow($entry, $choice);
             $entry->save();
             $entry->recordEvent('Created', $entry->getAttributes() + ['draft_token' => $draftToken], $request->user());
+            EcRepairHold::notify($entry, null, null, $request->user());
 
             return $entry;
         });
 
         $prompt = $entry->wasRecentlyCreated ? \App\Services\EcScrap::prompt($entry) : null;
         return $inline ? $this->inlineResponse($entry, $form, $filters, $prompt)
-            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.')
-                ->with('ec_scrap_prompt', (bool) $prompt);
+            : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
     }
 
     public function edit(Request $request, int $entry)
     {
-        $entry = EcRegisterEntry::query()->visible()->with(['workorder', 'orderNewEvent', 'tdrProcess.tdr',
+        $entry = EcRegisterEntry::query()->visible()->withCorrespondence()->with(['workorder', 'orderNewEvent', 'tdrProcess.tdr',
             'tdrProcess.ecSourceMachining', 'tdrProcess.ecSourceSpecification',
             'revisions' => fn ($revisions) => $revisions->orderBy('number')])->findOrFail($entry);
         $selection = $request->query('revision');
@@ -492,6 +495,19 @@ class EcRegisterController extends Controller
         ] + $this->themeSettings($request));
     }
 
+    public function partProcesses(int $entry, EcPartProcesses $processes, ?int $tdr = null)
+    {
+        $card = EcRegisterEntry::visible()->with('workorder', 'tdrProcess.tdr.component')->findOrFail($entry);
+        abort_unless($card->type === 'CONC', 404);
+        $problem = $processes->linkProblem($card);
+        // A stale link to a specific TDR must never return another part's route.
+        if ($tdr !== null) abort_unless(!$problem && $card->tdrProcess->tdrs_id === $tdr, 404);
+
+        $data = $problem ? [] : $processes->forCard($card);
+        return response()->view('admin.ec.register.part-processes', compact('card', 'problem') + $data)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function library(int $entry, EcDocumentLibrary $library): JsonResponse
     {
         $record = EcRegisterEntry::query()->visible()->with('workorder')->findOrFail($entry);
@@ -516,8 +532,10 @@ class EcRegisterController extends Controller
             'expected_order_id' => 'nullable|integer|min:0|prohibited_unless:decision,order_new',
             'confirm_archived_order' => 'nullable|integer|min:1|prohibited_unless:decision,order_new',
             'scrapped_on' => 'required|date_format:Y-m-d|before_or_equal:today',
-            'scrap_reason' => 'required|string|max:1000',
-        ]);
+        ] + \Illuminate\Support\Arr::only(\App\Services\TdrScrapDetails::rules(), [
+            'scrap_reason', 'description', 'performed', 'performed.*', 'performed.*.*',
+            'traveler_performed', 'traveler_performed.*', 'traveler_performed.*.*',
+        ]));
 
         return response()->json($scrap->confirm($entry, $request->user(), $data));
     }
@@ -528,7 +546,10 @@ class EcRegisterController extends Controller
         $worksheetUrl = $inline ? null : $this->worksheetReturnUrl($request->input('worksheet_query'));
         $data = $this->validatedEntry($request);
         $choice = $this->approvalPresets->selected($request);
-        $request->validate(['clear_approval_rejection' => ['sometimes', 'boolean', 'prohibits:approval_choice']]);
+        $request->validate([
+            'clear_approval_rejection' => ['sometimes', 'boolean', 'prohibits:approval_choice,clear_approval_choice'],
+            'clear_approval_choice' => ['sometimes', 'boolean', 'prohibits:approval_choice'],
+        ]);
         $clearRejection = $request->boolean('clear_approval_rejection');
         $version = $request->validate(['version' => 'required|integer|min:1'])['version'];
         $filters = $request->boolean('inline') ? $this->registerFilters(new Request($request->query())) : [];
@@ -560,18 +581,31 @@ class EcRegisterController extends Controller
             if (array_key_exists('issue_date', $data) && $data['issue_date'] !== $entry->issue_date?->toDateString()) {
                 $entry->issue_date_text = null;
             }
+            $previous = EcScrap::denial($entry, null);
+            if ($request->boolean('clear_approval_choice') &&
+                ($previous || $entry->status === 'rejected' || !$entry->approvalLabel() || $entry->status !== ($data['status'] ?? $entry->status))) {
+                throw ValidationException::withMessages(['approval_choice' => 'Reopen this EC record to review the decision.']);
+            }
             $entry->fill($data);
             if ($clearRejection) {
                 $this->clearApprovalRejection($entry);
+            } elseif ($request->boolean('clear_approval_choice')) {
+                // A refusal must use its own history-aware action. Keep dates and OEM numbers intact.
+                if (($entry->approval_choice['action'] ?? null) !== 'text') {
+                    $entry->status = $entry->sent_on && $entry->status !== 'sent' ? 'sent' : 'draft';
+                }
+                $entry->approval_choice = null;
             } else {
                 $this->applyApprovalWorkflow($entry, $choice);
             }
+            EcRepairHold::guardDecision($entry);
             $changed = $entry->getDirty();
             if ($changed) {
                 $before = array_intersect_key($entry->getRawOriginal(), $changed);
                 $entry->version++;
                 $entry->save();
                 $entry->recordEvent('Updated', ['before' => $before, 'after' => $changed], $request->user());
+                EcRepairHold::notify($entry, null, $previous, $request->user());
             }
 
             return $entry;
@@ -583,7 +617,7 @@ class EcRegisterController extends Controller
             return redirect()->route('ec.register.edit', ['entry' => $entry,
                 'card_window' => $request->boolean('card_window') ? 1 : null,
                 'worksheet_query' => $request->input('worksheet_query')])
-                ->with('ec_notice', 'EC record saved.')->with('ec_scrap_prompt', (bool) $prompt);
+                ->with('ec_notice', 'EC record saved.');
         }
 
         return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters, $prompt)
@@ -749,6 +783,7 @@ class EcRegisterController extends Controller
                 if ($submitted !== null && $this->receivedApprovalNumber($entry->approval_number) === '') {
                     $entry->approval_number = $number;
                     $this->applyApprovalWorkflow($entry);
+                    EcRepairHold::guardDecision($entry);
                     $changed = $entry->getDirty();
                     $before = array_intersect_key($entry->getRawOriginal(), $changed);
                     $entry->version++;
@@ -894,6 +929,7 @@ class EcRegisterController extends Controller
             $record = EcRegisterEntry::query()->visible()->whereHas('workorder')->lockForUpdate()->findOrFail($entry);
             $media = $record->documents()->whereIn('custom_properties->direction', array_keys(EcRegisterEntry::DOCUMENT_LABELS))
                 ->lockForUpdate()->findOrFail($document);
+            \App\Services\EcOemCorrection::guardEvidence($record, $media->id);
             $record->recordEvent('PDF deleted', [
                 'media_id' => $media->id,
                 'name' => $media->name,

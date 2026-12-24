@@ -3,7 +3,7 @@
     <label for="{{ $reasonFieldId }}">{{ __('Reason') }}</label>
     <div class="input-group input-group-sm">
         <textarea id="{{ $reasonFieldId }}" class="form-control" name="scrap_reason" rows="2" required
-                  maxlength="1000" placeholder="{{ __('Type a reason or choose from the list') }}"></textarea>
+                  maxlength="1000" placeholder="{{ __('Type a reason or choose from the list') }}">{{ $reasonValue ?? '' }}</textarea>
         <button type="button" class="btn btn-outline-secondary dropdown-toggle px-3" data-reason-toggle
                 aria-expanded="false" aria-controls="{{ $reasonFieldId }}-choices"
                 aria-label="{{ __('Choose a scrap reason') }}"></button>

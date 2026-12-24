@@ -166,6 +166,12 @@
                 </tr>
                 </thead>
                 <tbody>
+                @php
+                    $scrappedIds = collect($tdrs)->filter(fn ($part) => $part->isScrapped())->pluck('id');
+                    $scrapDetails = $scrappedIds->isEmpty() ? collect() : \Illuminate\Support\Facades\DB::table('tdr_scraps')
+                        ->whereIn('tdr_id', $scrappedIds)->whereNull('undone_at')
+                        ->get(['tdr_id', 'basis_label', 'description', 'scrapped_on'])->keyBy('tdr_id');
+                @endphp
                 @foreach($tdrs as $tdr)
                     {{-- Keep archived parts available to historical forms, but omit them from the active TDR table. --}}
                     @if($tdr->use_tdr && ($tdr->use_process_forms || $tdr->isScrapped()) && (!$tdr->component_id || ($tdr->component && !$tdr->component->trashed())))
@@ -199,6 +205,9 @@
                             <td class="text-center">
                                 @if($tdr->isScrapped())
                                     <span class="badge text-bg-danger" title="{{ $tdr->scrap_reason }}">{{ $tdr->replaced_by_tdr_id ? 'Scrap & Order New' : 'Scrap only' }}</span>
+                                    @if($detail = $scrapDetails->get($tdr->id))
+                                        <div class="small text-break">{{ $detail->basis_label }} · {{ format_project_date($detail->scrapped_on) }}</div>
+                                    @endif
                                     <div class="small">QTY: {{ max(1, (int) $tdr->qty) }}</div>
                                 @else
                                 @foreach($necessaries as $nec)
@@ -212,6 +221,10 @@
                             <td class="text-center">{{ $tdr->serial_number }}</td>
                             <td class="text-center tdr-part-name-cell">
                                 {{ $tdr->component->name ?? '' }}
+                                @if($tdr->isScrapped())
+                                    <div class="small text-break">{{ $tdr->scrap_reason }}</div>
+                                    <div class="small text-break">{{ $scrapDetails->get($tdr->id)?->description }}</div>
+                                @endif
                                 @if(filled($tdr->description))
                                     <span class="tdr-description-marker" title="{{ $tdr->description }}"></span>
                                 @endif

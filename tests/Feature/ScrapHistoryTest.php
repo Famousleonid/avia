@@ -42,6 +42,276 @@ class ScrapHistoryTest extends TestCase
             ->invoke(app(TdrController::class), $wo));
     }
 
+    public function test_main_shows_the_current_scrap_finding_without_writing_into_manual_notes(): void
+    {
+        $part = $this->repair('Admin');
+        $wo = $part->workorder;
+        $wo->forceFill(['notes' => 'Keep the manual note'])->save();
+        $page = route('mains.show', $wo);
+        $marker = 'data-scrap-note="'.$part->id.'"';
+        $this->get($page)->assertOk()->assertDontSee($marker, false);
+        $this->patchJson(route('tdrs.scrap', $part), [
+            'basis' => 'polishing', 'decision' => 'scrap_only', 'scrap_reason' => 'Beyond repair limits',
+            'description' => 'Check <b>inner bore</b>',
+        ])->assertOk();
+        $id = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole()->id;
+        $main = $this->get($page)->assertOk()->assertSee($marker, false)
+            ->assertSee('S/N KEEP-01')->assertSee('Scrap only')->assertSee('Polishing')
+            ->assertSee('Beyond repair limits')->assertSee('Check <b>inner bore</b>')
+            ->assertDontSee('Check <b>inner bore</b>', false)->assertSee('Keep the manual note');
+        $this->assertSame(1, substr_count($main->getContent(), $marker));
+        $route = route('mains.scrap-processes', [$wo, $id]);
+        $main->assertSee('<dt>Reference</dt>', false)->assertSee('data-part-processes="'.$route.'"', false);
+        $this->get($route)->assertOk()->assertSee('S/N KEEP-01')->assertSee('Polishing')
+            ->assertSee('No repair processes recorded')->assertDontSee('Sec ');
+        $this->get(route('mains.scrap-processes', [$this->createWorkorder(), $id]))->assertNotFound();
+        $this->patchJson(route('tdrs.edit-scrap', $part), [
+            'scrap_id' => $id, 'version' => 0, 'basis' => 'inspection',
+            'scrap_reason' => 'Corrected finding', 'description' => 'Inner diameter',
+        ])->assertOk();
+        $this->get($page)->assertOk()->assertSee('Corrected finding')->assertSee('Inner diameter')
+            ->assertDontSee('Beyond repair limits')->assertViewHas('scrapNotes',
+                fn ($notes) => $notes->sole()->basis_label === 'Inspection');
+        $this->patchJson(route('tdrs.undo-scrap', $part), [
+            'scrap_id' => $id, 'undo_reason' => 'Incorrect S/N',
+        ])->assertOk();
+        $this->get($page)->assertOk()->assertDontSee($marker, false)->assertSee('Keep the manual note');
+        $this->get($route)->assertNotFound();
+        $this->assertSame('Keep the manual note', $wo->fresh()->notes);
+    }
+
+    public function test_inspection_without_machining_dates_keeps_draft_and_edits_only_the_finding(): void
+    {
+        $part = $this->repair();
+        $owner = auth()->user();
+        $planned = $part->tdrProcesses()->create(['sort_order' => 1, 'processes' => [],
+            'process_names_id' => ProcessName::whereIdentityName('Machining')->firstOrFail()->id]);
+        $ec = app(EcStandaloneRegister::class)->insertProcess($part, [
+            'process_names_id' => ProcessName::firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC'])->id,
+            'processes' => [],
+        ]);
+        app(EcStandaloneRegister::class)->createDraft($ec, $part, $owner);
+        $card = EcRegisterEntry::where('tdr_process_id', $ec->id)->sole();
+        $body = route('tdr-processes.processesBody', $part);
+        $html = $this->get($body)->assertOk()->assertSee('Inspection')->assertSee('Polishing')
+            ->assertSee('data-step="'.$planned->id.'"', false)->assertDontSee('Machining status')->getContent();
+        $this->assertSame(1, substr_count($html, 'data-scrap-part'));
+        $data = ['basis' => 'inspection', 'decision' => 'scrap_only',
+            'scrap_reason' => 'Out of limits', 'description' => 'Cylinder ID', 'scrapped_on' => today()->toDateString()];
+        foreach ([['basis' => 'other'], ['basis' => 'ec'], ['process_id' => $planned->id],
+            ['basis' => 'process', 'process_id' => $planned->id], ['basis' => 'process', 'process_id' => $ec->id]] as $invalid) {
+            $this->patchJson(route('tdrs.scrap', $part), $invalid + $data)->assertUnprocessable();
+        }
+        $this->patchJson(route('tdrs.scrap', $part), $data)->assertOk()->assertJsonPath('replacement_id', null);
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $this->assertNull($scrap->process_id);
+        $this->assertNull($planned->fresh()->date_start);
+        $this->assertFalse(app(\App\Services\EcTdrReconciliation::class)->rows()->contains('candidate_id', $ec->id));
+        $this->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee('Cancelled — Part Scrapped')->assertDontSee('Undo Scrap');
+        $url = route('tdrs.edit-scrap', $part);
+        $change = ['scrap_id' => $scrap->id, 'version' => 0, 'basis' => 'other', 'basis_detail' => 'Bore check',
+            'scrapped_on' => today()->subDay()->toDateString(), 'scrap_reason' => 'Excessive wear', 'description' => 'Inner surface'];
+        $this->patchJson($url, $change + ['decision' => 'order_new'])->assertUnprocessable();
+        $this->patchJson($url, $change)->assertOk();
+        $this->patchJson($url, $change)->assertConflict();
+        $this->get($body)->assertOk()->assertSee('Bore check')->assertSee('Inner surface')->assertSee('Cylinder ID')
+            ->assertSee('Scrap history (2)')->assertSee('Out of limits');
+        $this->assertSame($card->getRawOriginal(), $card->fresh()->getRawOriginal());
+        $this->assertSame('Excessive wear', $part->fresh()->scrap_reason);
+        $this->assertEmpty(app(\App\Services\WorkorderPartsList::class)->rows($part->workorder));
+        $this->assertSame(1, $card->events()->where('action', 'Scrap edited')->count());
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Manager', ['ec_access' => true])->fresh());
+        $this->get(route('ec.register.edit', ['entry' => $card, 'card_window' => 1]))
+            ->assertOk()->assertSee('Cancelled — Part Scrapped')->assertSee('Inner surface')->assertDontSee('Scrap edited');
+        $this->get(route('tdrs.show', $part->workorder_id))->assertOk()->assertSee('Bore check')->assertSee('Inner surface');
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Admin')->fresh());
+        $this->get(route('ec.register.edit', ['entry' => $card, 'card_window' => 1]))
+            ->assertOk()->assertSee('Cancelled — Part Scrapped')->assertSee('Scrap edited');
+        $this->patchJson(route('tdrs.undo-scrap', $part), ['scrap_id' => $scrap->id, 'undo_reason' => 'Error'])->assertOk();
+        $this->patchJson($url, ['version' => 1] + $change)->assertConflict();
+        $this->assertFalse((bool) EcRegisterEntry::withWorksheetDocuments()->findOrFail($card->id)->part_scrapped);
+        $this->assertTrue(app(\App\Services\EcTdrReconciliation::class)->rows()->contains('candidate_id', $ec->id));
+        $this->assertNotNull(DB::table('tdr_scraps')->find($scrap->id)->edit_history);
+    }
+
+    private function machiningPair(Tdr $part, array $dates = []): array
+    {
+        $name = ProcessName::whereIdentityName('Machining')->firstOrFail();
+        $blend = \App\Models\Process::create(['process_names_id' => $name->id, 'process' => 'Local blend-out']);
+        $ream = \App\Models\Process::create(['process_names_id' => $name->id, 'process' => 'Ream bore']);
+        $step = $part->tdrProcesses()->create(['process_names_id' => $name->id, 'sort_order' => 1,
+            'processes' => [$blend->id, $ream->id]] + $dates);
+
+        return [$step, $blend->id, $ream->id];
+    }
+
+    public function test_returned_traveler_keeps_shared_dates_and_audits_individual_work_through_undo(): void
+    {
+        $part = $this->repair('Admin');
+        $make = fn ($name, $order, $group) => $part->tdrProcesses()->create([
+            'process_names_id' => ProcessName::firstOrCreate(['name' => $name], ['process_sheet_name' => $name])->id,
+            'processes' => [], 'sort_order' => $order, 'in_traveler' => true, 'traveler_group' => $group,
+            'date_start' => today()->subDay(), 'date_finish' => today(), 'repair_order' => 'T'.$group,
+        ]);
+        $ndt = $make('NDT-1', 4, 1);
+        $shot = $make('Shot peening', 5, 1);
+        $pass = $make('Passivation', 6, 1);
+        $other = $make('Silver plating', 7, 2);
+        $later = $part->tdrProcesses()->create(['processes' => [], 'sort_order' => 8]);
+        $original = $part->tdrProcesses()->orderBy('id')->get()->toArray();
+        $body = route('tdr-processes.processesBody', $part);
+        $this->get($body)->assertOk()->assertSee('data-traveler-group="1"', false)
+            ->assertSee('data-traveler-group="2"', false);
+        $input = ['basis' => 'process', 'process_id' => $shot->id, 'scrap_reason' => 'Damage during shot peening'];
+        $flags = [$ndt->id => true, $shot->id => true, $pass->id => false];
+        foreach ([[1 => [$shot->id => 1]], [2 => $flags], [1 => $flags + [$other->id => true]],
+            [1 => [$other->id => 1, $shot->id => 1, $pass->id => 0]], [1 => [$shot->id => 'yes'] + $flags]] as $invalid) {
+            $this->patchJson(route('tdrs.scrap', $part), $input + ['traveler_performed' => $invalid])
+                ->assertUnprocessable();
+        }
+        $input['traveler_performed'] = [1 => array_map('intval', $flags)];
+        $this->patchJson(route('tdrs.scrap', $part), $input)->assertOk();
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $states = json_decode($scrap->process_states, true);
+        $this->assertSame([1 => $flags], $states['traveler_performed']);
+        $this->assertSame('Completed', $states[$pass->id]);
+        $this->assertSame('Cancelled', $states[$later->id]);
+        $main = route('mains.show', $part->workorder_id);
+        $this->get($main)->assertOk()->assertSee('aria-controls="scrap-history-'.$part->id.'"', false)
+            ->assertSee('data-scrap-history hidden', false)->assertDontSee('Awaiting return');
+        $this->get(route('mains.scrap-processes', [$part->workorder_id, $scrap->id]))->assertOk()
+            ->assertSee('2/3 performed')->assertSee('Scrap basis · Shot peening')->assertSee('Not performed');
+        $this->get($body)->assertOk()->assertSee('Traveler #1 · 2/3 performed')
+            ->assertSeeInOrder(['2/3 performed', 'Completed', 'NDT-1', 'Performed', 'Shot peening',
+                'Performed', 'SCRAP', 'Passivation', 'Not performed', 'Silver plating', 'Completed']);
+        $input['traveler_performed'][1][$pass->id] = 1;
+        $edit = ['scrap_id' => $scrap->id, 'version' => 0] + $input;
+        $this->patchJson(route('tdrs.edit-scrap', $part), $edit)->assertOk();
+        $this->patchJson(route('tdrs.edit-scrap', $part), $edit)->assertConflict();
+        $saved = DB::table('tdr_scraps')->find($scrap->id);
+        $change = json_decode($saved->edit_history, true)[0]['traveler_performed'];
+        $this->assertSame($flags, $change['before'][1]);
+        $this->assertTrue($change['after'][1][$pass->id]);
+        $this->get($body)->assertOk()->assertSee('Traveler #1 · 3/3 performed')->assertSee('→ Performed');
+        $this->assertSame($original, $part->tdrProcesses()->orderBy('id')->get()->toArray());
+        $this->patchJson(route('tdrs.undo-scrap', $part), ['scrap_id' => $scrap->id, 'undo_reason' => 'Test'])->assertOk();
+        $this->assertSame($original, $part->tdrProcesses()->orderBy('id')->get()->toArray());
+        $this->assertSame($saved->process_states, DB::table('tdr_scraps')->find($scrap->id)->process_states);
+        $this->get($main)->assertOk()->assertDontSee('aria-controls="scrap-history-'.$part->id.'"', false);
+    }
+
+    public function test_performed_before_and_after_approval_is_audited_without_setting_process_dates(): void
+    {
+        $part = $this->repair('Admin');
+        [$step, $blend, $ream] = $this->machiningPair($part);
+        $next = $part->tdrProcesses()->create(['processes' => [], 'sort_order' => 2]);
+        $original = $step->fresh()->getRawOriginal();
+        $body = route('tdr-processes.processesBody', $part);
+        $this->get($body)->assertOk()->assertSee('Performed')->assertSee('Local blend-out')->assertSee('Ream bore')
+            ->assertDontSee('name="machining_start"', false)->assertDontSee('name="scrapped_on"', false);
+        foreach ([false, true] as $approved) {
+            $part->workorder->updateQuietly(['approve_at' => $approved ? now() : null]);
+            $input = ['basis' => 'process', 'process_id' => $step->id, 'scrap_reason' => 'Corrosion',
+                'performed' => [$step->id => [$blend => '1', $ream => $approved ? '1' : '0']]];
+            $this->patchJson(route('tdrs.scrap', $part), $input)->assertOk();
+            $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->whereNull('undone_at')->sole();
+            $states = json_decode($scrap->process_states, true);
+            $this->assertSame($approved ? 'Completed' : 'Partially completed', $states[$step->id]);
+            $this->assertSame('Cancelled', $states[$next->id]);
+            $this->assertSame([$blend => true, $ream => $approved], $states['performed'][$step->id]);
+            $this->assertSame(today()->toDateString(), $scrap->scrapped_on);
+            $this->assertSame($original, $step->fresh()->getRawOriginal());
+            $this->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee($states[$step->id])
+                ->assertDontSee('name="machining_finish"', false);
+            $input['performed'][$step->id][$ream] = (int) !$approved;
+            $edit = ['version' => 0, 'scrap_id' => $scrap->id] + $input;
+            $url = route('tdrs.edit-scrap', $part);
+            $this->patchJson($url, $edit)->assertOk();
+            $this->patchJson($url, $edit)->assertConflict();
+            $saved = DB::table('tdr_scraps')->find($scrap->id);
+            $log = json_decode($saved->edit_history, true)[0]['performed'];
+            $this->assertSame($approved, $log['before'][$step->id][$ream]);
+            $this->assertSame(!$approved, $log['after'][$step->id][$ream]);
+            $this->assertSame($scrap->scrapped_on, $saved->scrapped_on);
+            $this->get($body)->assertOk()->assertSee('Scrap history (2)');
+            $this->patchJson(route('tdrs.undo-scrap', $part), ['scrap_id' => $scrap->id, 'undo_reason' => 'Test'])->assertOk();
+            $this->assertSame($original, $step->fresh()->getRawOriginal());
+            $this->assertSame($saved->process_states, DB::table('tdr_scraps')->find($scrap->id)->process_states);
+        }
+    }
+
+    public function test_performed_accepts_only_assigned_operations_and_rejects_legacy_date_input(): void
+    {
+        $part = $this->repair();
+        [$step, $blend, $ream] = $this->machiningPair($part);
+        $outside = $part->tdrProcesses()->create(['processes' => [$blend, $ream], 'repair_order' => 'R123',
+            'process_names_id' => $step->process_names_id]);
+        $url = route('tdrs.scrap', $part);
+        $input = ['basis' => 'process', 'process_id' => $step->id, 'scrap_reason' => 'Corrosion'];
+        $valid = [$blend => 1, $ream => 0];
+        foreach ([[], [$step->id => [$blend => 0, $ream => 0]], [$step->id => [$blend => 1]],
+            [$step->id => [$blend => 1, -1 => 1]], [$outside->id => $valid], [9999999 => $valid],
+            [$step->id => [$blend => 'yes', $ream => 0]]] as $invalid) {
+            $this->patchJson($url, ['performed' => $invalid] + $input)->assertUnprocessable();
+        }
+        $this->patchJson($url, ['machining_start' => today()->toDateString(), 'performed' => [$step->id => $valid]] + $input)
+            ->assertUnprocessable();
+        $this->assertNull($step->fresh()->date_start);
+        $this->assertFalse($part->fresh()->isScrapped());
+    }
+
+    public function test_inspection_can_include_earlier_blending_and_preserves_actual_machining_dates(): void
+    {
+        $part = $this->repair();
+        [$step, $blend, $ream] = $this->machiningPair($part, ['date_start' => today()->subDay(),
+            'date_finish' => today(), 'date_start_user_id' => auth()->id(), 'date_finish_user_id' => auth()->id()]);
+        $original = $step->fresh()->getRawOriginal();
+        $this->patchJson(route('tdrs.scrap', $part), ['basis' => 'inspection', 'scrap_reason' => 'Corrosion',
+            'performed' => [$step->id => [$blend => false, $ream => false]]])->assertUnprocessable();
+        $this->patchJson(route('tdrs.scrap', $part), ['basis' => 'inspection', 'scrap_reason' => 'Corrosion',
+            'performed' => [$step->id => [$blend => true, $ream => false]]])->assertOk();
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $this->assertNull($scrap->process_id);
+        $this->get(route('tdr-processes.processesBody', $part))->assertOk()->assertSee('Partially completed');
+        $this->assertSame($original, $step->fresh()->getRawOriginal());
+    }
+
+    public function test_only_owner_or_supervisors_can_correct_scrap_without_changing_the_order(): void
+    {
+        $part = $this->repair();
+        $owner = auth()->user();
+        $body = route('tdr-processes.processesBody', $part);
+        $this->patchJson(route('tdrs.scrap', $part), ['basis' => 'polishing', 'decision' => 'order_new',
+            'scrap_reason' => 'Damage'])->assertOk();
+        $order = $part->fresh()->replacedByTdr;
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $data = ['scrap_id' => $scrap->id, 'version' => 0, 'basis' => 'cleaning', 'scrap_reason' => 'Scored'];
+        $url = route('tdrs.edit-scrap', $part);
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Technician')->fresh());
+        $this->get($body)->assertOk()->assertDontSee('Edit Scrap')->assertDontSee('data-scrap-dialog');
+        $this->patchJson($url, $data)->assertForbidden();
+        foreach (['Team Leader', 'Manager', 'Admin', 'Technician'] as $role) {
+            $this->flushSession();
+            $this->actingAs(($role === 'Technician' ? $owner : $this->createUserWithRole($role))->fresh());
+            $html = $this->get($body)->assertOk()->assertSee('Edit Scrap');
+            if (in_array($role, ['Team Leader', 'Technician'])) $html->assertDontSee('Undo Scrap');
+            $data['description'] = $role;
+            $this->patchJson($url, $data)->assertOk();
+            $data['version']++;
+        }
+        $saved = DB::table('tdr_scraps')->find($scrap->id);
+        $this->assertSame($owner->id, $saved->user_id);
+        $this->assertCount(4, json_decode($saved->edit_history, true));
+        $this->assertSame($order->getRawOriginal(), $order->fresh()->getRawOriginal());
+        $this->assertSame(1, $part->workorder->tdrs()->orderNewRows()->count());
+        $part->workorder->forceFill(['done_at' => now()])->save();
+        $this->get($body)->assertOk()->assertDontSee('Edit Scrap');
+        $this->patchJson($url, $data)->assertConflict();
+    }
+
     public function test_manual_reason_on_a_started_process_is_not_added_to_the_list(): void
     {
         $part = $this->repair();
@@ -193,7 +463,7 @@ class ScrapHistoryTest extends TestCase
         $pending = $part->tdrProcesses()->create(['sort_order' => 4, 'processes' => [],
             'process_names_id' => ProcessName::firstOrCreate(['name' => 'Paint'], ['process_sheet_name' => 'Paint'])->id]);
         $before = $part->tdrProcesses()->get()->toArray();
-        $this->get(route('tdr-processes.processesBody', $part))->assertOk()->assertSee('data-scrap-process', false);
+        $this->get(route('tdr-processes.processesBody', $part))->assertOk()->assertSee('data-scrap-part', false);
         $this->putJson(route('tdrs.update', $part), ['necessaries_id' => Necessary::where('name','Order New')->value('id')])
             ->assertUnprocessable()->assertJsonValidationErrors('necessaries_id');
         $data = ['scrap_reason' => 'Crack detected', 'decision' => 'order_new', 'process_id' => $ndt->id];

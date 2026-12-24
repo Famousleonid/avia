@@ -274,6 +274,15 @@ class EcRegisterEntry extends Model
             ->values()->all() ?? [];
     }
 
+    /** Derived only. Undo restores the original status without rewriting correspondence. */
+    public function isUnsentDraft(): bool
+    {
+        return $this->type === 'CONC' && $this->status === 'draft' && !$this->sent_on && !$this->received_on
+            && !$this->issue_date && blank($this->issue_date_text) && blank($this->approval_number)
+            && !$this->approval_choice && !$this->correspondence
+            && !($this->revisions_count ?? $this->revisions->count());
+    }
+
     public function worksheetRow(array $format, bool $visible): array
     {
         $workorder = $this->workorder;
@@ -301,6 +310,7 @@ class EcRegisterEntry extends Model
             'revisionCount' => $this->revisions_count ?? 0, 'revisionWaiting' => (bool) $this->revision_waiting,
             'orderNew' => (bool) $this->order_new_event_exists,
             'scrapped' => (bool) $this->part_scrapped,
+            'unsentDraft' => $this->isUnsentDraft(),
             'removesStandaloneProcess' => (bool) $this->standalone_managed && $this->tdr_process_id !== null,
             'ids' => $this->worksheetFilterIds($customer), 'colors' => $this->cell_colors, 'visible' => $visible,
         ];
@@ -314,6 +324,27 @@ class EcRegisterEntry extends Model
     public function tdrProcess(): BelongsTo
     {
         return $this->belongsTo(TdrProcess::class);
+    }
+
+    /** Related Repair / Process as shown on the EC card, including historical closures. */
+    public function relatedRepairLines(): array
+    {
+        $closure = $this->orderNewEvent;
+        $step = $this->tdrProcess;
+        $lines = $closure ? ($closure->details['repair_lines'] ?? []) : ($step?->ecRepairLines() ?? []);
+        if ($lines) return $lines;
+
+        if ($closure) {
+            $name = $closure->details['repair'] ?? $closure->details['description'] ?? null;
+            $description = $closure->details['repair_description'] ?? null;
+        } else {
+            $repair = $step?->ecSourceSpecification;
+            $name = $repair?->process ?? $step?->description;
+            $description = $repair ? $step->ecSourceMachining?->descriptionForSpecification($repair->id) : null;
+        }
+        $line = collect([$name, $description])->filter(fn ($value) => filled($value))->implode(' · ');
+
+        return filled($line) ? [$line] : [];
     }
 
     public function revisionDocuments(): Builder
@@ -358,7 +389,10 @@ class EcRegisterEntry extends Model
     public function canAddRevision(): bool
     {
         return $this->type === 'CONC' && $this->workorder_id !== null && $this->tdr_process_id !== null
-            && !$this->tdrProcess?->tdr?->isScrapped();
+            && $this->workorder && !$this->workorder->done_at && !$this->workorder->is_draft
+            && $this->tdrProcess?->tdr?->workorder_id === $this->workorder_id
+            && !$this->tdrProcess->tdr->isScrapped()
+            && (!$this->tdrProcess?->tdrs_id || !\App\Services\EcRepairHold::forPart($this->tdrProcess->tdrs_id));
     }
 
     public function scopeWithRevisionSummary(Builder $query): Builder

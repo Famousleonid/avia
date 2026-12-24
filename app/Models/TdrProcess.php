@@ -70,6 +70,14 @@ class TdrProcess extends Model
 
 
     /** AT marks internal work and must not trigger external-RO structure locks. */
+    public function isExternalDispatch(): bool
+    {
+        if ($this->processName?->hasIdentity('EC')) return false;
+
+        return $this->in_traveler || $this->hasAssignedExternalRo()
+            || ($this->vendor_id && strcasecmp(trim((string) $this->repair_order), 'AT') !== 0);
+    }
+
     public function hasAssignedExternalRo(): bool
     {
         $ro = trim((string) $this->repair_order);

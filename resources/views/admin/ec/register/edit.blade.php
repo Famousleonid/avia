@@ -13,6 +13,13 @@
         $revision = $revision ?? null;
         $selection = $selection ?? null;
         $original = $selection === null;
+        $linkedPart = $entry->exists ? $entry->tdrProcess?->tdr : null;
+        $showProcesses = $entry->exists && $entry->type === 'CONC';
+        $hold = $linkedPart && !$linkedPart->isScrapped() ? \App\Services\EcRepairHold::forPart($linkedPart->id) : null;
+        $decisionLocked = $linkedPart?->isScrapped() || ($hold['source'] ?? null) === 'oem';
+        $canCorrectOem = ($hold['source'] ?? null) === 'oem' && ($original || $revision)
+            && \App\Services\EcOemCorrection::permitted(auth()->user())
+            && \App\Services\EcOemCorrection::available($entry, $revision);
         $scrapPrompt = $entry->exists && ($original || $revision) ? \App\Services\EcScrap::prompt($entry, $revision) : null;
         $currentFee = $original ? $entry->ec_fee : $revision?->ec_fee;
         $workorderNumber = old('workorder_number', $entry->workorder_number);
@@ -39,15 +46,53 @@
                 @endif
                 <h1 id="ec-title">{{ $entry->exists ? $entry->description : 'New EC' }}</h1>
             </div>
-            <div class="d-flex gap-2 align-items-center">
-                @if($entry->exists && $entry->tdrProcess?->tdr?->isScrapped())
-                    <span class="badge text-bg-danger">SCRAP</span>
-                @elseif($scrapPrompt)
-                    <button type="button" class="btn btn-outline-danger" data-ec-scrap-open="{{ json_encode($scrapPrompt) }}">Scrap Part</button>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                @if($linkedPart?->isScrapped())
+                    <span class="badge text-bg-danger">SCRAPPED</span>
+                @else
+                    @if($hold)
+                        <span class="badge text-bg-danger">{{ $hold['label'] }}</span>
+                    @endif
+                    @if($canCorrectOem)
+                        <button type="button" class="btn btn-outline-secondary" data-correct-oem>Correct OEM Decision</button>
+                    @endif
+                    @if($scrapPrompt)
+                        <button type="button" class="btn btn-outline-danger" data-ec-scrap-open="{{ json_encode($scrapPrompt) }}">Scrap Part</button>
+                    @endif
+                @endif
+                @if($showProcesses)
+                    <button type="button" class="btn btn-outline-primary" aria-haspopup="dialog"
+                            data-part-processes="{{ route('ec.register.part-processes', $entry) }}"
+                            data-correspondence="{{ $correspondence }}">Part Processes</button>
                 @endif
                 <button type="submit" form="ec-editor-form" class="btn btn-primary">{{ $original ? 'Save record' : 'Save revision' }}</button>
             </div>
         </header>
+        @if($hold)
+            <div class="small border-start border-danger border-3 px-2">
+                {{ $hold['reason'] }} · Stop work ·
+                <a href="{{ $entry->id === $hold['entry'] ? $cardRoute($hold['revision']) : route('ec.register.edit', ['entry' => $hold['entry'], 'revision' => $hold['revision'], 'card_window' => ($embedded ?? false) ? 1 : null]) }}">{{ $hold['reference'] }}</a>
+                @unless($scrapPrompt) · Open the saved decision to record scrap. @endunless
+            </div>
+        @endif
+        @if($entry->exists && $entry->tdrProcess?->tdr?->isScrapped())
+            @php
+                $partScrap = \Illuminate\Support\Facades\DB::table('tdr_scraps')
+                    ->where('tdr_id', $entry->tdrProcess->tdrs_id)->whereNull('undone_at')->latest('id')->first();
+            @endphp
+            @if($partScrap)
+                @php
+                    $source = $partScrap->ec_register_entry_id ? \App\Models\EcRegisterEntry::find($partScrap->ec_register_entry_id) : null;
+                    $sourceRev = $source && $partScrap->ec_register_revision_id ? $source->revisions()->find($partScrap->ec_register_revision_id) : null;
+                    $basisLabel = $source ? 'Sec '.$source->form_line.' · '.($sourceRev ? 'Rev. '.$sourceRev->number : 'Original').' · '.(\App\Services\EcScrap::denial($source, $sourceRev) ?? 'Form 120') : ($partScrap->basis_label ?? '—');
+                @endphp
+                <div class="border-start border-danger border-3 px-2 small text-break">
+                    <strong>Scrap based on {{ $basisLabel }}</strong> · {{ format_project_date($partScrap->scrapped_on) }}
+                    @if(!$source && $entry->isUnsentDraft()) · Cancelled — Part Scrapped @endif
+                    <div>{{ $partScrap->reason }} @if($partScrap->description) · {{ $partScrap->description }} @endif</div>
+                </div>
+            @endif
+        @endif
         @if(session('ec_notice'))
             <div role="status" class="alert alert-success" data-ec-card-saved>{{ session('ec_notice') }}</div>
         @endif
@@ -108,11 +153,16 @@
                 <div class="ec-field-grid">
                     @if($original)
                         <label>Status
+                            @if($decisionLocked)
+                                <input type="hidden" name="status" value="{{ $entry->status }}">
+                                <div class="form-control-plaintext">{{ \App\Models\EcRegisterEntry::STATUSES[$entry->status] ?? $entry->status }}</div>
+                            @else
                             <select class="form-select" name="status">
                                 @foreach(\App\Models\EcRegisterEntry::STATUSES as $value => $text)
                                     <option value="{{ $value }}" @selected(old('status', $entry->status) === $value)>{{ $text }}</option>
                                 @endforeach
                             </select>
+                            @endif
                         </label>
                     @else
                         <label>Status
@@ -162,6 +212,12 @@
             </details>
         @endif
         @include('admin.ec.register.scrap-dialog')
+        @if($showProcesses)
+            @include('admin.ec.register.part-processes-dialog')
+        @endif
+        @if($canCorrectOem)
+            @include('admin.ec.register.oem-correction')
+        @endif
     </section>
 @endsection
 

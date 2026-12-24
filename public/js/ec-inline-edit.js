@@ -168,10 +168,10 @@
         else if (bounds.right > right) scroll.scrollLeft += bounds.right - right;
     }
 
-    function focusCell(cell) {
+    function focusCell(cell, reveal = true) {
         if (!cell?.isConnected) return;
         selectCell(cell);
-        revealCell(cell);
+        if (reveal) revealCell(cell);
         cell.focus({ preventScroll: true });
     }
 
@@ -207,11 +207,11 @@
         const text = cell.querySelector('[data-ec-cell-value]');
         const label = cell.querySelector('[data-ec-approval-label]:not([hidden])');
         const contents = label ? [text, label] : [text];
-        if (cell.classList.contains('ec-cell-editing') || !contents.some(part => part.scrollWidth > part.clientWidth)) {
-            cell.removeAttribute('title');
-        } else {
-            cell.title = contents.map(part => part.textContent.trim()).filter(Boolean).join(' · ');
-        }
+        const overflow = !cell.classList.contains('ec-cell-editing') && contents.some(part => part.scrollWidth > part.clientWidth);
+        const title = overflow ? contents.map(part => part.textContent.trim()).filter(Boolean) : [];
+        if (cell.hasAttribute('data-ec-processes')) title.push('Double-click to view Part Processes');
+        if (title.length) cell.title = title.join(' · ');
+        else cell.removeAttribute('title');
     }
 
     function updateValue(row, field, value) {
@@ -392,7 +392,7 @@
                     moveSelectionFrame(selected);
                 }
                 status.textContent = visible ? 'Saved' : 'Saved outside the current filters';
-                if (result.scrapPrompt) window.openEcScrap(result.scrapPrompt);
+                if (result.scrapPrompt) window.showNotification?.(result.scrapPrompt.blocked || 'Decision saved. Open the EC card to review Scrap Part.', 'warning');
                 if (!visible) {
                     const workorder = savedRow.querySelector('[data-ec-field="workorder_number"]').dataset.ecValue;
                     window.showNotification?.(`${workorder || 'EC row'} was saved. Clear the active filters to show it.`, 'info');
@@ -863,7 +863,8 @@
         const cell = event.target.closest('[data-ec-field]');
         if (!cell || event.target.closest('a,button,input,select')) return;
         editIntent++;
-        focusCell(cell);
+        // Keep the pointer on the same row between the two clicks.
+        focusCell(cell, !cell.hasAttribute('data-ec-processes'));
     });
     table.addEventListener('dblclick', event => {
         const cell = event.target.closest('[data-ec-field]');
@@ -879,6 +880,7 @@
     table.addEventListener('keydown', event => {
         const cell = event.target.closest('[data-ec-field]');
         if (!cell || event.target !== cell || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (cell.hasAttribute('data-ec-processes') && event.key === 'Enter' && !event.shiftKey) return;
         if (cell.hasAttribute('data-ec-editable') && event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             openCell(cell);

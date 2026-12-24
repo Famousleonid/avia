@@ -10,7 +10,6 @@
     const outcome = form.querySelector('[data-outcome]');
     const opener = document.querySelector('[data-ec-scrap-open]');
     const worksheet = () => document.querySelector('[data-ec-register-url]')?.ecWorksheet;
-    const queue = [];
     let saving = false;
 
     window.addEventListener('message', event => {
@@ -27,18 +26,57 @@
             : fields.decision.value === 'scrap_only' ? 'Stop the repair without ordering a replacement.' : 'Select an option.';
     }
     form.addEventListener('change', showEffect);
-    window.openEcScrap = prompt => {
-        if (dialog.open) {
-            queue.push(prompt);
-            return;
+    function renderWork(work) {
+        const container = form.querySelector('[data-ec-work]');
+        container.replaceChildren();
+        for (const [field, groups] of Object.entries(work || {})) {
+            for (const [group, members] of Object.entries(groups)) {
+                const box = document.createElement('details');
+                box.className = 'border rounded-3';
+                box.open = true;
+                const summary = document.createElement('summary');
+                const heading = field === 'performed' ? 'Machining' : 'Traveler #' + group;
+                const counter = document.createElement('span');
+                counter.className = 'ms-auto';
+                summary.append(heading, counter);
+                box.append(summary);
+                const count = () => {
+                    counter.textContent = 'Performed (' + box.querySelectorAll('input:checked').length + '/' + Object.keys(members).length + ')';
+                };
+                for (const [id, item] of Object.entries(members)) {
+                    const label = document.createElement('label');
+                    label.className = 'd-flex gap-2 align-items-start';
+                    const off = document.createElement('input');
+                    off.type = 'hidden';
+                    off.name = field + '[' + group + '][' + id + ']';
+                    off.value = '0';
+                    const flag = document.createElement('input');
+                    flag.type = 'checkbox';
+                    flag.name = off.name;
+                    flag.value = '1';
+                    flag.checked = !!item.finished;
+                    flag.className = 'form-check-input flex-shrink-0';
+                    flag.addEventListener('change', count);
+                    label.append(off, flag, document.createTextNode(item.name));
+                    box.append(label);
+                }
+                count();
+                container.append(box);
+            }
         }
+    }
+    window.openEcScrap = prompt => {
+        if (dialog.open) return;
         form.reset();
         error.hidden = true;
         cancel.textContent = prompt.blocked ? 'Close' : 'Cancel';
         confirm.hidden = options.hidden = Boolean(prompt.blocked);
         form.querySelector('[data-reference]').textContent = prompt.reference || '';
         form.querySelector('[data-part]').textContent = prompt.part || '';
-        outcome.textContent = prompt.blocked || (prompt.reason + ' saved. Cancel keeps this decision without scrapping the part.');
+        outcome.textContent = prompt.blocked || (prompt.reason + ' saved. ' + (prompt.source === 'oem'
+            ? 'Scrap required. Closing this dialog keeps the repair locked.'
+            : 'Cancel keeps this decision without scrapping the part.'));
+        renderWork(prompt.work);
         if (!prompt.blocked) {
             form.action = prompt.url;
             fields.revision_id.value = prompt.revision_id ?? '';
@@ -55,16 +93,16 @@
                 option.dataset.partial = item.partial ? '1' : '0';
                 fields.assembly_id.add(option);
             }
-            fields.decision.value = !prompt.allowOrder ? 'scrap_only' : prompt.source === 'customer' ? 'order_new' : '';
+            fields.decision.value = !prompt.allowOrder ? 'scrap_only' : 'order_new';
             form.querySelector('[value="order_new"]').disabled = !prompt.allowOrder;
             form.querySelector('[data-technician]').textContent = prompt.technician
                 ? 'Notify ' + prompt.technician + ' in AVIA.' : 'No technician assigned. No notification will be sent.';
             showEffect();
         }
         dialog.showModal();
+        form.querySelector('.ec-scrap-body').scrollTop = 0;
     };
     dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
-    dialog.addEventListener('close', () => { if (queue.length) window.openEcScrap(queue.shift()); });
     cancel.addEventListener('click', () => dialog.close());
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -84,12 +122,8 @@
                 + (result.notified ? ' Technician notified.' : ' No technician assigned.');
             worksheet()?.markScrapped(result.entries);
             if (opener) {
-                const badge = document.createElement('span');
-                badge.className = 'badge text-bg-danger';
-                badge.textContent = 'SCRAP';
-                opener.replaceWith(badge);
-                document.querySelector('.ec-card-revisions a[href*="revision=new"]')?.remove();
                 if (parent !== window) parent.postMessage({ type: 'ec-scrapped', entries: result.entries }, location.origin);
+                location.reload();
             }
             cancel.focus();
         } catch (failure) {
@@ -99,5 +133,4 @@
             saving = confirm.disabled = cancel.disabled = false;
         }
     });
-    if (opener && dialog.dataset.auto === '1') window.openEcScrap(JSON.parse(opener.dataset.ecScrapOpen));
 })();

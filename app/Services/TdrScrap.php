@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Component, Necessary, StdProcess, Tdr, TdrProcess, User, Workorder};
+use App\Models\{Necessary, Tdr, TdrProcess, User, Workorder};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -16,14 +16,10 @@ final class TdrScrap
         }
         $wo = $part->workorder;
         $resolver = app(PartGroupCoverageResolver::class)->forSnapshot($wo);
-        $ids = $resolver->replacementAssemblyIds($wo, $part->component_id);
-        if (!$ids) {
+        $allowed = $resolver->eligibleAssemblyHeads($wo, $part->component_id);
+        if ($allowed->isEmpty()) {
             return [];
         }
-        $heads = Component::whereKey($ids)->whereIn('manual_id', $wo->usedManualIds())->where('np', false)
-            ->where('is_bush', false)->orderBy('ipl_num')->orderBy('id')->get();
-        $allowed = app(WorkorderPartScopeResolver::class)->filterTdrComponents($heads, $wo);
-        $branches = app(ManualIplBranchRuleResolver::class);
         $orders = $wo->tdrs()->orderNewRows()->where('necessaries_id', Necessary::where('name', 'Order New')->value('id'))
             ->whereNull('result_status')->whereNull('source_rule_id')
             ->where(fn ($query) => $query->whereNull('source_tdr_id')->orWhere('source_tdr_id', $part->id))
@@ -39,9 +35,7 @@ final class TdrScrap
         $byHead = $orders->groupBy(fn ($order) => $order->order_component_assembly_id
             ? ($legacy[$order->order_component_assembly_id]->component_id ?? null) : $order->order_component_id);
 
-        return $allowed->filter(fn ($head) => filled($head->part_number)
-            && StdProcess::stdRowEffMatchesUnit((string) $head->eff_code, (string) $wo->unit->eff_code)
-            && $branches->allowsComponentForUnit($wo->unit, (string) $head->ipl_num, (int) $head->manual_id))
+        return $allowed
             ->map(function ($head) use ($byHead, $used, $part) {
                 $orders = $byHead->get($head->id, collect());
                 $free = $orders->map(fn ($order) => [
@@ -88,15 +82,23 @@ final class TdrScrap
         }
     }
 
+    public static function available(Tdr $part): bool
+    {
+        return $part->isComponentTdr() && !$part->isScrapped() && $part->component && !$part->component->trashed()
+            && !$part->replaced_by_tdr_id && !$part->workorder->done_at && !$part->workorder->is_draft
+            && $part->necessaries?->name !== 'Order New';
+    }
+
     public function record(Tdr $part, User $actor, array $data, ?array $ecDecision = null): Tdr
     {
         return DB::transaction(function () use ($part, $actor, $data, $ecDecision) {
             $wo = Workorder::lockForUpdate()->findOrFail($part->workorder_id);
             $part = $wo->tdrs()->lockForUpdate()->findOrFail($part->id);
-            $part->assertActiveRoute();
-            if (!$part->isComponentTdr() || !$part->component || $part->component->trashed()
-                || $part->replaced_by_tdr_id || $wo->done_at || $wo->is_draft
-                || $part->necessaries?->name === 'Order New') {
+            if (!$ecDecision) {
+                $part->assertActiveRoute();
+            }
+            $part->setRelation('workorder', $wo);
+            if (!self::available($part)) {
                 throw ValidationException::withMessages(['part' => 'This part is not available for scrap.']);
             }
 
@@ -105,14 +107,11 @@ final class TdrScrap
             if ($trigger && !$steps->contains('id', $trigger)) {
                 throw ValidationException::withMessages(['process_id' => 'Select an operation on this part.']);
             }
-            if (!$ecDecision) {
-                if ($trigger && $steps->find((int) $trigger)?->processName?->hasIdentity('EC')) {
-                    throw ValidationException::withMessages(['part' => 'Please contact your manager or administrator.']);
-                }
+            if ($ecDecision) {
+                $basis = ['basis' => 'ec', 'basis_label' => 'Form 120', 'process_id' => $trigger];
+            } else {
                 EcScrap::guardTdr($part, $steps);
-                if (!self::hasStarted($steps)) {
-                    throw ValidationException::withMessages(['part' => 'Work has not started. Change Repair to Order New instead.']);
-                }
+                $basis = TdrScrapDetails::basis($part, $steps, $data);
             }
             $states = $steps->mapWithKeys(function ($step) {
                 $state = self::state($step);
@@ -121,7 +120,8 @@ final class TdrScrap
                     $state = 'EC history';
                 }
                 return [$step->id => $state];
-            });
+            })->all();
+            $states = TdrScrapDetails::withPerformed($states, $steps, $data);
             $replacement = null;
             if (($data['decision'] ?? 'scrap_only') === 'order_new') {
                 $orderId = $part->component_id;
@@ -177,10 +177,15 @@ final class TdrScrap
                     !empty($archiveId) => 'restored',
                     default => 'existing',
                 },
-                'tdr_id' => $part->id, 'process_id' => $trigger, 'replacement_id' => $replacement?->id,
+                'tdr_id' => $part->id, 'description' => $data['description'] ?? null, 'replacement_id' => $replacement?->id,
                 'user_id' => $actor->id, 'scrapped_on' => $data['scrapped_on'] ?? today()->toDateString(),
-                'reason' => $part->scrap_reason, 'process_states' => $states->toJson(),
-            ] + ($ecDecision ?? []));
+                'reason' => $part->scrap_reason, 'process_states' => json_encode($states, JSON_THROW_ON_ERROR),
+            ] + $basis + ($ecDecision ?? []));
+            TdrScrapDetails::logCards($part, $steps, $actor, 'Part scrapped', $basis + [
+                'scrap_id' => $scrapId, 'tdr_id' => $part->id, 'reason' => $part->scrap_reason,
+                'description' => $data['description'] ?? null, 'replacement_id' => $replacement?->id,
+                'scrapped_on' => $data['scrapped_on'] ?? today()->toDateString(),
+            ], $ecDecision['ec_register_entry_id'] ?? null);
             activity()->performedOn($part)->causedBy($actor)
                 ->withProperties(['scrap_id' => $scrapId, 'scrap_reason' => $part->scrap_reason])
                 ->log('scrapped');

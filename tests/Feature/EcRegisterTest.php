@@ -356,24 +356,24 @@ class EcRegisterTest extends TestCase
         $before = $entry->getAttributes();
 
         $presetsUrl = route('ec.register.approval-presets.update');
-        $options = [['label' => 'OEM response declined', 'action' => 'rejected'],
+        $options = [['label' => 'Customer declined', 'action' => 'rejected'],
             ['label' => 'OEM accepted revision', 'action' => 'approved']];
         $this->patchJson($presetsUrl, ['revision' => 0, 'options' => $options])->assertOk()->assertJsonPath('revision', 1);
-        $this->get(route('ec.register.index'))->assertOk()->assertSee('OEM response declined');
+        $this->get(route('ec.register.index'))->assertOk()->assertSee('Customer declined');
 
         $store = route('ec.register.revisions.store', $entry);
         $values = ['creation_token' => (string) Str::uuid(), 'approval_number' => 'OEM-REV-17',
-            'sent_on' => '2026-12-05', 'approval_choice' => 'OEM response declined'];
+            'sent_on' => '2026-12-05', 'approval_choice' => 'Customer declined'];
         $this->postJson($store, $values + ['approval_choices_revision' => 0])->assertUnprocessable()
             ->assertJsonValidationErrors('approval_choice');
         $this->postJson($store, $values + ['approval_choices_revision' => 1])->assertOk()
-            ->assertSee('data-ec-revision-approval-picker', false)->assertSee('OEM response declined')->assertSee('OEM-REV-17');
+            ->assertSee('data-ec-revision-approval-picker', false)->assertSee('Customer declined')->assertSee('OEM-REV-17');
         $revision = $entry->revisions()->sole();
         $this->assertSame($options[0], $revision->approval_choice);
         $this->assertSame('OEM-REV-17', $revision->approval_number);
         $this->assertNull($revision->received_on);
         $html = $this->getJson(route('mains.quantum-ro-lines', $order))->assertOk()->json('html');
-        $this->assertStringContainsString('OEM response declined', $html);
+        $this->assertStringContainsString('Customer declined', $html);
 
         $update = route('ec.register.revisions.update', [$entry, $revision]);
         $approved = ['version' => 1, 'approval_choice' => 'OEM accepted revision', 'approval_choices_revision' => 1];
@@ -538,6 +538,36 @@ class EcRegisterTest extends TestCase
         $this->assertNull($previous->fresh()->approval_choice);
     }
 
+    public function test_card_clear_keeps_the_number_and_does_not_bypass_refusal_history(): void
+    {
+        $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
+        $entry = EcRegisterEntry::create(['description' => 'EC decision', 'type' => 'CONC',
+            'approval_number' => 'EC-12345', 'status' => 'not_required',
+            'approval_choice' => ['label' => 'Not required', 'action' => 'not_required']]);
+        $url = route('ec.register.update', $entry);
+        $clear = fn () => $this->patchJson($url, ['version' => $entry->fresh()->version, 'inline' => 1,
+            'clear_approval_choice' => true]);
+        $this->get(route('ec.register.edit', $entry))->assertOk()->assertSee('data-ec-clear-choice', false);
+        $clear()->assertOk();
+        $this->assertSame('draft', $entry->refresh()->status);
+        $this->assertNull($entry->approval_choice);
+        $this->assertSame('EC-12345', $entry->approval_number);
+        $this->patchJson($url, ['version' => $entry->version, 'inline' => 1,
+            'approval_choice' => 'Submitted', 'approval_choices_revision' => 0])->assertOk();
+        $clear()->assertOk();
+        $this->assertSame('draft', $entry->refresh()->status);
+        $this->assertNull($entry->approval_choice);
+        $this->patchJson($url, ['version' => $entry->version, 'inline' => 1,
+            'approval_choice' => 'Denied by customer', 'approval_choices_revision' => 0])->assertOk();
+        $clear()->assertUnprocessable()->assertJsonValidationErrors('approval_choice');
+        $this->assertSame('rejected', $entry->refresh()->status);
+        $this->patch($url, ['version' => $entry->version, 'description' => $entry->description,
+            'type' => 'CONC', 'status' => 'rejected', 'clear_approval_rejection' => '1',
+            'approval_number' => 'EC-12345'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('draft', $entry->refresh()->status);
+        $this->assertSame('EC-12345', $entry->approval_number);
+    }
+
     public function test_clearing_a_selected_rejection_restores_the_previous_status_and_preserves_correspondence(): void
     {
         $this->actingAs($this->createUserWithRole('Team Leader', ['ec_access' => true]));
@@ -548,7 +578,7 @@ class EcRegisterTest extends TestCase
 
         $sent = EcRegisterEntry::create(['description' => 'Sent concession']);
         $save($sent, ['sent_on' => '01/Dec/2026'])->assertOk();
-        $save($sent, $select('Denied') + ['approval_number' => 'Letter EC-123', 'issue_date' => '02/Dec/2026'])->assertOk();
+        $save($sent, $select('Denied by OEM') + ['approval_number' => 'Letter EC-123', 'issue_date' => '02/Dec/2026'])->assertOk();
         $save($sent, $select('Denied by customer'))->assertOk();
         $save($sent, $clear)->assertOk()->assertJsonPath('row', fn ($html) => str_contains($html, 'Submitted') && !str_contains($html, 'Denied'));
         $this->assertSame('sent', $sent->fresh()->status);
@@ -559,7 +589,7 @@ class EcRegisterTest extends TestCase
         $save($sent, $clear)->assertUnprocessable();
 
         $draft = EcRegisterEntry::create(['description' => 'Draft concession']);
-        $save($draft, $select('Denied') + ['approval_number' => 'Wrong line'])->assertOk();
+        $save($draft, $select('Denied by OEM') + ['approval_number' => 'Wrong line'])->assertOk();
         $save($draft, $clear + ['approval_number' => ''])->assertOk();
         $this->assertSame('draft', $draft->fresh()->status);
         $this->assertNull($draft->fresh()->approval_number);

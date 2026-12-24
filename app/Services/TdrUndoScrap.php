@@ -124,12 +124,16 @@ final class TdrUndoScrap
             $details = ['scrap_id' => $scrap->id, 'tdr_id' => $part->id, 'replacement_id' => $order?->id,
                 'order_action' => $action, 'reason' => trim($data['undo_reason']), 'revision_id' => $scrap->ec_register_revision_id];
             activity()->performedOn($part)->causedBy($actor)->withProperties($details)->log('scrap undone');
+            TdrScrapDetails::logCards($part, $part->tdrProcesses()->get(['id']), $actor, 'Scrap undone', $details, $scrap->ec_register_entry_id);
             if ($scrap->ec_register_entry_id) {
                 $entry = EcRegisterEntry::where('workorder_id', $wo->id)->lockForUpdate()->findOrFail($scrap->ec_register_entry_id);
                 $entry->recordEvent('Scrap undone', $details, $actor);
             }
             $text = 'WO '.$wo->number.' · P/N '.$part->component?->part_number.' · S/N '.($part->serial_number ?: '—')
                 .'. Scrap undone. Review Part Processes.'.($this->viaEc($scrap) ? ' The EC decision is unchanged.' : '');
+            if ($hold = EcRepairHold::forPart($part->id)) {
+                $text .= ' '.$hold['label'].' · '.$hold['reference'].'. Do not resume work.';
+            }
             $wo->user?->notifyNow(new NewMessageNotification(
                 fromUserId: $actor->id, fromName: $actor->name, text: $text,
                 url: route('tdrs.show', $wo).'#tdr-'.$part->id, type: 'workorder', event: 'part_scrap_undone',

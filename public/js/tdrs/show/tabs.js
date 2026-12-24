@@ -1471,7 +1471,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (itemManualNumber) itemManualNumber.textContent = wrapper.dataset.manualNumber || '—';
                         if (itemManualLib) itemManualLib.textContent = wrapper.dataset.manualLib || '—';
                     }
-                    if (wrapper?.querySelector('[data-scrap-history]')) {
+                    if (wrapper?.querySelector('[data-scrap-history], [data-ec-hold]')) {
                         if (isTabTarget) {
                             document.querySelector('[data-process-header-toolbar]')?.replaceChildren();
                             if (addProcessBtn) addProcessBtn.disabled = true;
@@ -1489,6 +1489,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (isTabTarget && wrapper) {
                         var headerToolbar = document.querySelector('[data-process-header-toolbar]');
                         if (toolbar && headerToolbar) {
+                            toolbar.processOwner = wrapper;
                             headerToolbar.replaceChildren(toolbar);
                             wrapper.dataset.headerToolbar = '1';
                         }
@@ -2323,10 +2324,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     document.addEventListener('click', function(event) {
-        const button = event.target.closest('[data-scrap-process], [data-undo-scrap]');
+        const button = event.target.closest('[data-scrap-part], [data-edit-scrap], [data-undo-scrap]');
         if (!button) return;
         const undo = button.hasAttribute('data-undo-scrap');
-        const dialog = button.closest('.processes-modal-body').querySelector(undo ? '[data-undo-dialog]' : '[data-scrap-dialog]');
+        const owner = button.closest('.processes-modal-body') || button.closest('.processes-toolbar')?.processOwner;
+        const dialog = owner?.querySelector(undo ? '[data-undo-dialog]' : '[data-scrap-dialog]');
+        if (!dialog?.isConnected) return;
         const form = dialog.querySelector('form');
         const error = form.querySelector('[role=alert]');
         const submit = form.querySelector('[type=submit]');
@@ -2334,9 +2337,49 @@ document.addEventListener('DOMContentLoaded', function() {
         form.reset();
         error.textContent = '';
         if (!undo) {
-            form.elements.process_id.value = button.dataset.scrapProcess;
-            form.querySelector('[data-scrap-name]').textContent = button.dataset.processName;
-            form.onchange = () => window.updateScrapAssembly(form);
+            const machiningRows = form.querySelectorAll('details[data-performed-row]');
+            const travelers = form.querySelectorAll('details[data-traveler-group]');
+            const reviewed = new Set();
+            let basisChanged = false;
+            form.onchange = (event) => {
+                const { basis, basis_detail, process_id } = form.elements;
+                if (basis) {
+                    if (event?.target === basis) basisChanged = true;
+                    basis_detail.disabled = form.querySelector('[data-other-basis]').hidden = basis.value !== 'other';
+                    process_id.value = basis.selectedOptions[0]?.dataset.step || '';
+                    process_id.disabled = !process_id.value;
+                }
+                for (const row of machiningRows) {
+                    if (!event || event.target === basis) {
+                        row.open = row.dataset.performedRow === process_id?.value;
+                    }
+                    const total = row.querySelectorAll('input[type="checkbox"]').length;
+                    const count = row.querySelectorAll('input[type="checkbox"]:checked').length;
+                    const label = row.querySelector('[data-performed-count]');
+                    const complete = count === total;
+                    label.textContent = (complete ? '✓ Completed' : 'Performed') + ' (' + count + '/' + total + ')';
+                    label.classList.toggle('text-success-emphasis', complete);
+                }
+                for (const row of travelers) {
+                    const boxes = Array.from(row.querySelectorAll('[data-operation]'));
+                    const selected = boxes.findIndex(box => box.dataset.operation === process_id?.value);
+                    if (boxes.includes(event?.target)) reviewed.add(row);
+                    const recorded = row.hasAttribute('data-recorded') || reviewed.has(row);
+                    // Editing the text of an older scrap must not infer work from its original basis.
+                    const suggest = selected >= 0 && (basisChanged || !form.elements.scrap_id);
+                    if (!event || event.target === basis) {
+                        row.open = selected >= 0;
+                        // Suggest the route through the finding, without overwriting manual or saved choices.
+                        if (!recorded) boxes.forEach((box, index) => { box.checked = suggest && index <= selected; });
+                    }
+                    const active = recorded || suggest;
+                    row.querySelectorAll('input[type="hidden"]').forEach(input => { input.disabled = !active; });
+                    const count = boxes.filter(box => box.checked).length;
+                    row.querySelector('[data-performed-count]').textContent = active
+                        ? 'Performed (' + count + '/' + boxes.length + ')' : 'Performed';
+                }
+                if (form.elements.decision) window.updateScrapAssembly(form);
+            };
             form.onchange();
         }
         cancel.onclick = () => dialog.close();
@@ -2352,6 +2395,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 });
                 const data = await response.json();
                 if (!response.ok || !data.success) {
+                    if (data.errors?.performed) {
+                        form.querySelectorAll('details[data-performed-row]').forEach(row => { row.open = true; });
+                    }
+                    if (data.errors?.traveler_performed) {
+                        form.querySelectorAll('details[data-traveler-group]').forEach(row => { row.open = true; });
+                    }
                     throw new Error(Object.values(data.errors || {}).flat()[0] || data.message || 'Unable to save this change.');
                 }
                 dialog.close();

@@ -122,6 +122,7 @@
             ecRemovesStandaloneProcess: record.removesStandaloneProcess ? '1' : '0',
             ecOrderNew: record.orderNew ? '1' : '0',
             ecScrapped: record.scrapped ? '1' : '0',
+            ecUnsentDraft: record.unsentDraft ? '1' : '0',
             ecUpdate: entryUrl(register.dataset.ecRowUpdate, id), ecColors: JSON.stringify(colors || {}),
         });
         for (const cell of row.querySelectorAll('[data-ec-field]')) {
@@ -163,13 +164,18 @@
             }
         }
         record.row = row;
-        addRevisionToggle(record);
+        setupConcessionRow(record);
         renderPdfLinks(record);
         return row;
     }
 
-    function addRevisionToggle(record) {
+    function setupConcessionRow(record) {
         if (record.values.type !== 'CONC') return;
+        for (const cell of record.row.querySelectorAll('[data-ec-field="description"], [data-ec-field="affected_part_number"]')) {
+            cell.dataset.ecProcesses = entryUrl(register.dataset.ecRowProcesses, record.id);
+            cell.setAttribute('aria-haspopup', 'dialog');
+            cell.title = 'Double-click to view Part Processes';
+        }
         for (const button of record.row.querySelectorAll('.ec-revision-toggle')) button.remove();
         const controls = [['form_line', 'history'], ['form_line', 'add']];
         if (record.workorder && record.values.workorder_number) {
@@ -424,7 +430,7 @@
             const source = records.get(panel.id)?.row?.querySelector(`[data-ec-field="${panel.sourceField}"] [data-ec-revision-action="add"]`);
             source?.focus({ preventScroll: true });
             const prompt = response.headers.get('X-EC-Scrap');
-            if (prompt) window.openEcScrap(JSON.parse(decodeURIComponent(prompt)));
+            if (prompt) window.showNotification?.(JSON.parse(decodeURIComponent(prompt)).blocked || 'Decision saved. Open the revision card to review Scrap Part.', 'warning');
         } catch (failure) {
             error.textContent = error.title = failure.message;
         } finally {
@@ -818,12 +824,13 @@
         const record = indexRecord({ id, version, status, customerId, issueDate, issueDateText, sentOn, sourceRow, addedAt, row, values, workorder, approvalLabel,
             revisionCount: Number(ecRevisionCount), revisionWaiting: ecRevisionWaiting === '1', orderNew: row.dataset.ecOrderNew === '1',
             scrapped: row.dataset.ecScrapped === '1',
+            unsentDraft: row.dataset.ecUnsentDraft === '1',
             ids: JSON.parse(ecFilterIds), correspondence, documents: JSON.parse(ecDocuments || '[]') });
         record.colors = JSON.parse(row.dataset.ecColors || '{}');
         record.format = Object.fromEntries(Object.entries(columnFields).map(([column, field]) =>
             [column, row.querySelector('[data-ec-field="' + field + '"]')?.className]));
         fitColumns();
-        addRevisionToggle(record);
+        setupConcessionRow(record);
         renderPdfLinks(record);
         const visible = matchesFilters(record);
         drawRows(matchesFilters, visible ? id : undefined);
@@ -1151,7 +1158,7 @@
             record.scrapped = true;
             if (record.row) {
                 record.row.dataset.ecScrapped = '1';
-                addRevisionToggle(record);
+                setupConcessionRow(record);
             }
         }
     }

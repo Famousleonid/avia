@@ -1222,6 +1222,27 @@
     .main-notes-only .wo-notes-box { border-top: 0; }
     .main-notes-only .wo-notes-head { flex-shrink: 0; }
 
+    .wo-scrap-notes {
+        font-size: .85rem;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        max-height: 10rem;
+        overflow: auto;
+        flex: 0 1 auto;
+    }
+    .wo-scrap-notes article + article { margin-top: .4rem; }
+    .wo-scrap-details {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: .1rem .75rem;
+    }
+    .wo-scrap-details dd { margin: 0; }
+    .wo-scrap-details a { color: var(--bs-link-color); text-decoration: underline; text-underline-offset: .15em; }
+    .wo-scrap-description { white-space: pre-wrap; }
+    .main-notes-only .wo-notes-body:has(.wo-scrap-notes) { overflow: auto; }
+    .main-notes-only .wo-scrap-notes { flex-shrink: 0; }
+    .main-notes-only .wo-scrap-notes + form { min-height: 5rem; }
+
     .wo-notes-head{
         display:flex;
         align-items:center;

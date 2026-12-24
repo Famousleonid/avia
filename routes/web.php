@@ -372,6 +372,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::resource('/mains', MainController::class)->only(['store', 'update']);
     Route::get('/mains/resolve-workorder-number', [MainController::class, 'resolveWorkorderNumber'])->name('mains.resolve-workorder-number');
     Route::get('/mains/{workorder}', [MainController::class, 'show'])->name('mains.show');
+    Route::get('/mains/{workorder}/scraps/{scrap}/part-processes', [MainController::class, 'scrapProcesses'])
+        ->whereNumber('scrap')->name('mains.scrap-processes');
     Route::get('/mains/{workorder}/archived-tasks', [MainController::class, 'archivedTasks'])->name('mains.archived-tasks');
     Route::get('/mains/{workorder}/task-history/{task}', [MainController::class, 'taskHistory'])
         ->whereNumber('task')->name('mains.task-history');
@@ -501,7 +503,9 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('scrap-reasons', [ScrapReasonController::class, 'index'])->name('scrap-reasons.index');
         Route::patch('scrap-reasons', [ScrapReasonController::class, 'update'])->name('scrap-reasons.update');
         Route::patch('tdrs/{tdr}/scrap', [TdrController::class, 'scrap'])->name('tdrs.scrap');
+        Route::patch('tdrs/{tdr}/edit-scrap', [TdrController::class, 'editScrap'])->name('tdrs.edit-scrap');
         Route::patch('tdrs/{tdr}/undo-scrap', [TdrController::class, 'undoScrap'])->name('tdrs.undo-scrap');
+        Route::patch('tdrs/{tdr}/scrap-parts-list', [TdrController::class, 'verifyScrapPartsList'])->name('tdrs.scrap-parts-list');
 
         Route::get('transfers/{workorder}', [TransferController::class, 'show'])->name('transfers.show');
         Route::get('transfers/transferForm/{id}', [TransferController::class, 'transferForm'])->name('transfers.transferForm');
@@ -657,6 +661,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::prefix('ec/check')->name('ec.check.')->middleware('can:ec.access')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EcCheckController::class, 'index'])->name('index');
         Route::post('/apply', [\App\Http\Controllers\Admin\EcCheckController::class, 'apply'])->name('apply');
+        Route::post('/legacy/{entry}', [\App\Http\Controllers\Admin\EcCheckController::class, 'reviewLegacy'])
+            ->whereNumber('entry')->name('legacy');
         Route::post('/excel', [\App\Http\Controllers\Admin\EcCheckController::class, 'excel'])->name('excel');
     });
     if (app()->environment('local', 'testing')) {
@@ -673,11 +679,15 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
         Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
         Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
+        Route::get('/{entry}/part-processes/{tdr?}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'partProcesses'])
+            ->whereNumber(['entry', 'tdr'])->name('part-processes');
         Route::get('/{entry}/library', [\App\Http\Controllers\Admin\EcRegisterController::class, 'library'])
             ->whereNumber('entry')->name('library');
         Route::get('/{entry}/row', [\App\Http\Controllers\Admin\EcRegisterController::class, 'row'])
             ->whereNumber('entry')->name('row');
         Route::post('/{entry}/scrap', [\App\Http\Controllers\Admin\EcRegisterController::class, 'scrap'])->whereNumber('entry')->name('scrap');
+        Route::post('/{entry}/correct-oem', \App\Http\Controllers\Admin\EcOemCorrectionController::class)
+            ->whereNumber('entry')->name('correct-oem');
         Route::patch('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'update'])->whereNumber('entry')->name('update');
         Route::delete('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroy'])->whereNumber('entry')->name('destroy');
         Route::get('/{entry}/revisions', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'index'])

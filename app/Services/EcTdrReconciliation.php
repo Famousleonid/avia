@@ -23,7 +23,8 @@ final class EcTdrReconciliation
 
     public function rows(): Collection
     {
-        $active = EcRegisterEntry::query()->visible()->forActiveRoutes()->where('type', 'CONC')->get();
+        $active = EcRegisterEntry::query()->visible()->forActiveRoutes()->where('type', 'CONC')
+            ->whereDoesntHave('tdrProcess.tdr', fn ($part) => $part->where('result_status', Tdr::RESULT_SCRAPPED))->get();
         $archive = EcRegisterEntry::onlyTrashed()->visible()->with(['workorder', 'latestDeletion'])->latest('deleted_at')->get();
         $historical = $archive->where('type', 'CONC');
         $records = $active->concat($historical);
@@ -136,6 +137,7 @@ final class EcTdrReconciliation
     private function processes(): Builder
     {
         return TdrProcess::query()
+            ->whereDoesntHave('tdr', fn ($part) => $part->where('result_status', Tdr::RESULT_SCRAPPED))
             ->where(fn ($query) => $query->whereNull('ignore_row')->orWhere('ignore_row', false))
             ->whereHas('processName', fn ($query) => $query->whereIdentityNames(self::IDENTITIES))
             ->whereHas('tdr.workorder', fn ($query) => $query->whereNull('done_at')->where('is_draft', false));

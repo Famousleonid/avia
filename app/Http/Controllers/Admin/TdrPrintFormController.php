@@ -37,6 +37,7 @@ use App\Support\BushingPrlGrouping;
 use App\Support\KitPrlGrouping;
 use App\Support\LogCardDestructionCertificate;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -74,9 +75,9 @@ class TdrPrintFormController extends Controller
         return $this->renderPrlForm($current_wo, $this->prlPrintRows($current_wo));
     }
 
-    public function prlPrintRows(Workorder $workorder)
+    public function prlPrintRows(Workorder $workorder, ?Collection $assemblyDeductions = null)
     {
-        $rows = $this->prlRows($workorder);
+        $rows = $this->prlRows($workorder, $assemblyDeductions);
         if (! $workorder->isOverhaul() || $workorder->scope_type === Unit::SCOPE_COMPONENT) {
             return $rows;
         }
@@ -103,7 +104,7 @@ class TdrPrintFormController extends Controller
     }
 
     /** Order/receipt rows; printed PRL additionally routes overhaul bushings to KIT. */
-    public function prlRows(Workorder $current_wo)
+    public function prlRows(Workorder $current_wo, ?Collection $assemblyDeductions = null)
     {
         $necessary = Necessary::where('name', 'Order New')->first();
         $code = Code::missing();
@@ -150,7 +151,7 @@ class TdrPrintFormController extends Controller
         $groupCoverage = $resolver->coverageForPrlOrders($current_wo, $ordersParts, $assemblyOptions);
         $remainingCoverage = $groupCoverage;
         $isOverhaul = $current_wo->isOverhaul();
-        $ordersParts->each(function (Tdr $tdr) use (&$remainingCoverage, $assemblyOptions, $isOverhaul): void {
+        $ordersParts->each(function (Tdr $tdr) use (&$remainingCoverage, $assemblyOptions, $isOverhaul, $assemblyDeductions): void {
             $assemblyId = $tdr->order_component_assembly_id;
             $componentId = $assemblyId
                 ? ($assemblyOptions[$assemblyId]->component_id ?? null)
@@ -164,6 +165,10 @@ class TdrPrintFormController extends Controller
             $coveredQty = min($requiredQty, (int) $covered['covered_qty']);
             if ($covered['covered_qty'] !== PHP_INT_MAX) {
                 $remainingCoverage[$componentId]['covered_qty'] -= $coveredQty;
+                // The order history must show exactly the deduction allocated to this row.
+                if (isset($covered['assy_part_number'])) {
+                    $assemblyDeductions?->put($tdr->id, ['qty' => $coveredQty, 'reason' => $covered['reason']]);
+                }
             }
             $tdr->group_crossout_reason = (string) $covered['reason'];
             $tdr->group_covered_qty = $coveredQty;

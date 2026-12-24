@@ -82,6 +82,7 @@
                         @foreach($ordersPartsNew as $part)
                             @php
                                 $orderPartFormId = 'orderPartForm'.$part->id;
+                                $deduction = $assemblyDeductions[$part->id] ?? null;
                                 $currentAssembly = $part->orderComponentAssembly;
                                 $displayIpl = $currentAssembly->assy_ipl_num ?? $part->orderComponent->ipl_num ?? '';
                                 $displayName = trim(($part->orderComponent->name ?? '') . ($currentAssembly ? ' (assy)' : ''));
@@ -90,6 +91,14 @@
                             <tr>
                                 <td class="p-2">{{ $displayIpl }}</td>
                                 <td class="p-2">{{ $displayName }}
+                                    @if($deduction)
+                                        <div class="small text-muted">
+                                            {{ $deduction['reason'] }} · {{ __('Excluded from PRL') }} × {{ $deduction['qty'] }}
+                                        </div>
+                                        @if($part->po_num || $part->received)
+                                            <div class="small text-warning">{{ __('Review existing PO or receipt') }}</div>
+                                        @endif
+                                    @endif
                                     @if($part->source_tdr_id)
                                         {{-- §5 linked part order — raised automatically by a repair route --}}
                                         <span class="badge bg-info text-dark ms-1" style="font-size:9px"

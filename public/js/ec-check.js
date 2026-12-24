@@ -1,5 +1,41 @@
 (() => {
     const root = document.querySelector('[data-ec-check]');
+    const legacy = root?.querySelector('[data-legacy-results]');
+    if (legacy) {
+        const items = [...legacy.querySelectorAll('[data-legacy-row]')];
+        root.querySelector('#ec-legacy-filter').addEventListener('input', event => {
+            const query = event.target.value.trim().toLowerCase();
+            for (const item of items) item.hidden = !item.dataset.reference.toLowerCase().includes(query);
+            legacy.querySelector('[data-legacy-empty]').hidden = items.some(item => !item.hidden);
+        });
+        for (const item of items) {
+            const dialog = item.querySelector('dialog');
+            if (!dialog) continue;
+            const form = dialog.querySelector('form');
+            const {result, confirmed, reference} = form.elements;
+            const submit = form.querySelector('[type="submit"]');
+            function preview() {
+                const notify = ['oem', 'customer'].includes(result.value);
+                for (const line of form.querySelectorAll('[data-impact]')) {
+                    const key = line.dataset.impact;
+                    line.hidden = !result.value || (key === 'notify' ? !notify : key === 'note' ? notify : key !== result.value);
+                }
+                submit.disabled = !confirmed.checked || !result.value || !reference.value.trim();
+            }
+            form.addEventListener('input', event => {
+                if (event.target !== confirmed) confirmed.checked = false;
+                preview();
+            });
+            form.addEventListener('submit', () => { submit.disabled = true; });
+            item.querySelector('[data-legacy-open]').addEventListener('click', () => {
+                form.reset();
+                preview();
+                dialog.showModal();
+            });
+            item.querySelector('[data-legacy-cancel]').addEventListener('click', () => dialog.close());
+        }
+        return;
+    }
     const review = root?.querySelector('[data-ec-review]');
     if (!review) return;
 

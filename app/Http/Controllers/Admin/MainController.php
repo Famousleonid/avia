@@ -22,6 +22,7 @@ use App\Models\WoBushingBatch;
 use App\Models\WoBushingProcess;
 use App\Models\Workorder;
 use App\Services\MachiningWorkorderQueueRelease;
+use App\Services\EcPartProcesses;
 use App\Services\QuantumKitIssues;
 use App\Services\WorkorderPartsList;
 use App\Services\Workorders\FinalInspectionCompletion;
@@ -256,6 +257,27 @@ class MainController extends Controller
         }
 
         return back()->with('success', 'Record saved.');
+    }
+
+    public function scrapProcesses(Workorder $workorder, int $scrap, EcPartProcesses $processes)
+    {
+        // Bind to the active notice, so an old tab cannot open a later scrap of the same part.
+        $record = DB::table('tdr_scraps')->where('id', $scrap)
+            ->whereNull('undone_at')->first();
+        abort_unless($record, 404);
+        $part = $workorder->tdrs()->where('result_status', Tdr::RESULT_SCRAPPED)
+            ->with('component')->findOrFail($record->tdr_id);
+        $part->setRelation('workorder', $workorder);
+        $data = $processes->forPart($part, auth()->user()->can('ec.access'));
+        abort_unless($data['scrap']?->id === $scrap, 404);
+        if ($record->replacement_id && $record->replacement_id === $part->replaced_by_tdr_id) {
+            $order = $workorder->tdrs()->orderNewRows()->find($record->replacement_id);
+            $data['replacementNumber'] = $order?->orderComponentAssembly?->assy_part_number
+                ?: ($order?->orderComponent?->part_number ?? (!$order?->order_component_id ? $order?->component?->part_number : null));
+        }
+
+        return response()->view('admin.ec.register.part-processes', ['problem' => null, 'card' => null] + $data)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function show(Workorder $workorder, Request $request)
@@ -701,7 +723,11 @@ class MainController extends Controller
         $displayedEntries = collect($mainEcByProcess)->pluck('id');
         $mainEcEntries = $mainEcEntries->whereNotIn('id', $displayedEntries);
 
+        $scrapNotes = \App\Services\TdrScrapDetails::workorderNotes($current_workorder);
+        $holdParts = $current_workorder->tdrs()->whereNull('result_status')->with('component')->get()->keyBy('id');
+        $ecHolds = \App\Services\EcRepairHold::forParts($holdParts->keys()->all());
         return view('admin.mains.main', compact(
+            'scrapNotes', 'ecHolds', 'holdParts',
             'userUiSettingsInitial', 'mainUiSettings', 'mainTabs', 'initialMainTab', 'initialGeneralTask', 'showTasks', 'canManageTasks',
             'users',
             'current_workorder',

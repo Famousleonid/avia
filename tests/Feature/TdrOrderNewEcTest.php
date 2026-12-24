@@ -211,10 +211,22 @@ class TdrOrderNewEcTest extends TestCase
         $part = $this->repair($order);
         $part->update(['serial_number' => 'BEFORE']);
         $card = $this->addProcess($part, 'EC')->ecRegisterEntry()->sole();
-        $card->update(['status' => $status, 'approval_number' => $number]);
-        $part->update(['serial_number' => 'AFTER']);
+        if ($status !== 'rejected') {
+            $card->update(['status' => $status, 'approval_number' => $number]);
+            $part->update(['serial_number' => 'AFTER']);
+        }
         $second = $this->addProcess($part, 'EC')->ecRegisterEntry()->sole();
         $this->assertNotSame($card->id, $second->id);
+        if ($status === 'rejected') {
+            $card->update(['status' => $status, 'approval_number' => $number]);
+            try {
+                $part->update(['serial_number' => 'AFTER']);
+                $this->fail('Changing the serial cannot bypass an OEM denial.');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $this->assertStringContainsString('SCRAP REQUIRED', $e->getMessage());
+            }
+            $this->assertSame('BEFORE', $part->refresh()->serial_number);
+        }
         $second->update(['status' => 'sent', 'sent_on' => '2026-12-10']);
         $other = $this->addProcess($this->repair($order), 'EC');
         $this->orderNew($part)->assertUnprocessable();

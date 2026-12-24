@@ -32,8 +32,9 @@ class TdrProcessObserver
     {
         $ids = array_filter([$process->tdrs_id, $process->getRawOriginal('tdrs_id')]);
         if ($ids) {
-            Tdr::whereKey(array_unique($ids))->where('result_status', Tdr::RESULT_SCRAPPED)
-                ->first(['id', 'result_status'])?->assertActiveRoute();
+            foreach (Tdr::whereKey(array_unique($ids))->get(['id', 'result_status']) as $part) {
+                $part->assertActiveRoute();
+            }
         }
     }
 

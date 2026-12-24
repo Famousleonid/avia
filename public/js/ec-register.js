@@ -473,6 +473,13 @@
         }
 
         table.addEventListener('dblclick', event => {
+            const processes = event.target.closest('[data-ec-processes]');
+            if (processes && !event.target.closest('a, button, input, select, textarea')) {
+                event.preventDefault();
+                closeMenu();
+                openProcesses(processes.dataset.ecProcesses);
+                return;
+            }
             const target = event.target.closest('[data-ec-open-card]')?.closest('[data-ec-field]');
             if (!target) return;
             event.preventDefault();
@@ -484,9 +491,11 @@
         });
         table.addEventListener('keydown', event => {
             if (event.key === 'Enter' && !event.repeat && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
-                && event.target.matches('[data-ec-field="form_line"]') && event.target.querySelector('[data-ec-open-card]')) {
+                && (event.target.hasAttribute('data-ec-processes')
+                    || (event.target.matches('[data-ec-field="form_line"]') && event.target.querySelector('[data-ec-open-card]')))) {
                 event.preventDefault();
-                openRecord(event.target);
+                if (event.target.hasAttribute('data-ec-processes')) openProcesses(event.target.dataset.ecProcesses);
+                else openRecord(event.target);
                 return;
             }
             if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -581,6 +590,10 @@
         });
     }
 
+    function openProcesses(url) {
+        document.querySelector('[data-part-route]')?.dispatchEvent(new CustomEvent('show-processes', { detail: url }));
+    }
+
     const register = document.querySelector('[data-ec-register-url]');
     if (register) {
         bindPdfPreview(register);
@@ -620,6 +633,109 @@
         }
         window.openEcScrap(JSON.parse(event.target.closest('[data-ec-scrap-open]').dataset.ecScrapOpen));
     });
+    const correction = editor.querySelector('[data-oem-dialog]');
+    if (correction) {
+        const find = selector => correction.querySelector(selector);
+        const request = find('form');
+        const pdf = request.elements.media_id;
+        const ack = request.elements.confirmed;
+        const link = find('[data-evidence]');
+        const otherHold = find('[data-other-hold]');
+        const error = find('[role="alert"]');
+        const body = find('.ec-scrap-body');
+        const back = find('[data-back]');
+        const cancel = find('[data-cancel]');
+        const next = find('[data-next]');
+        const confirm = find('[data-confirm]');
+        let token = null;
+
+        function showStep(review = null) {
+            token = review?.token ?? null;
+            error.hidden = true;
+            find('[data-edit]').hidden = next.hidden = Boolean(token);
+            find('[data-review]').hidden = find('[data-ack]').hidden = back.hidden = confirm.hidden = !token;
+            ack.checked = false;
+            ack.disabled = !token;
+            if (review) {
+                otherHold.hidden = !review.other_url;
+                if (review.other_url) otherHold.href = review.other_url;
+                correction.querySelectorAll('[data-value]').forEach(node => {
+                    node.textContent = review[node.dataset.value];
+                });
+            }
+            body.scrollTop = 0;
+            setBusy(false);
+        }
+        function setBusy(busy) {
+            pending = busy;
+            request.setAttribute('aria-busy', String(busy));
+            cancel.disabled = back.disabled = busy;
+            next.disabled = busy || Boolean(token) || pdf.options.length < 2;
+            confirm.disabled = busy || !token || !ack.checked;
+            find('[data-edit]').disabled = busy;
+            ack.disabled = busy || !token;
+        }
+        editor.querySelector('[data-correct-oem]').addEventListener('click', () => {
+            if (edited || pending || submitting) {
+                editor.querySelector('[data-ec-navigation-error]').hidden = false;
+                return;
+            }
+            request.reset();
+            pdf.replaceChildren(new Option('Choose a PDF from this tab', ''));
+            for (const item of editor.querySelectorAll('.ec-card-document-groups [data-media-id]')) {
+                const file = item.querySelector('[data-ec-card-pdf]');
+                if (!file) continue;
+                const group = item.closest('[data-ec-doc-group]').querySelector('h3').firstChild.textContent.trim();
+                const option = new Option(group + ' · ' + file.textContent.trim(), item.dataset.mediaId);
+                option.dataset.url = file.href;
+                option.dataset.download = file.dataset.ecCardPdf;
+                pdf.add(option);
+            }
+            find('[data-pdf-hint]').textContent = pdf.options.length < 2
+                ? 'Close this window and attach a supporting PDF in EC documents on this tab first.'
+                : 'The selected PDF will be retained with the correction history.';
+            link.hidden = true;
+            showStep();
+            correction.showModal();
+        });
+        pdf.addEventListener('change', () => {
+            link.hidden = !pdf.value;
+            link.href = pdf.selectedOptions[0].dataset.url || '';
+            link.dataset.ecCardPdf = pdf.selectedOptions[0].dataset.download || '';
+            link.dataset.ecPdfName = pdf.selectedOptions[0].textContent;
+        });
+        ack.addEventListener('change', () => { confirm.disabled = !ack.checked || pending; });
+        back.addEventListener('click', () => { showStep(); request.elements.result.focus(); });
+        cancel.addEventListener('click', () => correction.close());
+        correction.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+        request.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (pending || submitting || (token && (!ack.checked || event.submitter !== confirm))) return;
+            const data = new FormData(request);
+            data.set('version', form.elements.version.value);
+            data.set('stage', token ? 'confirm' : 'review');
+            if (token) data.set('token', token);
+            error.hidden = true;
+            setBusy(true);
+            try {
+                const response = await fetch(request.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } });
+                const result = await response.json().catch(() => null);
+                if (!response.ok || !(token ? result?.message : result?.token)) {
+                    throw new Error(Object.values(result?.errors || {})[0]?.[0] || result?.message || 'Check the EC card and try again.');
+                }
+                if (token) {
+                    window.location.reload();
+                    return;
+                }
+                showStep(result);
+                ack.focus({ preventScroll: true });
+            } catch (exception) {
+                setBusy(false);
+                error.textContent = exception.message;
+                error.hidden = false;
+            }
+        });
+    }
     function notifyUpdated() {
         if (embedded) window.parent.postMessage('ec-card-updated', window.location.origin);
     }
@@ -664,28 +780,49 @@
         const status = form.elements.status;
         const choiceField = form.elements.approval_choice;
         const clearRejection = form.elements.clear_approval_rejection;
-        let statusBeforeChoice = status?.value;
+        const clearChoice = form.elements.clear_approval_choice;
+        const clearButton = approval.querySelector('[data-ec-clear-choice]');
+        const clearPending = approval.querySelector('[data-ec-clear-pending]');
+        const saved = approval.dataset;
+        let statusBeforeChoice = choiceField.value ? saved.savedStatus : status?.value;
 
-        function showChoice(name) {
+        function showChoice(name, tone) {
             label.hidden = !name;
-            label.textContent = name;
+            label.dataset.tone = name ? tone : (status?.value || '');
+            label.querySelector('label').textContent = name;
+            clearPending.hidden = !(choiceField.value === '_clear_choice' || clearRejection?.disabled === false || clearChoice?.disabled === false);
             for (const option of picker.querySelectorAll('[aria-pressed]')) {
                 option.setAttribute('aria-pressed', String(option.dataset.ecCardChoice === name));
             }
         }
 
-        picker.addEventListener('click', event => {
-            const option = event.target.closest('[data-ec-card-choice]');
-            if (!option) return;
-            const { ecCardChoice: choice, ecCardAction: action } = option.dataset;
+        function selectChoice(choice, action, tone) {
             const clearingRejection = choice === '_clear_rejection';
-            choiceField.value = clearingRejection ? '' : choice;
+            const clearingChoice = choice === '_clear_choice';
+            choiceField.value = clearingRejection || (clearingChoice && clearChoice) ? '' : choice;
             if (clearRejection) clearRejection.disabled = !clearingRejection;
+            if (clearChoice) clearChoice.disabled = !clearingChoice;
             if (status) status.value = action && action !== 'text' ? action : statusBeforeChoice;
-            showChoice(clearingRejection || choice === '_clear_choice' ? '' : choice);
+            showChoice(clearingRejection || clearingChoice ? '' : choice, tone);
             edited = true;
             picker.open = false;
             trigger.focus();
+        }
+        picker.addEventListener('click', event => {
+            const option = event.target.closest('[data-ec-card-choice]');
+            if (!option) return;
+            const { ecCardChoice, ecCardAction, tone } = option.dataset;
+            selectChoice(ecCardChoice, ecCardAction, tone);
+        });
+        clearButton?.addEventListener('click', () => {
+            // Undo a new selection first. Only a second, explicit clear can remove a prior decision.
+            if (choiceField.value && choiceField.value !== saved.savedChoice) {
+                selectChoice('');
+                if (!status || status.value === saved.savedStatus) showChoice(saved.savedChoice, saved.savedTone);
+                return;
+            }
+            const rejection = picker.querySelector('[data-ec-card-choice="_clear_rejection"]');
+            selectChoice(rejection ? '_clear_rejection' : '_clear_choice');
         });
         picker.addEventListener('keydown', event => {
             if (event.key !== 'Escape' || !picker.open) return;
@@ -700,7 +837,8 @@
             statusBeforeChoice = status.value;
             choiceField.value = '';
             if (clearRejection) clearRejection.disabled = true;
-            showChoice(status.selectedOptions[0]?.defaultSelected ? approval.dataset.savedChoice : '');
+            if (clearChoice) clearChoice.disabled = true;
+            showChoice(status.selectedOptions[0]?.defaultSelected ? approval.dataset.savedChoice : '', approval.dataset.savedTone);
         });
     }
 

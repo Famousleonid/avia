@@ -8,6 +8,8 @@ use App\Models\TdrProcess;
 use App\Models\EcRegisterRevision;
 use App\Services\EcApprovalPresets;
 use App\Services\EcDocumentLibrary;
+use App\Services\EcRepairHold;
+use App\Services\EcScrap;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -88,6 +90,7 @@ class EcRegisterRevisionController extends Controller
                     abort_if($record->version !== (int) $data['version'], 409, 'The revision changed. Reload it before saving.');
                 }
 
+                $previousDecision = EcScrap::denial($entry, $record);
                 $record->fill(Arr::only($data, ['approval_number', 'sent_on', 'issue_date', 'received_on', 'notes', 'ec_fee']));
                 if ($choice !== null || $clearingChoice) {
                     $record->approval_choice = $choice;
@@ -100,6 +103,7 @@ class EcRegisterRevisionController extends Controller
                         'approval_number' => 'required', 'received_on' => 'required',
                     ])->validate();
                 }
+                EcRepairHold::guardDecision($entry, $record);
                 if ($revision === null) $record->save();
                 $documents = $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $record->id);
                 foreach (EcRegisterEntry::DOCUMENT_DIRECTIONS as $direction => $label) {
@@ -147,6 +151,7 @@ class EcRegisterRevisionController extends Controller
                     'media_ids' => array_map(fn ($media) => $media->id, $uploaded),
                 ], $request->user());
 
+                EcRepairHold::notify($entry, $record, $previousDecision, $request->user());
                 return $record;
             });
         } catch (Throwable $error) {
@@ -170,12 +175,14 @@ class EcRegisterRevisionController extends Controller
                 'entry' => $entry, 'revision' => $saved->trashed() ? null : $saved->id,
                 'card_window' => $request->boolean('card_window') ? 1 : null,
                 'worksheet_query' => $request->input('worksheet_query'),
-            ])->with('ec_notice', $warning ?: 'Revision saved.')->with('ec_scrap_prompt', (bool) $prompt);
+            ])->with('ec_notice', $warning ?: 'Revision saved.');
         }
 
         $response = $this->index($entry);
         if ($warning) $response->header('X-EC-PDF-Warning', $warning);
         if ($prompt) {
+            // The worksheet only directs the operator to the card. Keep operation lists out of response headers.
+            unset($prompt['work']);
             $response->header('X-EC-Scrap', rawurlencode(json_encode($prompt, JSON_THROW_ON_ERROR)));
         }
 
@@ -190,9 +197,11 @@ class EcRegisterRevisionController extends Controller
             $entry = EcRegisterEntry::query()->visible()->where('type', 'CONC')->lockForUpdate()->findOrFail($entry);
             $record = $entry->revisions()->withTrashed()->findOrFail($revision);
             abort_if($entry->tdrProcess?->tdr?->isScrapped(), 422, 'This revision belongs to the scrap history.');
+            if ($entry->tdrProcess?->tdrs_id) EcRepairHold::assertReleased($entry->tdrProcess->tdrs_id);
             if ($record->trashed()) {
                 return true;
             }
+            \App\Services\EcOemCorrection::guardHistory($entry, $record->id);
 
             $documents = $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $record->id)
                 ->lockForUpdate()->get();
@@ -243,6 +252,7 @@ class EcRegisterRevisionController extends Controller
             $media = $entry->revisionDocuments()->where('custom_properties->ec_register_revision_id', $record->id)
                 ->where('mime_type', 'application/pdf')->lockForUpdate()->findOrFail($document);
             abort_if($record->version !== (int) $version, 409, 'The revision changed. Reopen it before deleting a PDF.');
+            \App\Services\EcOemCorrection::guardEvidence($entry, $media->id);
             abort_unless($this->removeDocument($media), 503, 'The PDF could not be removed. Try again.');
 
             $record->increment('version');
