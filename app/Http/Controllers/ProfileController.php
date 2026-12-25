@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ChangePasswordRequest;
+use App\Http\Requests\UpdateProfileRequest;
 use App\Models\Team;
 use App\Services\Auth\UserPasswordService;
 use App\Services\Media\ImageOrientationNormalizer;
@@ -29,16 +30,9 @@ class ProfileController extends Controller
         return view('profile.edit', compact('user', 'teams'));
     }
 
-    public function update(Request $request)
+    public function update(UpdateProfileRequest $request)
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
-            'birthday' => ['nullable', 'string'],
-            'stamp' => ['required', 'string', 'max:255'],
-            'team_id' => ['required', 'integer', 'exists:teams,id'],
-            'file' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-        ]);
+        $validated = $request->validated();
 
         $birthday = $this->parseBirthday($validated['birthday'] ?? null);
 
@@ -48,7 +42,7 @@ class ProfileController extends Controller
             'phone' => $this->removeSpaces($validated['phone'] ?? null),
             'birthday' => $birthday,
             'stamp' => $validated['stamp'],
-            'team_id' => $validated['team_id'],
+            ...($user->canChangeOwnTeam() ? ['team_id' => $validated['team_id']] : []),
         ]);
 
         if ($request->hasFile('file')) {

@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\MachiningController as AdminMachiningController;
 use App\Http\Controllers\Admin\LogCardController;
 use App\Http\Controllers\Admin\TdrProcessController;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\UpdateProfileRequest;
 use App\Models\Code;
 use App\Models\Component;
 use App\Models\ComponentAssembly;
@@ -1274,6 +1275,7 @@ class MobileApiController extends Controller
         return $this->ok([
             'profile' => $this->profilePayload($user),
             'teams' => Team::query()
+                ->when(!$user->canChangeOwnTeam(), fn ($query) => $query->whereKey($user->team_id))
                 ->orderBy('name')
                 ->get(['id', 'name'])
                 ->map(fn (Team $team) => $this->teamPayload($team))
@@ -1281,16 +1283,9 @@ class MobileApiController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request): JsonResponse
+    public function updateProfile(UpdateProfileRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
-            'birthday' => ['nullable', 'string'],
-            'stamp' => ['required', 'string', 'max:255'],
-            'team_id' => ['required', 'integer', 'exists:teams,id'],
-            'file' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:102400'],
-        ]);
+        $data = $request->validated();
 
         $user = $request->user();
         $user->update([
@@ -1298,7 +1293,7 @@ class MobileApiController extends Controller
             'phone' => $this->removeSpaces($data['phone'] ?? null),
             'birthday' => $this->parseProfileBirthday($data['birthday'] ?? null),
             'stamp' => $data['stamp'],
-            'team_id' => $data['team_id'],
+            ...($user->canChangeOwnTeam() ? ['team_id' => $data['team_id']] : []),
         ]);
 
         if ($request->hasFile('file')) {
@@ -2684,6 +2679,7 @@ class MobileApiController extends Controller
     protected function profilePayload(User $user): array
     {
         return [
+            'can_change_team' => $user->canChangeOwnTeam(),
             'id' => $user->id,
             'name' => $user->name,
             'phone' => $user->phone,

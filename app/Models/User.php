@@ -207,6 +207,11 @@ class User extends Authenticatable implements MustVerifyEmail, HasMedia
         return in_array($this->roleName(), $roles, true);
     }
 
+    public function canChangeOwnTeam(): bool
+    {
+        return !$this->roleIs('Team Leader');
+    }
+
     // ---- Матрица тренингов (Training All) ----
 
     /** Полный доступ к матрице: все колонки, управление строками/группами/Personnel.

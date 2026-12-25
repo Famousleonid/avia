@@ -84,6 +84,12 @@
                              style="cursor: zoom-in;"
                              data-default="{{ $user->getFirstMediaBigUrl('avatar') }}">
 
+                        @if(!$user->canChangeOwnTeam())
+                            <div class="flex-grow-1">
+                                <input class="form-control form-control-sm" aria-label="Team" value="{{ $user->team?->name ?? 'No team assigned' }}" readonly>
+                                <small class="text-body-secondary">Team managed by an administrator</small>
+                            </div>
+                        @else
                         <select name="team_id"
                                 class="form-select form-select-sm {{ is_null($user->team_id) ? 'border-danger text-danger' : '' }}"
                                 style="min-width: 160px; flex: 1;">
@@ -96,6 +102,7 @@
                                 </option>
                             @endforeach
                         </select>
+                        @endif
                     </div>
                 </div>
 

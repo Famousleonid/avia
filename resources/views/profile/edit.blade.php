@@ -54,6 +54,10 @@
                         </div>
                         <div class="col-12 col-md-6">
                             <label class="form-label">Team</label>
+                            @if(!$user->canChangeOwnTeam())
+                                <input class="form-control" value="{{ $user->team?->name ?? 'No team assigned' }}" readonly>
+                                <small class="text-body-secondary">Team managed by an administrator</small>
+                            @else
                             <select name="team_id" class="form-select" required>
                                 <option value="">Select Team</option>
                                 @foreach($teams as $team)
@@ -62,6 +66,7 @@
                                     </option>
                                 @endforeach
                             </select>
+                            @endif
                         </div>
                     </div>
 

@@ -12,13 +12,25 @@ final class TdrUndoScrap
 {
     private function permitted(User $actor, object $scrap): bool
     {
-        return $actor->roleIs('Admin') || ($actor->roleIs('Manager')
-            && (!$this->viaEc($scrap) || $actor->can('ec.access')));
-    }
+        if ($actor->roleIs('Admin')) {
+            return true;
+        }
+        if (TdrScrapDetails::viaEc($scrap)) {
+            return $actor->roleIs('Manager') && $actor->can('ec.access');
+        }
+        if ($actor->roleIs('Manager')) {
+            return true;
+        }
+        if (!$scrap->user_id) {
+            return false;
+        }
+        if ($actor->roleIs('Technician')) {
+            return $actor->id === (int) $scrap->user_id;
+        }
 
-    private function viaEc(object $scrap): bool
-    {
-        return $scrap->ec_register_entry_id || $scrap->decision_source !== 'tdr';
+        // Use the scrap author's current team, even if the WO has been reassigned.
+        return $actor->roleIs('Team Leader') && $actor->team_id !== null
+            && User::whereKey($scrap->user_id)->where('team_id', $actor->team_id)->has('team')->exists();
     }
 
     public function prompt(Tdr $part, ?object $scrap, User $actor): ?array
@@ -33,7 +45,7 @@ final class TdrUndoScrap
         }
 
         return [
-            'ec' => $this->viaEc($scrap),
+            'ec' => TdrScrapDetails::viaEc($scrap),
             'order' => $order,
             'protection' => $order ? $this->protection($part, $scrap, $order) : null,
         ];
@@ -74,7 +86,6 @@ final class TdrUndoScrap
     public function undo(Tdr $tdr, Request $request): array
     {
         $actor = $request->user();
-        abort_unless($actor->roleIs(['Manager', 'Admin']), 403);
 
         return DB::transaction(function () use ($tdr, $request, $actor) {
             $wo = Workorder::lockForUpdate()->findOrFail($tdr->workorder_id);
@@ -130,7 +141,7 @@ final class TdrUndoScrap
                 $entry->recordEvent('Scrap undone', $details, $actor);
             }
             $text = 'WO '.$wo->number.' · P/N '.$part->component?->part_number.' · S/N '.($part->serial_number ?: '—')
-                .'. Scrap undone. Review Part Processes.'.($this->viaEc($scrap) ? ' The EC decision is unchanged.' : '');
+                .'. Scrap undone. Review Part Processes.'.(TdrScrapDetails::viaEc($scrap) ? ' The EC decision is unchanged.' : '');
             if ($hold = EcRepairHold::forPart($part->id)) {
                 $text .= ' '.$hold['label'].' · '.$hold['reference'].'. Do not resume work.';
             }
