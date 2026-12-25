@@ -107,11 +107,11 @@ class ScrapHistoryTest extends TestCase
         $this->assertNull($scrap->process_id);
         $this->assertNull($planned->fresh()->date_start);
         $this->assertFalse(app(\App\Services\EcTdrReconciliation::class)->rows()->contains('candidate_id', $ec->id));
-        $this->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee('Cancelled — Part Scrapped')->assertDontSee('Undo Scrap');
+        $this->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee('Cancelled — Part Scrapped')->assertSee('Undo Scrap');
         $url = route('tdrs.edit-scrap', $part);
         $change = ['scrap_id' => $scrap->id, 'version' => 0, 'basis' => 'other', 'basis_detail' => 'Bore check',
             'scrapped_on' => today()->subDay()->toDateString(), 'scrap_reason' => 'Excessive wear', 'description' => 'Inner surface'];
-        $this->patchJson($url, $change + ['decision' => 'order_new'])->assertUnprocessable();
+        $this->patchJson($url, $change + ['decision' => 'unsupported'])->assertUnprocessable();
         $this->patchJson($url, $change)->assertOk();
         $this->patchJson($url, $change)->assertConflict();
         $this->get($body)->assertOk()->assertSee('Bore check')->assertSee('Inner surface')->assertSee('Cylinder ID')
@@ -278,7 +278,7 @@ class ScrapHistoryTest extends TestCase
         $this->assertSame($original, $step->fresh()->getRawOriginal());
     }
 
-    public function test_only_owner_or_supervisors_can_correct_scrap_without_changing_the_order(): void
+    public function test_only_assignee_or_supervisors_can_correct_scrap_without_changing_the_order(): void
     {
         $part = $this->repair();
         $owner = auth()->user();
@@ -296,8 +296,7 @@ class ScrapHistoryTest extends TestCase
         foreach (['Team Leader', 'Manager', 'Admin', 'Technician'] as $role) {
             $this->flushSession();
             $this->actingAs(($role === 'Technician' ? $owner : $this->createUserWithRole($role))->fresh());
-            $html = $this->get($body)->assertOk()->assertSee('Edit Scrap');
-            if (in_array($role, ['Team Leader', 'Technician'])) $html->assertDontSee('Undo Scrap');
+            $this->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee('Undo Scrap');
             $data['description'] = $role;
             $this->patchJson($url, $data)->assertOk();
             $data['version']++;
@@ -415,7 +414,112 @@ class ScrapHistoryTest extends TestCase
         $this->assertSame('part_scrap_undone', $wo->user->notifications()->sole()->data['event']);
     }
 
-    public function test_undo_is_hidden_and_forbidden_for_technician_team_leader_and_closed_workorders(): void
+    public function test_edit_and_undo_follow_the_wo_assignee_and_preserve_the_author(): void
+    {
+        $part = $this->repair();
+        $author = auth()->user();
+        $this->patchJson(route('tdrs.scrap', $part), [
+            'basis' => 'inspection', 'decision' => 'scrap_only', 'scrap_reason' => 'Incorrect measurement',
+        ])->assertOk();
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $other = $this->createUserWithRole('Technician');
+        $part->workorder->update(['user_id' => $other->id]);
+        $url = route('tdrs.undo-scrap', $part);
+        $edit = route('tdrs.edit-scrap', $part);
+        $body = route('tdr-processes.processesBody', $part);
+        $data = ['scrap_id' => $scrap->id, 'undo_reason' => 'Measurement corrected'];
+        $change = ['scrap_id' => $scrap->id, 'version' => 0, 'scrap_reason' => 'Reviewed'];
+        $this->get($body)->assertOk()->assertDontSee('Undo Scrap')->assertDontSee('Edit Scrap');
+        $this->patchJson($edit, $change)->assertForbidden();
+        $this->patchJson($url, $data)->assertForbidden();
+        $this->flushSession();
+        $this->actingAs($other->fresh())->get($body)->assertOk()->assertSee('Undo Scrap')->assertSee('Edit Scrap');
+        $this->patchJson($edit, $change)->assertOk();
+        $this->patchJson($url, $data + ['version' => 0])->assertConflict();
+        $this->patchJson($url, $data + ['version' => 1])->assertOk();
+        $this->assertFalse($part->fresh()->isScrapped());
+        $this->assertDatabaseHas('tdr_scraps', ['id' => $scrap->id, 'user_id' => $author->id, 'undone_by' => $other->id]);
+    }
+
+    public function test_assigned_team_can_change_an_admin_scrap_and_only_remove_an_unused_replacement(): void
+    {
+        $part = $this->repair();
+        $tech = auth()->user();
+        $team = \App\Models\Team::firstOrCreate(['name' => 'Management QA']);
+        $admin = $this->createUserWithRole('Admin', ['team_id' => $team->id]);
+        $this->actingAs($admin)->patchJson(route('tdrs.scrap', $part), [
+            'basis' => 'inspection', 'decision' => 'scrap_only', 'scrap_reason' => 'Damage',
+        ])->assertOk();
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $url = route('tdrs.edit-scrap', $part);
+        $body = route('tdr-processes.processesBody', $part);
+        $add = ['scrap_id' => $scrap->id, 'version' => 0, 'decision' => 'order_new', 'scrap_reason' => 'Damage'];
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Team Leader', ['team_id' => $team->id])->fresh());
+        $this->patchJson($url, $add)->assertForbidden();
+        $this->flushSession();
+        $leader = $this->createUserWithRole('Team Leader', ['team_id' => $tech->team_id]);
+        $this->actingAs($leader->fresh())->get($body)->assertOk()->assertSee('Edit Scrap')->assertSee('Undo Scrap');
+        $this->patchJson($url, $add)->assertOk();
+        $this->patchJson($url, $add)->assertConflict();
+        $order = $part->refresh()->replacedByTdr;
+        $this->assertSame($order->id, $part->workorder->tdrs()->orderNewRows()->sole()->id);
+        $this->assertDatabaseHas('tdr_scraps', ['id' => $scrap->id, 'user_id' => $admin->id,
+            'replacement_id' => $order->id, 'replacement_origin' => 'created']);
+        $this->flushSession();
+        $this->actingAs($tech->fresh())->get($body)->assertOk()->assertSee('remove_order_id')->assertSee('Undo Scrap');
+        $remove = ['scrap_id' => $scrap->id, 'version' => 1, 'decision' => 'scrap_only', 'scrap_reason' => 'Damage'];
+        $this->patchJson($url, $remove)->assertUnprocessable();
+        $remove['remove_order_id'] = $order->id;
+        $order->update(['po_num' => 'QA-PO']);
+        $this->patchJson($url, $remove)->assertUnprocessable();
+        $this->assertSame($order->id, $part->fresh()->replaced_by_tdr_id);
+        $order->update(['po_num' => null]);
+        $this->patchJson($url, $remove)->assertOk();
+        $this->assertTrue($part->refresh()->isScrapped());
+        $this->assertNull($part->replaced_by_tdr_id);
+        $this->assertFalse($part->workorder->tdrs()->orderNewRows()->exists());
+        $saved = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $history = json_decode($saved->edit_history, true);
+        $this->assertSame([$leader->id, $tech->id], array_column($history, 'user_id'));
+        $this->assertSame(['created', 'removed'], array_column(array_column($history, 'decision'), 'action'));
+        $this->assertSame($admin->id, $saved->user_id);
+    }
+
+    public function test_team_leader_undo_rechecks_assignee_team_and_requires_a_known_team(): void
+    {
+        $part = $this->repair();
+        $author = auth()->user();
+        $this->patchJson(route('tdrs.scrap', $part), [
+            'basis' => 'inspection', 'decision' => 'scrap_only', 'scrap_reason' => 'Incorrect part',
+        ])->assertOk();
+        $scrap = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole();
+        $leader = $this->createUserWithRole('Team Leader');
+        $body = route('tdr-processes.processesBody', $part);
+        $url = route('tdrs.undo-scrap', $part);
+        $data = ['scrap_id' => $scrap->id, 'undo_reason' => 'Reviewed serial number'];
+        $this->flushSession();
+        $this->actingAs($leader->fresh())->get($body)->assertOk()->assertSee('Undo Scrap');
+        $newTeam = \App\Models\Team::firstOrCreate(['name' => 'Other QA Team']);
+        $author->update(['team_id' => $newTeam->id]);
+        $this->patchJson($url, $data)->assertForbidden();
+        $this->get($body)->assertOk()->assertDontSee('Undo Scrap');
+        $newLeader = $this->createUserWithRole('Team Leader', ['team_id' => $newTeam->id]);
+        $this->flushSession();
+        $this->actingAs($newLeader->fresh())->get($body)->assertOk()->assertSee('Undo Scrap');
+        $author->update(['team_id' => null]);
+        $this->flushSession();
+        $this->actingAs($this->createUserWithRole('Team Leader', ['team_id' => null])->fresh())
+            ->get($body)->assertOk()->assertDontSee('Undo Scrap');
+        $this->patchJson($url, $data)->assertForbidden();
+        $author->update(['team_id' => $newTeam->id]);
+        $this->flushSession();
+        $this->actingAs($newLeader->fresh())->patchJson($url, $data)->assertOk();
+        $this->assertFalse($part->fresh()->isScrapped());
+        $this->assertDatabaseHas('tdr_scraps', ['id' => $scrap->id, 'user_id' => $author->id, 'undone_by' => $newLeader->id]);
+    }
+
+    public function test_undo_is_forbidden_for_other_technicians_other_teams_and_closed_workorders(): void
     {
         $part = $this->repair();
         $step = $part->tdrProcesses()->create(['sort_order' => 1, 'processes' => [], 'date_start' => today(),
@@ -426,7 +530,8 @@ class ScrapHistoryTest extends TestCase
         $data = ['scrap_id' => DB::table('tdr_scraps')->where('tdr_id', $part->id)->value('id'), 'undo_reason' => 'Error'];
         foreach (['Technician', 'Team Leader'] as $role) {
             $this->flushSession();
-            $this->actingAs($this->createUserWithRole($role, ['ec_access' => true])->fresh());
+            $this->actingAs($this->createUserWithRole($role, ['ec_access' => true,
+                'team_id' => \App\Models\Team::firstOrCreate(['name' => 'Other QA Team'])->id])->fresh());
             $this->get($body)->assertOk()->assertDontSee('Undo Scrap')->assertDontSee('data-undo-dialog', false);
             $this->patchJson($url, $data)->assertForbidden();
         }

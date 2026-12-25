@@ -124,43 +124,7 @@ final class TdrScrap
             $states = TdrScrapDetails::withPerformed($states, $steps, $data);
             $replacement = null;
             if (($data['decision'] ?? 'scrap_only') === 'order_new') {
-                $orderId = $part->component_id;
-                if ($part->component->np) {
-                    $choices = self::assemblies($part, true);
-                    $orderId = (int) ($data['assembly_id'] ?? (count($choices) === 1 ? $choices[0]['id'] : 0));
-                    $choice = collect($choices)->firstWhere('id', $orderId);
-                    if (!$choice) {
-                        throw ValidationException::withMessages(['assembly_id' => 'Select an eligible replacement assembly for this NP part.']);
-                    }
-                    $reuse = $choice['reuse'];
-                    if ($choice['partial']) {
-                        throw ValidationException::withMessages(['assembly_id' => 'Only part of this quantity is available. Check Parts List before scrapping.']);
-                    }
-                    if (isset($data['expected_order_id']) && (int) $data['expected_order_id'] !== ($reuse['id'] ?? 0)) {
-                        throw ValidationException::withMessages(['assembly_id' => 'The available order changed. Reopen Scrap Part.']);
-                    }
-                    $archiveId = !empty($reuse['archived']) ? $reuse['id'] : 0;
-                    if ($archiveId !== (int) ($data['confirm_archived_order'] ?? 0)) {
-                        throw ValidationException::withMessages(['confirm_archived_order' => 'Verify the archived order before using it.']);
-                    }
-                    if ($reuse) {
-                        $replacement = $wo->tdrs()->orderNewRows()->lockForUpdate()->findOrFail($reuse['id']);
-                        if ($archiveId) {
-                            // Switch only the purchasing reference. Retain original IPL, PO, receipt key and quantity.
-                            $replacement->update(['order_component_id' => $orderId, 'order_component_assembly_id' => null]);
-                        }
-                    }
-                } elseif (!empty($data['assembly_id']) || isset($data['expected_order_id']) || isset($data['confirm_archived_order'])) {
-                    throw ValidationException::withMessages(['assembly_id' => 'This part is ordered directly. Reopen Scrap Part.']);
-                }
-                $replacement ??= Tdr::create([
-                    'workorder_id' => $wo->id, 'tdr_type' => Tdr::TYPE_ORDER_NEW,
-                    'component_id' => $part->component_id, 'order_component_id' => $orderId,
-                    'codes_id' => $part->codes_id, 'necessaries_id' => Necessary::where('name', 'Order New')->firstOrFail()->id,
-                    'qty' => max(1, (int) $part->qty), 'use_tdr' => true, 'use_process_forms' => false,
-                    'description' => mb_substr($data['scrap_reason'], 0, 255),
-                ]);
-                $wo->update(['new_parts' => true]);
+                [$replacement, $origin] = TdrScrapOrder::allocate($wo, $part, $data);
             }
 
             // The original owns the route, EC cards, dates, serial number and documents.
@@ -171,12 +135,7 @@ final class TdrScrap
             ]);
             $scrapId = DB::table('tdr_scraps')->insertGetId([
                 'previous_use_process_forms' => $previousForms,
-                'replacement_origin' => match (true) {
-                    !$replacement => 'none',
-                    $replacement->wasRecentlyCreated => 'created',
-                    !empty($archiveId) => 'restored',
-                    default => 'existing',
-                },
+                'replacement_origin' => $origin ?? 'none',
                 'tdr_id' => $part->id, 'description' => $data['description'] ?? null, 'replacement_id' => $replacement?->id,
                 'user_id' => $actor->id, 'scrapped_on' => $data['scrapped_on'] ?? today()->toDateString(),
                 'reason' => $part->scrap_reason, 'process_states' => json_encode($states, JSON_THROW_ON_ERROR),

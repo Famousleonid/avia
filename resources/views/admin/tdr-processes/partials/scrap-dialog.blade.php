@@ -1,5 +1,10 @@
 @php
     $editing = isset($editRecord);
+    $hasOrder = $editing && $current_tdr->replaced_by_tdr_id;
+    $allowDecision = !$editing || ($undo && !$undo['ec']);
+    $linkedOrder = $hasOrder && $allowDecision ? $undo['order'] : null;
+    $release = $linkedOrder && in_array($scrap->replacement_origin, ['existing', 'restored'], true);
+    $protected = $linkedOrder && !$release && $undo['protection'];
     $title = $editing ? 'Edit Scrap' : 'Scrap Part';
     $selected = $editRecord['basis'] ?? '';
     $steps = $tdrScopeProcesses->loadMissing(['processName', 'machiningWorkSteps'])
@@ -15,17 +20,39 @@
         @if($editing)
         <input type="hidden" name="scrap_id" value="{{ $scrap->id }}">
         <input type="hidden" name="version" value="{{ count($history) }}">
-        <div class="border-top py-2 fw-semibold">{{ $current_tdr->replaced_by_tdr_id ? 'Scrap & Order New' : 'Scrap only' }}</div>
-        @else
-        <div class="border-top py-2 d-flex flex-wrap gap-3">
-            <label><input type="radio" name="decision" value="scrap_only" required> {{ __('Scrap only') }}</label>
-            @php $assemblies = \App\Services\TdrScrap::assemblies($current_tdr); @endphp
-            <label><input type="radio" name="decision" value="order_new" @disabled($comp?->np && !$assemblies)> {{ __('Scrap & Order New') }}</label>
-        </div>
-        @if($comp?->np && !$assemblies)
-            <div class="small text-body-secondary mb-2">No orderable ASSY is configured for this NP part.</div>
         @endif
-        @include('admin.tdr-processes.partials.scrap-assembly', ['assemblies' => $assemblies])
+        @if($allowDecision)
+            @php $assemblies = $hasOrder ? [] : \App\Services\TdrScrap::assemblies($current_tdr); @endphp
+            <fieldset class="border-top py-2">
+                <legend class="float-none w-auto fs-6 mb-1">Decision</legend>
+                <div class="d-flex flex-wrap gap-3">
+                    <label><input type="radio" name="decision" value="scrap_only" required
+                                  @checked($editing && !$hasOrder) @disabled($protected)> {{ __('Scrap only') }}</label>
+                    <label><input type="radio" name="decision" value="order_new"
+                                  @checked($hasOrder) @disabled(!$hasOrder && $comp?->np && !$assemblies)> {{ __('Scrap & Order New') }}</label>
+                </div>
+                @if($linkedOrder)
+                    <div class="small mt-2">Replacement #{{ $linkedOrder->id }} · {{ $linkedOrder->orderComponent?->part_number }} · Qty {{ $current_tdr->qty }}</div>
+                    @if($protected)
+                        <div class="small text-warning-emphasis mt-1">{{ $undo['protection'] }}</div>
+                    @else
+                        <label class="small border border-warning rounded p-2 mt-2" data-scrap-order-confirm hidden>
+                            <input type="checkbox" name="{{ $release ? 'release_order_id' : 'remove_order_id' }}"
+                                   value="{{ $linkedOrder->id }}" disabled required>
+                            {{ $release ? 'Unlink this replacement and keep the existing order in Parts List.' : 'Remove this unused replacement from Parts List.' }}
+                        </label>
+                    @endif
+                @elseif($comp?->np && !$assemblies)
+                    <div class="small text-body-secondary mt-2">No orderable ASSY is configured for this NP part.</div>
+                @elseif($editing)
+                    <div class="small text-body-secondary mt-2" data-scrap-order-note hidden>Saving will add or link the replacement in Parts List. No PO will be sent.</div>
+                @endif
+            </fieldset>
+            @unless($hasOrder)
+                @include('admin.tdr-processes.partials.scrap-assembly', ['assemblies' => $assemblies])
+            @endunless
+        @else
+            <div class="border-top py-2 fw-semibold">{{ $hasOrder ? 'Scrap & Order New' : 'Scrap only' }}</div>
         @endif
         <div class="row g-2 mb-2">
             <label class="col-sm-7">Scrap based on
@@ -109,7 +136,7 @@
         </label>
         <p class="small text-body-secondary my-2">
             @if($editing)
-                Changes are logged. The order, EC decision and documents stay unchanged.
+                Changes are logged. The part stays scrapped. EC decisions and documents stay unchanged.
             @else
                 This stops work on the entire part. Process history and documents are kept.
                 @if($tdrScopeProcesses->contains(fn ($step) => $step->processName?->hasIdentity('EC')))

@@ -2378,7 +2378,15 @@ document.addEventListener('DOMContentLoaded', function() {
                     row.querySelector('[data-performed-count]').textContent = active
                         ? 'Performed (' + count + '/' + boxes.length + ')' : 'Performed';
                 }
-                if (form.elements.decision) window.updateScrapAssembly(form);
+                if (form.elements.assembly_id) window.updateScrapAssembly(form);
+                const note = form.querySelector('[data-scrap-order-note]');
+                if (note) note.hidden = form.elements.decision.value !== 'order_new';
+                const confirm = form.querySelector('[data-scrap-order-confirm]');
+                if (confirm) {
+                    const input = confirm.querySelector('input');
+                    input.disabled = confirm.hidden = form.elements.decision.value !== 'scrap_only';
+                    if (input.disabled) input.checked = false;
+                }
             };
             form.onchange();
         }

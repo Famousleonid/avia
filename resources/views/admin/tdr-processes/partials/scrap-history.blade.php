@@ -36,6 +36,13 @@
             @foreach(array_reverse($history) as $edit)
                 <div class="border-start ps-2 my-2">
                     <strong>{{ $edit['actor'] }}</strong> · {{ \Illuminate\Support\Carbon::parse($edit['at'])->format('d/M/Y H:i') }}
+                    @if(isset($edit['decision']))
+                        @php $change = $edit['decision']; @endphp
+                        <div>Decision · {{ $change['after'] === 'order_new' ? 'Scrap only → Scrap & Order New' : 'Scrap & Order New → Scrap only' }}</div>
+                        <div>Replacement #{{ $change['order_id'] }} · {{ $change['part_number'] }} · Qty {{ $change['qty'] }} ·
+                            {{ ['created' => 'Added to Parts List', 'existing' => 'Existing order linked', 'restored' => 'Order restored', 'removed' => 'Removed from Parts List', 'released' => 'Unlinked, order kept'][$change['action']] }}
+                        </div>
+                    @endif
                     @foreach($edit['performed']['after'] ?? [] as $rowId => $flags)
                         @foreach($flags as $spec => $performed)
                             @if(($edit['performed']['before'][$rowId][$spec] ?? null) !== $performed)

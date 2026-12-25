@@ -41,11 +41,25 @@ final class TdrScrapDetails
         return $scrap->ec_register_entry_id || $scrap->decision_source !== 'tdr';
     }
 
-    public static function canEdit(User $actor, object $scrap): bool
+    public static function canManage(User $actor, Workorder $wo): bool
     {
-        return ($actor->roleIs(['Admin', 'Manager', 'Team Leader'])
-                || ($actor->roleIs('Technician') && $actor->id === (int) $scrap->user_id))
-            && (!self::viaEc($scrap) || $actor->can('ec.access'));
+        if ($actor->roleIs(['Admin', 'Manager'])) {
+            return true;
+        }
+        if (!$wo->user_id) {
+            return false;
+        }
+        if ($actor->roleIs('Technician')) {
+            return $actor->id === (int) $wo->user_id;
+        }
+
+        return $actor->roleIs('Team Leader') && $actor->team_id !== null
+            && User::whereKey($wo->user_id)->where('team_id', $actor->team_id)->has('team')->exists();
+    }
+
+    public static function canEdit(User $actor, object $scrap, Workorder $wo): bool
+    {
+        return self::canManage($actor, $wo) && (!self::viaEc($scrap) || $actor->can('ec.access'));
     }
 
     public static function eligible(TdrProcess $step): bool
@@ -219,7 +233,7 @@ final class TdrScrapDetails
                 ->latest('id')->lockForUpdate()->first();
             abort_unless($part->isScrapped() && $scrap && $scrap->id === (int) $data['scrap_id'], 409,
                 'The scrap record changed. Reopen Part Processes.');
-            abort_unless(self::canEdit($actor, $scrap), 403);
+            abort_unless(self::canEdit($actor, $scrap, $wo), 403);
             abort_if($wo->done_at || $wo->is_draft, 409, 'This work order is not open.');
             $history = json_decode($scrap->edit_history ?? '[]', true, 512, JSON_THROW_ON_ERROR);
             abort_if(count($history) !== (int) $data['version'], 409, 'Another user edited this record. Reopen Part Processes.');
@@ -237,10 +251,15 @@ final class TdrScrapDetails
             ] + $before;
             $states = json_decode($scrap->process_states, true, 512, JSON_THROW_ON_ERROR);
             $updated = self::withPerformed($states, $steps, $data + $after);
-            if ($before == $after && $states == $updated) {
+            $part->setRelation('workorder', $wo);
+            $decision = TdrScrapOrder::revise($wo, $part, $scrap, $data);
+            if (!$decision && $before == $after && $states == $updated) {
                 return;
             }
             $changes = ['before' => $before, 'after' => $after];
+            if ($decision) {
+                $changes['decision'] = $decision;
+            }
             $update = $after;
             if ($states != $updated) {
                 $update['process_states'] = json_encode($updated, JSON_THROW_ON_ERROR);
@@ -254,7 +273,7 @@ final class TdrScrapDetails
             DB::table('tdr_scraps')->where('id', $scrap->id)->update($update + [
                 'edit_history' => json_encode($history, JSON_THROW_ON_ERROR),
             ]);
-            // The route, decision, procurement records and original author are immutable here.
+            // The route, EC decision and original author are immutable here.
             if ($part->scrap_reason !== $after['reason']) {
                 // A text correction must not trigger TdrObserver's rebuild of the four STD lists.
                 $part->updateQuietly(['scrap_reason' => $after['reason']]);

@@ -1,6 +1,7 @@
 <dialog data-undo-dialog class="bg-body text-body border rounded-3 shadow p-3" style="width:min(460px,95vw)" aria-labelledby="undo-scrap-{{ $scrap->id }}">
     <form method="post" action="{{ route('tdrs.undo-scrap', $current_tdr) }}">
         @csrf
+        <input type="hidden" name="version" value="{{ count($history) }}">
         @method('PATCH')
         <input type="hidden" name="scrap_id" value="{{ $scrap->id }}">
         <h5 id="undo-scrap-{{ $scrap->id }}">Undo Scrap</h5>

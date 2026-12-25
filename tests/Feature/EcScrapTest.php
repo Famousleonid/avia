@@ -488,6 +488,7 @@ class EcScrapTest extends TestCase
         $this->flushSession();
         $this->actingAs($manager->fresh());
         $this->patchJson($url, ['basis' => 'cleaning'] + $data)->assertUnprocessable();
+        $this->patchJson($url, ['decision' => 'order_new'] + $data)->assertUnprocessable();
         $this->patchJson($url, $data)->assertOk();
         $this->assertSame('Denied by Customer', $card->fresh()->approval_number);
         $this->assertSame($card->tdr_process_id, DB::table('tdr_scraps')->find($scrap->id)->process_id);
@@ -572,6 +573,12 @@ class EcScrapTest extends TestCase
         $payload = ['scrap_id' => DB::table('tdr_scraps')->where('tdr_id', $part->id)->value('id'),
             'undo_reason' => 'Wrong serial'];
         $manager = auth()->user();
+        foreach (['Team Leader', 'Technician'] as $role) {
+            $this->flushSession();
+            $this->actingAs($this->createUserWithRole($role, ['ec_access' => true, 'team_id' => $manager->team_id]));
+            $this->get($body)->assertOk()->assertDontSee('Undo Scrap');
+            $this->patchJson($undo, $payload)->assertForbidden();
+        }
         $this->flushSession();
         $this->actingAs($this->createUserWithRole('Manager', ['ec_access' => false])->fresh());
         $this->get($body)->assertOk()->assertDontSee('Undo Scrap');
@@ -907,6 +914,37 @@ class EcScrapTest extends TestCase
     public static function assyQuantities(): array
     {
         return ['one already ordered' => [1], 'two already ordered' => [2]];
+    }
+
+    public function test_edit_of_inspection_scrap_links_and_releases_existing_assy_without_changing_its_po(): void
+    {
+        [$part, $draft] = $this->fixture();
+        $part->component->forceFill(['np' => true])->save();
+        $assy = $this->assembly($part, '1-530A');
+        $order = Tdr::create([
+            'workorder_id' => $part->workorder_id, 'tdr_type' => Tdr::TYPE_ORDER_NEW,
+            'component_id' => $assy->component_id, 'order_component_id' => $assy->component_id,
+            'qty' => 1, 'po_num' => 'PO-123', 'received' => '2026-01-02',
+            'codes_id' => $part->codes_id, 'necessaries_id' => Necessary::where('name', 'Order New')->value('id'),
+        ]);
+        $before = $order->fresh()->getAttributes();
+        $this->patchJson(route('tdrs.scrap', $part), [
+            'basis' => 'inspection', 'decision' => 'scrap_only', 'scrap_reason' => 'Damage',
+        ])->assertOk();
+        $scrapId = DB::table('tdr_scraps')->where('tdr_id', $part->id)->sole()->id;
+        $url = route('tdrs.edit-scrap', $part);
+        $data = ['scrap_id' => $scrapId, 'scrap_reason' => 'Damage'];
+        $link = ['decision' => 'order_new', 'version' => 0, 'assembly_id' => $assy->component_id] + $data;
+        $this->patchJson($url, $link + ['expected_order_id' => 0])->assertUnprocessable();
+        $this->patchJson($url, $link + ['expected_order_id' => $order->id])->assertOk();
+        $this->assertSame($order->id, $part->fresh()->replaced_by_tdr_id);
+        $this->get(route('tdr-processes.processesBody', $part))->assertOk()->assertSee('release_order_id');
+        $unlink = ['decision' => 'scrap_only', 'version' => 1] + $data;
+        $this->patchJson($url, $unlink + ['remove_order_id' => $order->id])->assertUnprocessable();
+        $this->patchJson($url, $unlink + ['release_order_id' => $order->id])->assertOk();
+        $this->assertNull($part->fresh()->replaced_by_tdr_id);
+        $this->assertSame($before, $part->workorder->tdrs()->orderNewRows()->sole()->getAttributes());
+        $this->assertSame($draft->status, $draft->fresh()->status);
     }
 
     /** @dataProvider assyQuantities */

@@ -1490,7 +1490,7 @@ class TdrProcessController extends Controller
             $record = $scrap ? \App\Services\TdrScrapDetails::snapshot($scrap, $tdrScopeProcesses) : null;
             $creator = $scrap?->user_id ? \App\Models\User::withTrashed()->find($scrap->user_id)?->name : null;
             $canEdit = $scrap && !$current_tdr->workorder->done_at && !$current_tdr->workorder->is_draft
-                && \App\Services\TdrScrapDetails::canEdit(auth()->user(), $scrap);
+                && \App\Services\TdrScrapDetails::canEdit(auth()->user(), $scrap, $current_tdr->workorder);
             $specs = $tdrScopeProcesses->flatMap(fn ($step) => TdrProcess::normalizeStoredProcessIds($step->processes));
             $proces = Process::whereKey($specs->unique()->values()->all())->get();
             return view('admin.tdr-processes.partials.scrap-history', compact(
