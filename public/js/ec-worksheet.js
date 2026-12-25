@@ -50,7 +50,8 @@
     let pdfTrigger;
     let pdfMenuTarget;
     let deletingPdf = false;
-    let expandedRevision;
+    const revisionPanels = new Map();
+    const collapsedRevisions = new Set();
 
     function compareRows(left, right) {
         const [column, direction] = (parameters.get('sort') ?? '').split(':');
@@ -195,7 +196,7 @@
 
     function updateRevisionToggle(record) {
         if (!record?.row || record.values.type !== 'CONC') return;
-        const expanded = expandedRevision?.id === record.id;
+        const expanded = revisionPanels.has(record.id);
         const status = record.revisionWaiting ? ', awaiting reply' : '';
         const description = record.values.description?.trim();
         const workorder = record.values.workorder_number?.trim();
@@ -234,9 +235,10 @@
             return row;
         });
         const record = records.get(panel.id);
-        if (!record || expandedRevision !== panel) return;
+        if (!record || revisionPanels.get(panel.id) !== panel) return;
         record.revisionCount = Number(details.dataset.count);
         record.revisionWaiting = details.dataset.waiting === '1';
+        if (!record.revisionCount && !panel.adding) revisionPanels.delete(panel.id);
         updateRevisionToggle(record);
     }
 
@@ -258,19 +260,24 @@
 
         panel.adding = false;
         const record = records.get(panel.id);
-        if (draftRow ? !revisionRows().length : !record?.revisionCount) {
-            expandedRevision = null;
+        if (!record?.revisionCount) {
+            revisionPanels.delete(panel.id);
             updateRevisionToggle(record);
         }
         renderWindow(entry);
     }
 
     scroll.addEventListener('click', async event => {
-        const panel = expandedRevision;
         const row = event.target.closest('[data-ec-entry], [data-ec-draft]');
+        if (!row) return;
+        const panel = Array.from(revisionPanels.values()).find(item => item.adding);
         const entry = row?.dataset.ecEntry;
-        if (!panel?.adding || panel.saving || panel.confirmingDraft || !row || entry === panel.id
-            || event.target.closest('[data-ec-revisions]')) return;
+        if (!panel || entry === panel.id || event.target.closest('[data-ec-revision-action="history"]')) return;
+        const addingElsewhere = event.target.closest('[data-ec-revision-action="add"]');
+        if (panel.saving || panel.confirmingDraft) {
+            if (addingElsewhere) event.stopPropagation();
+            return;
+        }
 
         const draftRow = panel.rows.find(row => row.hasAttribute('data-ec-revision-draft'));
         if (draftRow) {
@@ -279,7 +286,8 @@
             const hasData = Array.from(fields).some(field => field.type === 'file' ? field.files.length > 0
                 : field.validity.badInput || field.value.trim() !== '');
             if (hasData) {
-                if (event.target.closest('a, button, input, select, textarea, [contenteditable]')) return;
+                if (!addingElsewhere && event.target.closest('a, button, input, select, textarea, [contenteditable]')) return;
+                if (addingElsewhere) event.stopPropagation();
                 const label = draftRow.querySelector('[data-ec-revision-pdf]').dataset.ecRevisionPdf;
                 panel.confirmingDraft = true;
                 try {
@@ -291,7 +299,7 @@
                         cancelText: 'Keep editing',
                         discardText: 'Cancel',
                     });
-                    if (expandedRevision !== panel || panel.saving || !form.isConnected) return;
+                    if (revisionPanels.get(panel.id) !== panel || panel.saving || !form.isConnected) return;
                     if (save === 'discard') {
                         dismissRevisionDraft(panel, draftRow, entry);
                         scroll.querySelector('.ec-cell-selected')?.focus({ preventScroll: true });
@@ -312,9 +320,9 @@
         const id = button.dataset.ecRevisions;
         const adding = button.dataset.ecRevisionAction === 'add';
         const sourceField = button.parentElement.dataset.ecField;
-        const previous = expandedRevision;
+        const previous = revisionPanels.get(id);
         if (previous?.saving || previous?.confirmingDraft) return;
-        if (previous?.id === id && adding) {
+        if (previous && adding && !previous.failed) {
             previous.adding = true;
             previous.sourceField = sourceField;
             revealRevisionDraft(previous);
@@ -327,11 +335,12 @@
                 okText: 'Discard changes',
                 danger: true,
             });
-            if (!discard || expandedRevision !== previous || previous.saving) return;
+            if (!discard || revisionPanels.get(id) !== previous || previous.saving) return;
         }
-        expandedRevision = null;
-        updateRevisionToggle(records.get(previous?.id));
-        if (previous?.id === id) {
+        if (previous && !adding) {
+            revisionPanels.delete(id);
+            collapsedRevisions.add(id);
+            updateRevisionToggle(records.get(id));
             renderWindow(id);
             if (button.hidden) {
                 button.parentElement.querySelector('[data-ec-revision-action="add"]')?.focus({ preventScroll: true });
@@ -339,26 +348,36 @@
             return;
         }
 
+        collapsedRevisions.delete(id);
+        loadRevisions(id, adding, sourceField);
+        renderWindow(id);
+    });
+
+    async function loadRevisions(id, adding = false, sourceField = 'form_line') {
         const row = document.createElement('tr');
         row.className = 'ec-revision-row';
         const cell = row.insertCell();
         cell.colSpan = draft.cells.length;
         cell.textContent = 'Loading revisions…';
-        const panel = { id, rows: [row], adding, sourceField, saving: false };
-        expandedRevision = panel;
+        const panel = { id, rows: [row], adding, sourceField, saving: false, loading: true };
+        revisionPanels.set(id, panel);
         updateRevisionToggle(records.get(id));
-        renderWindow(id);
         try {
-            const response = await fetch(entryUrl(register.dataset.ecRowRevisions, id));
-            if (expandedRevision !== panel) return;
+            const response = await fetch(entryUrl(register.dataset.ecRowRevisions, id), { spinner: false });
+            if (revisionPanels.get(id) !== panel) return;
             await displayRevisions(panel, response);
-            if (expandedRevision !== panel) return;
+            panel.loading = false;
+            if (revisionPanels.get(id) !== panel) return scheduleWindow();
             if (panel.adding) revealRevisionDraft(panel);
-            else renderWindow(id);
+            else scheduleWindow();
         } catch (error) {
+            panel.loading = false;
+            panel.failed = true;
+            panel.adding = false;
             cell.textContent = error.message;
+            scheduleWindow();
         }
-    });
+    }
 
     for (const eventName of ['input', 'change']) {
         register.addEventListener(eventName, event => {
@@ -380,8 +399,9 @@
         const form = event.target.closest('[data-ec-revision-form]');
         if (!form) return;
         event.preventDefault();
-        const panel = expandedRevision;
-        if (!panel || panel.saving) return;
+        const row = form.closest('tr');
+        const panel = revisionPanels.get(row.querySelector('[data-ec-revision-documents]').dataset.ecEntryId);
+        if (!panel || panel.saving || !panel.rows.includes(row)) return;
         const error = form.querySelector('[data-ec-revision-error]');
         const submit = event.submitter ?? form.querySelector('button[type="submit"]');
         if (!submit || submit.hidden) return;
@@ -392,22 +412,10 @@
         try {
             let response;
             if (deleteUrl) {
-                const label = submit.dataset.ecRevisionLabel;
                 const pdfCount = Number(submit.dataset.ecRevisionPdfCount);
-                if (typeof window.confirmDialog !== 'function') throw new Error('The confirmation dialog is unavailable.');
-                if (!(await window.confirmDialog({
-                    title: 'Delete incorrect revision?',
-                    message: `Permanently delete ${label} and its ${pdfCount} PDF file${pdfCount === 1 ? '' : 's'}? This cannot be undone.`,
-                    highlightText: label,
-                    okText: 'Delete revision',
-                    danger: true,
-                }))) return;
-
-                response = await fetch(deleteUrl, {
-                    method: 'DELETE',
-                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
-                    body: JSON.stringify({ version: form.elements.version.value, pdf_count: pdfCount }),
-                });
+                response = await window.ecDeleteRevision(submit, form.elements.version.value, pdfCount, csrfToken,
+                    form.hasAttribute('data-ec-revision-dirty'));
+                if (!response) return;
             } else {
                 response = await fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } });
             }
@@ -421,9 +429,9 @@
                 register.querySelector('[data-ec-sheet-status]').textContent = warning;
                 window.showNotification?.(warning, 'warning');
             }
-            panel.adding = false;
-            if (deleteUrl && expandedRevision === panel && !revisionRows().length) {
-                expandedRevision = null;
+            panel.adding = panel.rows.some(row => row.hasAttribute('data-ec-revision-draft') && !row.hidden);
+            if (!panel.adding && !records.get(panel.id)?.revisionCount) {
+                revisionPanels.delete(panel.id);
                 updateRevisionToggle(records.get(panel.id));
             }
             drawRows(matchesFilters, panel.id);
@@ -671,7 +679,7 @@
         pdfMenuTarget = { control, record, pdf, revisionCell };
         const bounds = control.getBoundingClientRect();
         window.EcPdfActions.show(pdfMenu, pdf.direction,
-            fromKeyboard ? bounds.left : event.clientX, fromKeyboard ? bounds.bottom : event.clientY);
+            fromKeyboard ? bounds.left : event.clientX, fromKeyboard ? bounds.bottom : event.clientY, pdf.linked);
     }
 
     function updateRevisionPdf(cell, form, pdfId, change) {
@@ -706,7 +714,7 @@
             const { control, record, pdf, revisionCell } = pdfMenuTarget;
             const revision = revisionCell?.closest('tr');
             const form = revision?.querySelector('[data-ec-revision-form]');
-            const panel = revisionCell ? expandedRevision : null;
+            const panel = revisionCell ? revisionPanels.get(revisionCell.dataset.ecEntryId) : null;
             closePdfMenu(true);
             if (revisionCell && (!panel?.rows.includes(revision) || panel.saving || !form)) return;
             deletingPdf = true;
@@ -845,21 +853,18 @@
         contents.innerHTML = `<table><tbody>${result.row}</tbody></table>`;
         const row = contents.content.querySelector('[data-ec-entry]');
         if (row?.dataset.ecEntry !== id) throw new Error('The EC row could not be refreshed.');
+        const panel = revisionPanels.get(id);
+        if (!panel?.saving && !panel?.adding && !panel?.rows.some(item => item.querySelector('[data-ec-revision-dirty]'))) {
+            revisionPanels.delete(id);
+            collapsedRevisions.delete(id);
+        }
         insertRow(row);
         register.ecInline?.selectRow(id);
-
-        const panel = expandedRevision;
-        if (panel?.id !== id || panel.saving || panel.rows.some(item => item.querySelector('[data-ec-revision-dirty]'))) return;
-        const revisions = await fetch(entryUrl(register.dataset.ecRowRevisions, id));
-        if (expandedRevision !== panel || panel.saving) return;
-        await displayRevisions(panel, revisions);
-        const draftRow = panel.rows.find(item => item.hasAttribute('data-ec-revision-draft'));
-        if (panel.adding && draftRow) draftRow.hidden = false;
-        renderWindow(id);
     }
 
     function removeRow(id) {
-        if (expandedRevision?.id === id) expandedRevision = null;
+        revisionPanels.delete(id);
+        collapsedRevisions.delete(id);
         records.get(id)?.row?.remove();
         records.delete(id);
         fitColumns();
@@ -923,12 +928,12 @@
         const viewportBottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
         for (const [type, group] of Object.entries(groups)) {
             const { top } = group.getBoundingClientRect();
-            const expanded = expandedIndex(visibleRows[type]);
-            const index = Math.max(0, indexAt(headerBottom - top, expanded));
+            const offsets = rowOffsets(visibleRows[type]);
+            const index = Math.max(0, indexAt(headerBottom - top, offsets));
             const row = visibleRows[type][index];
-            if (row && top + rowOffset(index, expanded) < viewportBottom) {
+            if (row && top + rowOffset(index, offsets) < viewportBottom) {
                 position.id = row.id;
-                position.offset = top + rowOffset(index, expanded) - headerBottom;
+                position.offset = top + rowOffset(index, offsets) - headerBottom;
                 break;
             }
         }
@@ -943,7 +948,7 @@
         if (rows?.length) {
             const next = rows.findIndex(row => compareRows(row, anchor) >= 0);
             const index = next < 0 ? rows.length - 1 : next;
-            const rowTop = groups[type].getBoundingClientRect().top + rowOffset(index, expandedIndex(rows));
+            const rowTop = groups[type].getBoundingClientRect().top + rowOffset(index, rowOffsets(rows));
             scroll.scrollTop += rowTop - headings.getBoundingClientRect().bottom - (Number(position.offset) || 0);
         } else {
             scroll.scrollTop = visibleRows.CONC.length || visibleRows.RDA.length ? Number(position.top) || 0 : 0;
@@ -983,23 +988,33 @@
         return row;
     }
 
-    function expandedIndex(rows) {
-        return !printing && expandedRevision ? rows.findIndex(record => record.id === expandedRevision.id) : -1;
-    }
-
-    function rowOffset(index, expanded) {
-        return index * rowHeight + (expanded >= 0 && index > expanded ? revisionRows().length * rowHeight : 0);
-    }
-
-    function indexAt(offset, expanded) {
-        if (expanded >= 0 && offset >= (expanded + 1) * rowHeight) {
-            return Math.max(expanded, Math.floor(offset / rowHeight) - revisionRows().length);
+    // Reserve space for all saved revisions, but fetch editable rows only near the viewport.
+    function rowOffsets(rows) {
+        const offsets = [0];
+        for (const record of rows) {
+            let count = 0;
+            if (!printing && record.values.type === 'CONC' && !collapsedRevisions.has(record.id)) {
+                const panel = revisionPanels.get(record.id);
+                count = panel && !panel.loading ? panel.rows.filter(row => !row.hidden).length
+                    : Math.max(panel ? 1 : 0, record.revisionCount || 0);
+            }
+            offsets.push(offsets[offsets.length - 1] + 1 + count);
         }
-        return Math.floor(offset / rowHeight);
+        return offsets;
     }
 
-    function revisionRows() {
-        return expandedRevision.rows.filter(row => !row.hidden);
+    function rowOffset(index, offsets) {
+        return offsets[index] * rowHeight;
+    }
+
+    function indexAt(offset, offsets) {
+        let low = 0, high = offsets.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (rowOffset(mid, offsets) <= offset) low = mid + 1;
+            else high = mid;
+        }
+        return low - 1;
     }
 
     function renderWindow(force) {
@@ -1008,12 +1023,12 @@
         const layouts = Object.entries(groups).map(([type, group]) => [type, group, group.getBoundingClientRect().top]);
         for (const [type, group, top] of layouts) {
             const rows = visibleRows[type];
-            const expanded = expandedIndex(rows);
-            const start = printing ? 0 : Math.min(rows.length, Math.max(0, indexAt(viewport.top - top, expanded) - overscan));
-            const end = printing ? rows.length : Math.max(start, Math.min(rows.length, indexAt(viewport.bottom - top, expanded) + overscan + 1));
+            const offsets = rowOffsets(rows);
+            const start = printing ? 0 : Math.max(0, indexAt(viewport.top - top, offsets) - overscan);
+            const end = printing ? rows.length : Math.max(start, Math.min(rows.length, indexAt(viewport.bottom - top, offsets) + overscan + 1));
             const indices = rows.slice(start, end).map((_, index) => start + index);
-            if (expanded >= 0 && !indices.includes(expanded)) indices.push(expanded);
-            for (const pinned of [selectedRow?.dataset.ecEntry, force]) {
+            const active = document.activeElement?.closest('.ec-revision-row')?.querySelector('[data-ec-revision-documents]');
+            for (const pinned of [selectedRow?.dataset.ecEntry, active?.dataset.ecEntryId, force]) {
                 if (!pinned) continue;
                 const index = rows.findIndex(record => record.id === pinned);
                 if (index >= 0 && !indices.includes(index)) indices.push(index);
@@ -1022,13 +1037,20 @@
             const nodes = [];
             let previous = -1;
             for (const index of indices) {
-                const gap = index - previous - 1;
+                const gap = offsets[index] - offsets[previous + 1];
                 if (gap > 0) nodes.push(spacer(gap));
-                nodes.push(createRow(rows[index]));
-                if (index === expanded) nodes.push(...revisionRows());
+                const record = rows[index];
+                nodes.push(createRow(record));
+                const count = offsets[index + 1] - offsets[index] - 1;
+                if (count) {
+                    if (!revisionPanels.has(record.id)) loadRevisions(record.id);
+                    const panel = revisionPanels.get(record.id);
+                    nodes.push(...panel.rows.filter(row => !row.hidden));
+                    if (panel.loading && count > 1) nodes.push(spacer(count - 1));
+                }
                 previous = index;
             }
-            const trailing = rows.length - previous - 1;
+            const trailing = offsets[rows.length] - offsets[previous + 1];
             if (trailing > 0) nodes.push(spacer(trailing));
 
             // Keep the focused cell attached when its row is still part of the window.

@@ -20,7 +20,7 @@
     </button>
 </div>
 <dialog class="ec-panel ec-card-library-dialog" data-ec-rename-dialog aria-labelledby="ec-rename-title">
-    <form method="dialog">
+    <form method="dialog" data-no-spinner>
         <h2 id="ec-rename-title">Rename PDF</h2>
         <label class="d-block">Name in EC
             <input type="text" name="title" class="form-control mt-1" required maxlength="255" pattern=".*\S.*" autofocus>

@@ -420,10 +420,7 @@ class MainController extends Controller
         $photoGroups = array_keys(config('workorder_media.groups', ['photos' => 'Photos']));
         $photoTotalCount = $current_workorder->media()->whereIn('collection_name', $photoGroups)
             ->where('mime_type', 'like', 'image/%')->count();
-        $documentCount = $current_workorder->media()->where('collection_name', 'pdfs')->count();
-        if (!$current_workorder->is_draft && $user->can('workorders.view', $current_workorder)) {
-            $documentCount += $current_workorder->scanDocuments()->count();
-        }
+        $documentCount = app(\App\Services\EcDocumentLibrary::class)->rows($current_workorder)->count();
 
         // Training
         $user_wo = $current_workorder->user_id;

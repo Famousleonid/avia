@@ -2011,7 +2011,7 @@ class TdrController extends Controller
         if (! $user->roleIs(['Shipping', 'Paint', 'Machining'])) $allowedTabs[] = 'tab-measurements';
         $initialTdrTab = $tdrUiSettings["activeTab:{$id}"] ?? 'tab-tdr';
         if (! in_array($initialTdrTab, $allowedTabs, true)) $initialTdrTab = 'tab-tdr';
-        $documentCount = $current_wo->media()->where('collection_name', 'pdfs')->count();
+        $documentCount = app(\App\Services\EcDocumentLibrary::class)->rows($current_wo)->count();
 
         // Broader inspection choices must not inflate the KIT/PRL counters above.
         $components = $tdrFragment ? collect() : $this->sortComponentsForIplSelection($this->filterComponentsForUnit(

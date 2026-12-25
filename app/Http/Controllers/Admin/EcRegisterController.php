@@ -458,6 +458,9 @@ class EcRegisterController extends Controller
         });
 
         $prompt = $entry->wasRecentlyCreated ? \App\Services\EcScrap::prompt($entry) : null;
+        if (!$inline && $request->expectsJson() && $request->boolean('card_continue')) {
+            return $this->savedCardResponse($request, $entry);
+        }
         return $inline ? $this->inlineResponse($entry, $form, $filters, $prompt)
             : redirect()->route('ec.register.edit', $entry)->with('ec_notice', 'EC record saved.');
     }
@@ -613,6 +616,9 @@ class EcRegisterController extends Controller
 
         $prompt = $entry->wasChanged(['status', 'approval_choice', 'approval_number'])
             ? \App\Services\EcScrap::prompt($entry) : null;
+        if (!$inline && $request->expectsJson() && $request->boolean('card_continue')) {
+            return $this->savedCardResponse($request, $entry);
+        }
         if (!$inline && ($request->boolean('card_window') || $prompt)) {
             return redirect()->route('ec.register.edit', ['entry' => $entry,
                 'card_window' => $request->boolean('card_window') ? 1 : null,
@@ -622,6 +628,15 @@ class EcRegisterController extends Controller
 
         return $request->boolean('inline') ? $this->inlineResponse($entry, $form, $filters, $prompt)
             : redirect($worksheetUrl ?? route('ec.register.edit', $entry))->with('ec_notice', 'EC record saved.');
+    }
+
+    private function savedCardResponse(Request $request, EcRegisterEntry $entry): JsonResponse
+    {
+        return response()->json(['saved' => true, 'url' => route('ec.register.edit', [
+            'entry' => $entry,
+            'card_window' => $request->boolean('card_window') ? 1 : null,
+            'worksheet_query' => $request->input('worksheet_query'),
+        ])]);
     }
 
     private function clearApprovalRejection(EcRegisterEntry $entry): void
@@ -747,7 +762,7 @@ class EcRegisterController extends Controller
         try {
             $media = DB::transaction(function () use ($request, $library, $entry, $data, &$media, &$approval, &$warning) {
                 $entry = EcRegisterEntry::query()->visible()->lockForUpdate()->findOrFail($entry);
-                $workorder = $entry->workorder;
+                $workorder = $entry->workorder()->lockForUpdate()->first();
                 if (!$workorder) {
                     throw ValidationException::withMessages(['pdf' => 'Link a Work Order before attaching a PDF.']);
                 }
@@ -769,9 +784,9 @@ class EcRegisterController extends Controller
                 }
 
                 $source = isset($data['library_pdf_id']) ? $library->file($workorder, $data['library_pdf_id']) : null;
-                $file = $source ? $source->getPath() : $data['pdf'];
+                $file = $source ?? $data['pdf'];
                 $originalName = $source ? $library->originalName($source) : $data['pdf']->getClientOriginalName();
-                $hash = $library->fingerprint($source ? $file : $file->getPathname());
+                $hash = $library->fingerprint($source ? $library->filePath($source) : $file->getPathname());
                 $duplicate = $library->duplicate($entry->documents(), $data['direction'], $hash);
                 if ($duplicate) {
                     $warning = $library->duplicateMessage($data['direction']);
@@ -806,12 +821,7 @@ class EcRegisterController extends Controller
                     'received' => 'EC '.preg_replace('/^EC\s+/i', '', $number),
                 };
                 $fileName = preg_replace('/[^A-Za-z0-9._ -]/', '-', Str::ascii($name));
-                $attachment = $workorder->addMedia($file);
-                if ($source) $attachment->preservingOriginal();
-                $media = $attachment
-                    ->usingName($name)
-                    ->usingFileName($fileName.'.pdf')
-                    ->withCustomProperties([
+                $media = $library->attach($workorder, $file, $name, $fileName.'.pdf', [
                         'source' => EcRegisterEntry::DOCUMENT_SOURCE,
                         'doc_kind' => EcRegisterEntry::DOCUMENT_CATEGORY,
                         'ec_register_entry_id' => $entry->id,
@@ -819,16 +829,13 @@ class EcRegisterController extends Controller
                         'document_name' => $name,
                         'original_name' => $originalName,
                         'sha256' => $hash,
-                    ] + ($source ? [
-                        'library_media_id' => $source->id,
-                        'ec_display_name' => $library->displayName($source),
-                    ] : []))->toMediaCollection('pdfs', 'private');
+                    ]);
                 $entry->recordEvent('PDF attached', ['name' => $name, 'media_id' => $media->id], $request->user());
 
                 return $media;
             });
         } catch (Throwable $error) {
-            if ($media instanceof Media) {
+            if ($media instanceof Media && !EcDocumentLibrary::isLink($media)) {
                 $disk = Storage::disk($media->disk);
                 $disk->delete($media->getPathRelativeToRoot());
             }
@@ -930,7 +937,7 @@ class EcRegisterController extends Controller
             $media = $record->documents()->whereIn('custom_properties->direction', array_keys(EcRegisterEntry::DOCUMENT_LABELS))
                 ->lockForUpdate()->findOrFail($document);
             \App\Services\EcOemCorrection::guardEvidence($record, $media->id);
-            $record->recordEvent('PDF deleted', [
+            $record->recordEvent(EcDocumentLibrary::isLink($media) ? 'PDF detached' : 'PDF deleted', [
                 'media_id' => $media->id,
                 'name' => $media->name,
                 'original_name' => $media->getCustomProperty('original_name'),

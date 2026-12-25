@@ -29,6 +29,7 @@ const PdfLibraryHandler = {
             const data = await response.json();
 
             this._allPdfs = Array.isArray(data.pdfs) ? data.pdfs : [];
+            this._showFilenameInTitle = data.show_filename_in_title === true;
             this._uploadCategories = data.upload_categories || [];
 
             const updateOptions = (id, categories, fallback, reset = false) => {
@@ -42,9 +43,12 @@ const PdfLibraryHandler = {
             if (typeof PdfUploadHandler !== 'undefined') PdfUploadHandler.updateCategoryUi();
             updateOptions('pdfCategoryFilter', [{ key: 'all', name: 'All documents' }, ...(data.document_categories ?? [])], 'all', resetFilter);
             const filter = document.getElementById('pdfCategoryFilter');
+            const search = document.getElementById('pdfLibrarySearch');
+            if (search && resetFilter) search.value = '';
             if (filter && !filter._bound) {
                 filter._bound = true;
                 filter.addEventListener('change', () => this.renderPdfList());
+                search?.addEventListener('input', () => this.renderPdfList());
             }
 
             if (typeof PdfBadgeHandler !== 'undefined') PdfBadgeHandler.setCount?.(this._allPdfs.length);
@@ -59,13 +63,15 @@ const PdfLibraryHandler = {
         const container = document.getElementById('pdfListContainer');
         if (!container) return;
         const cat = document.getElementById('pdfCategoryFilter')?.value || 'all';
-        const all = this._allPdfs || [];
+        const query = document.getElementById('pdfLibrarySearch')?.value.trim().toLowerCase();
+        const all = (this._allPdfs || []).filter(pdf => !query ||
+            [pdf.name, pdf.file_name, pdf.kind_label, pdf.working_folder, pdf.display_date].join(' ').toLowerCase().includes(query));
         const pdfs = cat === 'all'
             ? [...all].sort((first, second) => (second.created_at || '').localeCompare(first.created_at || '') || second.id - first.id)
             : all.filter(pdf => pdf.kind === cat);
 
         if (pdfs.length === 0) {
-            const message = cat === 'all' ? 'No documents yet.' : 'No documents in this category.';
+            const message = query ? 'No matching documents.' : cat === 'all' ? 'No documents yet.' : 'No documents in this category.';
             container.innerHTML = `<div class="text-muted text-center py-4">${message}</div>`;
             return;
         }
@@ -76,7 +82,8 @@ const PdfLibraryHandler = {
                 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
                 const uploadDate = escape(pdf.display_date || '');
                 const displayName = escape(pdf.name && pdf.name !== pdf.file_name ? pdf.name : pdf.file_name);
-                const displayTitle = escape(pdf.name && pdf.name !== pdf.file_name ? `${pdf.name} (${pdf.file_name})` : pdf.file_name);
+                const displayTitle = this._showFilenameInTitle && pdf.file_name && pdf.name && pdf.name !== pdf.file_name
+                    ? `${displayName} (${escape(pdf.file_name)})` : displayName;
                 const scanFilename = pdf.kind === 'scans' ? escape(pdf.file_name) : '';
 
                 html += `
@@ -84,7 +91,7 @@ const PdfLibraryHandler = {
                         <div class="pdf-list-icon" aria-hidden="true">${pdf.mime_type?.startsWith('video/') ? 'VID' : (pdf.mime_type?.startsWith('image/') ? 'IMG' : 'PDF')}</div>
                         <div class="min-w-0">
                             <div class="pdf-list-title" title="${displayTitle}">${displayName} <span class="badge ${pdf.is_generated ? 'bg-secondary' : (pdf.kind === 'ec_approved' ? 'bg-success' : 'bg-info')}" style="font-size:9px;vertical-align:middle">${escape(pdf.kind_label || 'General')}</span></div>
-                            <div class="pdf-list-meta">${scanFilename ? `<span class="text-break">${scanFilename}</span> · ` : ''}${fileSize} · ${uploadDate}</div>
+                            <div class="pdf-list-meta">${pdf.working_folder ? `<strong class="text-success">${escape(pdf.working_folder)}</strong> · ` : ''}${scanFilename ? `<span class="text-break">${scanFilename}</span> · ` : ''}${fileSize} · ${uploadDate}</div>
                         </div>
                         <div class="pdf-list-actions">
                             <button class="btn btn-sm btn-outline-info view-pdf-btn"
@@ -111,7 +118,8 @@ const PdfLibraryHandler = {
                                     title="Edit document"
                                     aria-label="Edit document">
                                 <i class="bi bi-pencil"></i>
-                            </button>
+                            </button>`}
+                            ${pdf.read_only || pdf.protected ? '' : `
                             <button class="btn btn-sm btn-outline-danger delete-pdf-btn"
                                     type="button"
                                     data-id="${pdf.id}"

@@ -259,6 +259,7 @@ class EcRegisterEntry extends Model
             'originalName' => $media->getCustomProperty('original_name'),
             'displayName' => $media->getCustomProperty('ec_display_name')
                 ?: $media->getCustomProperty('original_name') ?: $media->name,
+            'linked' => \App\Services\EcDocumentLibrary::isLink($media),
             'direction' => $media->getCustomProperty('direction'),
             'date' => format_project_date($media->created_at),
             'url' => route('workorders.pdf.show', ['workorderId' => $media->model_id, 'mediaId' => $media->id]),

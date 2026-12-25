@@ -1332,10 +1332,12 @@ class WorkorderController extends Controller
             $uploadCategories = \App\Models\DocumentCategory::libraryCategories(true);
             $uploadLabels = $uploadCategories->pluck('name', 'key')->all();
 
-            $pdfs = $workorder->getMedia('pdfs')
-                ->map(function ($media) use ($workorder, $genBySource, $uploadLabels) {
-                $documentName = $media->getCustomProperty('document_name') ?: ($media->name ?? null);
+            $rows = app(\App\Services\EcDocumentLibrary::class)->rows($workorder);
+            $pdfs = $rows->where('media.collection_name', 'pdfs')
+                ->map(function ($row) use ($workorder, $genBySource, $uploadLabels) {
+                $media = $row['media'];
                 $source = $media->getCustomProperty('source');
+                $ec = $source === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE;
 
                 if (isset($genBySource[$source])) {
                     $kind = $media->getCustomProperty('doc_kind') ?: $genBySource[$source]['kind'];
@@ -1349,15 +1351,17 @@ class WorkorderController extends Controller
 
                 return [
                     'id' => $media->id,
-                    'name' => $documentName ?: $media->file_name,
-                    'file_name' => $media->file_name,
+                    'name' => \App\Services\EcDocumentLibrary::woName($media),
+                    'file_name' => \App\Services\EcDocumentLibrary::woFilename($media),
                     'size' => $media->size,
                     'mime_type' => $media->mime_type,
                     'created_at' => $media->created_at->format('Y-m-d H:i:s'),
                     'display_date' => format_project_date($media->created_at),
                     'kind' => $kind,
                     'kind_label' => $label,
-                    'read_only' => $source === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE,
+                    'working_folder' => $row['received'] ? 'Received Response' : ($ec ? 'Preparation' : null),
+                    'read_only' => $ec,
+                    'protected' => $row['attachments']->isNotEmpty(),
                     // generated documents (EC drawings / F&C / Machining) — hidden unless "Show generated"
                     'is_generated' => $generated,
                     'gen_type' => $generated ? $genBySource[$source]['label'] : null,
@@ -1380,7 +1384,8 @@ class WorkorderController extends Controller
 
             if (auth()->user()->can('workorders.view', $workorder)) {
                 $documentCategories->prepend(['key' => 'scans', 'name' => 'Scans']);
-                $scans = $workorder->scanDocuments()->latest()->orderByDesc('id')->get()->map(function ($media) use ($workorder) {
+                $scans = $rows->where('media.collection_name', 'quality')->sortKeysDesc()->map(function ($row) use ($workorder) {
+                    $media = $row['media'];
                     $routeParameters = ['workorder' => $workorder, 'mediaId' => $media->id];
 
                     return [
@@ -1393,19 +1398,21 @@ class WorkorderController extends Controller
                         'display_date' => format_project_date($media->created_at),
                         'kind' => 'scans',
                         'kind_label' => 'Scans',
+                        'working_folder' => $row['received'] ? 'Received Response' : null,
                         'read_only' => true,
                         'is_generated' => false,
                         'url' => route('workorders.scans.show', $routeParameters),
                         'download_url' => route('workorders.scans.show', $routeParameters + ['download' => 1]),
                     ];
                 });
-                $pdfs = array_merge($scans->all(), $pdfs);
+                $pdfs = array_merge($scans->values()->all(), $pdfs);
             }
 
             return response()->json([
                 'success' => true,
                 'pdfs' => $pdfs,
                 'count' => count($pdfs),
+                'show_filename_in_title' => auth()->user()->can('ec.access') && !auth()->user()->roleIs('Technician'),
                 'upload_categories' => $uploadCategories->filter(fn ($category) => ! $category->trashed())->values()->map->only(['key', 'name']),
                 'document_categories' => $documentCategories,
             ]);

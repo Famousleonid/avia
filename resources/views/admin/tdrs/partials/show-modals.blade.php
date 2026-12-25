@@ -319,6 +319,8 @@
                             <option value="{{ $category->key }}">{{ $category->name }}{{ $category->trashed() ? ' (removed)' : '' }}</option>
                         @endforeach
                     </select>
+                    <input type="search" id="pdfLibrarySearch" class="form-control form-control-sm flex-fill w-auto"
+                           placeholder="Search documents" aria-label="Search Work Order documents">
                 </div>
                 @if(auth()->user()?->isSystemAdmin())
                     <button type="button" id="manageDocumentCategories" data-url="{{ route('document_categories.index', ['embedded' => 1]) }}" class="btn btn-link p-0 small d-inline-block mb-2">Manage document categories</button>

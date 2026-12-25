@@ -24,6 +24,24 @@ class EcRegisterTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    public function test_original_card_can_save_before_navigation_and_rejects_invalid_or_stale_edits(): void
+    {
+        $this->actingAs($this->createUserWithRole('Manager', ['ec_access' => true]));
+        $entry = EcRegisterEntry::create(['workorder_id' => $this->createWorkorder()->id,
+            'description' => 'Cylinder', 'type' => 'CONC', 'status' => 'draft'])->fresh();
+        $card = route('ec.register.edit', ['entry' => $entry, 'card_window' => 1]);
+        $this->get($card)->assertOk()->assertSee('data-ec-unsaved', false)->assertSee('data-ec-card-context', false);
+        $update = route('ec.register.update', $entry);
+        $input = ['card_continue' => 1, 'card_window' => 1, 'version' => $entry->version,
+            'description' => 'Cylinder', 'type' => 'CONC', 'status' => 'draft', 'notes' => 'Checked'];
+        $this->patchJson($update, $input + ['ec_fee' => '-1'])->assertJsonValidationErrors('ec_fee');
+        $this->patchJson($update, $input + ['ec_fee' => '125.42'])
+            ->assertOk()->assertJson(['saved' => true, 'url' => $card]);
+        $this->patchJson($update, $input + ['ec_fee' => '800'])->assertJsonValidationErrors('version');
+        $this->assertSame('125.42', $entry->fresh()->ec_fee);
+        $this->assertSame('Checked', $entry->fresh()->notes);
+    }
+
     public function test_ec_fees_are_separate_and_total_only_active_correspondence(): void
     {
         $this->actingAs($this->createUserWithRole('Admin', ['ec_access' => true]));
@@ -92,7 +110,10 @@ class EcRegisterTest extends TestCase
             ->assertDontSee('name="card_window"', false);
         $window = route('ec.register.edit', ['entry' => $entry, 'card_window' => 1]);
         $this->get($window)->assertOk()->assertSee('name="card_window" value="1"', false)
+            ->assertDontSee('data-ec-revision-delete=', false)
             ->assertSee('revision=new&amp;card_window=1', false)->assertDontSee('id="sidebarColumn"', false);
+        $this->get($window.'&revision=new')->assertOk()->assertDontSee('data-ec-revision-delete=', false)
+            ->assertSee('Not saved')->assertSee('Save this revision first')->assertSee('data-ec-draft-library', false);
         $this->patch(route('ec.register.update', $entry), ['card_window' => 1, 'version' => $entry->version,
             'description' => $entry->description, 'type' => 'CONC', 'status' => 'draft',
             'sent_on' => '2026-12-02', 'issue_date' => '2026-12-04', 'received_on' => '2026-12-06'])
@@ -117,7 +138,14 @@ class EcRegisterTest extends TestCase
         $revisionRoute = route('ec.register.revisions.update', [$entry, $revision]);
         $revisionCard = route('ec.register.edit', ['entry' => $entry, 'revision' => $revision->id]);
         $this->get($revisionCard)->assertOk()->assertSee('OEM-R1')
+            ->assertSee('data-ec-revision-delete="'.route('ec.register.revisions.destroy', [$entry, $revision]).'"', false)
+            ->assertSee('aria-label="Delete Rev. 1"', false)->assertSee('data-ec-original', false)
+            ->assertDontSeeText('Delete Rev. 1')->assertDontSee('data-ec-draft-library', false)
             ->assertSee('2026-12-10')->assertSee('2026-12-12')->assertDontSee('original-drawing.pdf');
+        $this->get($revisionCard.'&card_window=1')->assertOk()->assertSee('Delete Rev. 1')
+            ->assertSee('method="dialog" data-no-spinner', false);
+        $this->get(route('ec.register.revisions.index', $entry))->assertOk()
+            ->assertSee('data-ec-revision-form data-no-spinner', false);
         $this->patchJson($revisionRoute, ['card_attachment' => true, 'version' => 1,
             'direction' => 'preparation', 'library_pdf_id' => $foreign->id])->assertUnprocessable();
         $this->patchJson($revisionRoute, ['card_attachment' => true, 'version' => 1,
@@ -150,17 +178,19 @@ class EcRegisterTest extends TestCase
         $this->deleteJson($delete($copyId), ['version' => 3])->assertNotFound();
         $this->deleteJson($delete($secondCopy->id), ['version' => 3])->assertNotFound();
         $this->deleteJson($delete($sentCopy->id), ['version' => 2])->assertConflict();
-        Storage::disk('private')->assertExists($sentCopy->getPathRelativeToRoot());
+        Storage::disk('private')->assertMissing($sentCopy->getPathRelativeToRoot());
+        $this->assertSame($drawing->getPath(), app(\App\Services\EcDocumentLibrary::class)->filePath($sentCopy));
         $this->deleteJson($delete($sentCopy->id), ['version' => 3])->assertOk()->assertJsonPath('version', 4);
         $this->assertDatabaseMissing('media', ['id' => $sentCopy->id]);
         Storage::disk('private')->assertMissing($sentCopy->getPathRelativeToRoot());
         Storage::disk('private')->assertExists($drawing->getPathRelativeToRoot());
-        Storage::disk('private')->assertExists($secondCopy->getPathRelativeToRoot());
+        Storage::disk('private')->assertMissing($secondCopy->getPathRelativeToRoot());
+        $this->assertSame($drawing->getPath(), app(\App\Services\EcDocumentLibrary::class)->filePath($secondCopy));
         $this->assertSame($copyId, $entry->documents()->sole()->id);
         $this->assertSame('2026-12-12', $revision->fresh()->received_on->toDateString());
         $this->assertSame('OEM-R1', $revision->fresh()->approval_number);
         $this->assertSame(1, $second->fresh()->version);
-        $this->assertSame($sentCopy->id, $entry->events()->where('action', 'Revision PDF deleted')->sole()->details['media_id']);
+        $this->assertSame($sentCopy->id, $entry->events()->where('action', 'Revision PDF detached')->sole()->details['media_id']);
         $this->get($revisionCard)->assertOk()->assertSee('oem-scan.pdf')
             ->assertDontSee('data-media-id="'.$sentCopy->id.'"', false);
 
@@ -168,6 +198,17 @@ class EcRegisterTest extends TestCase
         $this->actingAs($this->createUserWithRole('Manager', ['ec_access' => true]));
         $this->get($revisionCard.'&card_window=1')->assertOk()->assertSee('OEM-R1')->assertSee('oem-scan.pdf')
             ->assertDontSee('Revision created')->assertDontSee('aria-label="EC activity"', false);
+
+        $draft = ['card' => 1, 'card_continue' => 1, 'card_window' => 1, 'creation_token' => (string) Str::uuid(), 'notes' => 'Draft'];
+        $store = route('ec.register.revisions.store', $entry);
+        $this->postJson($store, $draft + ['sent_on' => '2026-12-10', 'received_on' => '2026-12-01'])->assertUnprocessable();
+        $this->assertSame(2, $entry->revisions()->count());
+        $result = $this->postJson($store, $draft)->assertOk()->assertJsonPath('saved', true);
+        $third = $entry->revisions()->where('number', 3)->sole();
+        $result->assertJsonPath('url', route('ec.register.edit', ['entry' => $entry, 'revision' => $third, 'card_window' => 1]));
+        $this->assertNull($third->sent_on);
+        $this->postJson($store, $draft)->assertOk()->assertJsonPath('url', $result->json('url'));
+        $this->assertSame(3, $entry->revisions()->count());
     }
 
     public function test_form_120_revisions_stay_with_their_concession_and_appear_in_ro_envelope_only(): void
@@ -249,10 +290,13 @@ class EcRegisterTest extends TestCase
         $this->assertCount(2, $targetFiles);
         $this->assertCount(2, $retainedFiles);
         $library = collect($this->getJson(route('workorders.pdfs', $order))->assertOk()->json('pdfs'))->keyBy('id');
+        // Only the reply belongs in the WO library. Outgoing packages remain in Form 120.
+        $this->assertCount(1, $library);
+        $this->assertSame('Received Response', $library->sole()['working_folder']);
+        $this->assertTrue($library->sole()['read_only']);
         foreach ($documents as $media) {
-            Storage::disk('private')->assertExists($media->getPathRelativeToRoot());
-            $this->assertSame('EC', $library[$media->id]['kind_label']);
-            $this->assertTrue($library[$media->id]['read_only']);
+            $this->assertFileExists(app(\App\Services\EcDocumentLibrary::class)->filePath($media));
+            $this->assertSame($media->getCustomProperty('direction') === 'received', $library->has($media->id));
         }
 
         $destroy = route('ec.register.revisions.destroy', [$first, $revision]);
@@ -272,11 +316,10 @@ class EcRegisterTest extends TestCase
             $this->get(route('workorders.pdf.show', ['workorderId' => $order->id, 'mediaId' => $media->id]))->assertNotFound();
         }
         foreach ($retainedFiles as $media) {
-            Storage::disk('private')->assertExists($media->getPathRelativeToRoot());
+            $this->assertFileExists(app(\App\Services\EcDocumentLibrary::class)->filePath($media));
             $this->assertDatabaseHas('media', ['id' => $media->id]);
         }
-        $this->assertEqualsCanonicalizing($retainedFiles->modelKeys(),
-            array_column($this->getJson(route('workorders.pdfs', $order))->assertOk()->json('pdfs'), 'id'));
+        $this->getJson(route('workorders.pdfs', $order))->assertOk()->assertJsonCount(0, 'pdfs');
 
         $this->assertSame($routeBefore, $tdr->tdrProcesses()->get()->map->getAttributes()->all());
         $this->assertSame($originalBefore, $first->fresh()->getAttributes());
@@ -1072,10 +1115,9 @@ class EcRegisterTest extends TestCase
         $this->assertSame(['Created', 'PDF attached', 'Updated', 'Updated', 'PDF attached'], $entry->events()->oldest('id')->pluck('action')->all());
         $this->assertSame([$user->id], $entry->events()->distinct()->pluck('user_id')->all());
         $this->getJson(route('workorders.pdfs', $workorder->id))->assertOk()
-            ->assertJsonPath('pdfs.0.kind_label', 'EC')->assertJsonPath('pdfs.0.name', 'Send')
-            ->assertJsonPath('pdfs.0.read_only', true)->assertJsonPath('pdfs.0.url', $upload->json('url'))
-            ->assertJsonPath('pdfs.1.kind_label', 'EC')->assertJsonPath('pdfs.1.name', 'EC 123-EC')
-            ->assertJsonPath('pdfs.1.url', $received->json('url'));
+            ->assertJsonCount(1, 'pdfs')->assertJsonPath('pdfs.0.kind_label', 'EC')->assertJsonPath('pdfs.0.name', 'answer.pdf')
+            ->assertJsonPath('pdfs.0.read_only', true)->assertJsonPath('pdfs.0.working_folder', 'Received Response')
+            ->assertJsonPath('pdfs.0.url', $received->json('url'));
         $otherEntry = EcRegisterEntry::query()->create(['workorder_id' => $workorder->id, 'description' => 'Separate EC row']);
         $this->get(route('ec.register.index'))->assertOk()->assertViewHas('worksheetRows', function ($rows) use ($entry, $otherEntry, $upload, $received): bool {
             $documents = $rows->firstWhere('id', (string) $entry->id)['documents'];
@@ -1107,7 +1149,7 @@ class EcRegisterTest extends TestCase
         $this->assertSame($user->id, $entry->events()->where('action', 'Deleted')->sole()->user_id);
         $this->getJson(route('ec.register.index', ['q' => 'A110']))->assertOk()->assertJsonPath('total', 0);
         $this->get(route('ec.register.edit', $entry))->assertNotFound();
-        $this->getJson(route('workorders.pdfs', $workorder->id))->assertOk()->assertJsonCount(2, 'pdfs');
+        $this->getJson(route('workorders.pdfs', $workorder->id))->assertOk()->assertJsonCount(1, 'pdfs');
         $this->get($received->json('url'))->assertOk();
     }
 
@@ -1317,8 +1359,7 @@ class EcRegisterTest extends TestCase
         $this->deleteJson($url)->assertNotFound();
         Storage::disk('private')->assertMissing($path);
         $this->get($received->json('url'))->assertNotFound();
-        $this->getJson(route('workorders.pdfs', $workorder))->assertOk()->assertJsonCount(1, 'pdfs')
-            ->assertJsonPath('pdfs.0.id', $sent);
+        $this->getJson(route('workorders.pdfs', $workorder))->assertOk()->assertJsonCount(0, 'pdfs');
         $this->assertSame([$sent], $entry->documents()->pluck('id')->all());
         $this->assertSame('2026-12-06', $entry->fresh()->sent_on->toDateString());
         $this->assertSame('GRE 125', $entry->fresh()->approval_number);

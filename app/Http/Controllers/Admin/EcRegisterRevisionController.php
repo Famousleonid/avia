@@ -67,7 +67,7 @@ class EcRegisterRevisionController extends Controller
         try {
             $saved = DB::transaction(function () use ($request, $library, $entry, $revision, $data, $choice, $clearingChoice, &$uploaded, &$warnings): EcRegisterRevision {
                 $entry = EcRegisterEntry::query()->visible()->where('type', 'CONC')->lockForUpdate()->findOrFail($entry);
-                $workorder = $entry->workorder;
+                $workorder = $entry->workorder()->lockForUpdate()->first();
                 abort_unless($workorder && ($revision !== null || $entry->canAddRevision()), 422,
                     'Link this concession to the exact EC process before adding a revision.');
                 abort_if(isset($data['workorder_id']) && (int) $data['workorder_id'] !== $workorder->id, 409,
@@ -121,23 +121,17 @@ class EcRegisterRevisionController extends Controller
                     }
                     foreach ($files as $file) {
                         $source = $file instanceof Media ? $file : null;
-                        $path = $source ? $source->getPath() : $file->getPathname();
+                        $path = $source ? $library->filePath($source) : $file->getPathname();
                         $hash = $library->fingerprint($path);
                         if ($library->duplicate($documents, $direction, $hash)) {
                             $warnings[$direction] = $library->duplicateMessage($direction);
                             continue;
                         }
 
-                        $attachment = $workorder->addMedia($source ? $path : $file);
-                        if ($source) $attachment->preservingOriginal();
-                        $uploaded[] = $attachment->usingName($name)->usingFileName($name.'.pdf')
-                            ->withCustomProperties($properties + [
+                        $uploaded[] = $library->attach($workorder, $file, $name, $name.'.pdf', $properties + [
                                 'sha256' => $hash,
                                 'original_name' => $source ? $library->originalName($source) : $file->getClientOriginalName(),
-                            ] + ($source ? [
-                                'ec_display_name' => $library->displayName($source),
-                                'library_media_id' => $source->id,
-                            ] : []))->toMediaCollection('pdfs', 'private');
+                            ]);
                     }
                 }
                 if ($revision !== null) {
@@ -156,6 +150,7 @@ class EcRegisterRevisionController extends Controller
             });
         } catch (Throwable $error) {
             foreach ($uploaded as $media) {
+                if (EcDocumentLibrary::isLink($media)) continue;
                 Storage::disk($media->disk)->delete($media->getPathRelativeToRoot());
             }
             throw $error;
@@ -171,11 +166,16 @@ class EcRegisterRevisionController extends Controller
         $prompt = !$saved->trashed() && ($saved->wasRecentlyCreated || $saved->wasChanged(['approval_number', 'approval_choice']))
             ? \App\Services\EcScrap::prompt(EcRegisterEntry::findOrFail($entry), $saved->fresh()) : null;
         if ($request->boolean('card')) {
-            return redirect()->route('ec.register.edit', [
+            $target = [
                 'entry' => $entry, 'revision' => $saved->trashed() ? null : $saved->id,
                 'card_window' => $request->boolean('card_window') ? 1 : null,
                 'worksheet_query' => $request->input('worksheet_query'),
-            ])->with('ec_notice', $warning ?: 'Revision saved.');
+            ];
+            if ($request->expectsJson() && $request->boolean('card_continue')) {
+                return response()->json(['saved' => true, 'url' => route('ec.register.edit', $target)]);
+            }
+
+            return redirect()->route('ec.register.edit', $target)->with('ec_notice', $warning ?: 'Revision saved.');
         }
 
         $response = $this->index($entry);
@@ -208,8 +208,14 @@ class EcRegisterRevisionController extends Controller
             abort_if($record->version !== (int) $confirmed['version'] || $documents->count() > (int) $confirmed['pdf_count'],
                 409, 'The revision or its PDFs changed. Reopen the revision before deleting it.');
 
+            // Check external references before removing any physical file. Remove local links first.
+            $sources = $documents->reject(EcDocumentLibrary::isLink(...));
+            foreach ($sources as $source) {
+                abort_if($entry->workorder->media()->where('custom_properties->ec_file_id', $source->id)
+                    ->whereNotIn('id', $documents->modelKeys())->exists(), 409, 'This PDF is still in use. Detach its links first.');
+            }
             $removed = [];
-            foreach ($documents as $document) {
+            foreach ($documents->sortBy(fn ($item) => !EcDocumentLibrary::isLink($item)) as $document) {
                 if (!$this->removeDocument($document)) {
                     // Commit any completed removals so a retry can process the remaining PDFs.
                     $entry->recordEvent('Revision PDF removal incomplete', [
@@ -256,7 +262,7 @@ class EcRegisterRevisionController extends Controller
             abort_unless($this->removeDocument($media), 503, 'The PDF could not be removed. Try again.');
 
             $record->increment('version');
-            $entry->recordEvent('Revision PDF deleted', [
+            $entry->recordEvent(EcDocumentLibrary::isLink($media) ? 'Revision PDF detached' : 'Revision PDF deleted', [
                 'revision_id' => $record->id,
                 'number' => $record->number,
                 'media_id' => $media->id,
@@ -288,6 +294,8 @@ class EcRegisterRevisionController extends Controller
 
     private function removeDocument(Media $media): bool
     {
+        if (EcDocumentLibrary::isLink($media)) return $media->delete() === true;
+        abort_if(EcDocumentLibrary::inUse($media), 409, 'This PDF is still in use. Detach its links first.');
         try {
             $disk = Storage::disk($media->disk);
             $path = $media->getPathRelativeToRoot();

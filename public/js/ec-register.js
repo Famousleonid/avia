@@ -1,4 +1,29 @@
 (() => {
+    // Both Form 120 and the open card must confirm the exact revision and its current attachments.
+    window.ecDeleteRevision = async function (button, version, pdfCount, csrfToken, dirty = false) {
+        const { ecRevisionLabel: label, ecRevisionDelete: url } = button.dataset;
+        if (typeof window.confirmDialog !== 'function') throw new Error('The confirmation dialog is unavailable.');
+        const files = pdfCount ? ` This will remove ${pdfCount} PDF attachment${pdfCount === 1 ? '' : 's'}. Linked WO originals will be kept.` : ' This revision has no PDFs.';
+        if (!await window.confirmDialog({
+            title: 'Delete incorrect revision?',
+            message: `Delete ${label}?${files}${dirty ? ' Unsaved changes will be lost.' : ''} This cannot be undone.`,
+            highlightText: label,
+            okText: 'Delete revision',
+            danger: true,
+        })) return null;
+
+        const response = await fetch(url, {
+            method: 'DELETE',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+            body: JSON.stringify({ version, pdf_count: pdfCount }),
+        });
+        if (response.redirected || !response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(result.message || 'The revision could not be deleted. Refresh the card and try again.');
+        }
+        return response;
+    };
+
     async function attachPdf(url, token, file, direction, workorderId, approval, libraryId) {
         const data = new FormData();
         data.append('_token', token);
@@ -317,6 +342,12 @@
         let confirming = false;
         let discardConfirmed = false;
 
+        frame.addEventListener('load', () => {
+            if (!openCard) return;
+            const card = frame.contentDocument?.querySelector('[data-ec-editor]');
+            if (card) title.textContent = [openCard.title, card.dataset.ecRevisionTitle].filter(Boolean).join(' · ');
+        });
+
         dialog.addEventListener('hide.bs.modal', async event => {
             if (!openCard || discardConfirmed) return;
             let state;
@@ -328,19 +359,16 @@
             if (!state?.busy && !state?.dirty && !confirming) return;
             event.preventDefault();
             if (state?.busy || confirming) return;
-            if (typeof window.confirmDialog !== 'function') {
+            if (!state?.confirmLeave) {
                 window.showNotification?.('Unable to confirm closing. Save the record before leaving.', 'error');
                 return;
             }
 
             confirming = true;
             try {
-                if (await window.confirmDialog({
-                    title: 'Close EC record?',
-                    message: 'Your unsaved changes will be discarded.',
-                    okText: 'Discard changes',
-                    cancelText: 'Keep editing',
-                })) {
+                const leave = await state.confirmLeave();
+                if (leave) {
+                    if (leave === 'saved') refreshCardRow();
                     discardConfirmed = true;
                     modal.hide();
                 }
@@ -349,20 +377,22 @@
             }
         });
 
+        function refreshCardRow() {
+            const current = openCard;
+            current.refresh = current.refresh.then(async () => {
+                try {
+                    await register.ecWorksheet.refreshEntry(current.id);
+                    status.textContent = 'EC record updated.';
+                } catch {
+                    status.textContent = 'The record was saved. Reload the worksheet to see the latest row.';
+                }
+            });
+        }
+
         window.addEventListener('message', event => {
             if (!openCard || event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
             if (event.data === 'ec-card-close') modal.hide();
-            if (event.data === 'ec-card-updated') {
-                const current = openCard;
-                current.refresh = current.refresh.then(async () => {
-                    try {
-                        await register.ecWorksheet.refreshEntry(current.id);
-                        status.textContent = 'EC record updated.';
-                    } catch {
-                        status.textContent = 'The record was saved. Reload the worksheet to see the latest row.';
-                    }
-                });
-            }
+            if (event.data === 'ec-card-updated') refreshCardRow();
         });
 
         dialog.addEventListener('hidden.bs.modal', async () => {
@@ -382,10 +412,10 @@
             if (!wideScreen.matches) return false;
             const workorder = row.querySelector('[data-ec-field="workorder_number"]').dataset.ecValue;
             const sec = row.querySelector('[data-ec-field="form_line"]').dataset.ecValue;
-            title.textContent = [workorder ? `WO ${workorder.replace(/^WO?\s*/i, '')}` : '', sec ? `Sec ${sec}` : '',
-                revision ? `Rev. ${revision.dataset.ecRevisionNumber}` : '']
+            const baseTitle = [workorder ? `WO ${workorder.replace(/^WO?\s*/i, '')}` : '', sec ? `Sec ${sec}` : '']
                 .filter(Boolean).join(' · ') || 'EC record';
-            openCard = { id: row.dataset.ecEntry, field, revisionId: revision?.dataset.ecRevisionId, refresh: Promise.resolve() };
+            title.textContent = revision ? baseTitle + ' · Rev. ' + revision.dataset.ecRevisionNumber : baseTitle;
+            openCard = { id: row.dataset.ecEntry, title: baseTitle, field, revisionId: revision?.dataset.ecRevisionId, refresh: Promise.resolve() };
             url.searchParams.set('card_window', '1');
             frame.src = url.href;
             modal.show();
@@ -621,7 +651,19 @@
         previewFee();
     }
     const embedded = editor.hasAttribute('data-ec-card-window') && window.parent !== window;
-    let edited = Boolean(embedded && editor.querySelector('[data-ec-card-invalid]'));
+    const revisionContext = editor.dataset.ecRevisionContext;
+    const newRevision = editor.hasAttribute('data-ec-new-revision');
+    const unsaved = editor.querySelector('[data-ec-unsaved]');
+    const saveButtons = editor.querySelectorAll('button[form="ec-editor-form"]');
+    const needsSave = newRevision || editor.hasAttribute('data-ec-new-record') || Boolean(editor.querySelector('[data-ec-card-invalid]'));
+    // PDF actions can advance the version independently of unsaved form fields.
+    const formValues = () => {
+        const data = new FormData(form);
+        data.delete('version');
+        return JSON.stringify(Array.from(data));
+    };
+    const initialValues = formValues();
+    let edited = needsSave;
     let pending = false;
     let submitting = false;
     editor.addEventListener('click', event => {
@@ -739,6 +781,93 @@
     function notifyUpdated() {
         if (embedded) window.parent.postMessage('ec-card-updated', window.location.origin);
     }
+
+    // Save before leaving only on explicit confirmation. A validation error keeps the current form intact.
+    async function confirmCardChanges(action = 'leave') {
+        if (pending || submitting) return false;
+        const error = editor.querySelector('[data-ec-navigation-error]');
+        const leave = action === 'leave' || action === 'close';
+        const context = editor.dataset.ecCardContext || revisionContext || 'Original';
+        if (typeof window.confirmDialog !== 'function') {
+            error.hidden = false;
+            return false;
+        }
+        pending = true;
+        const focus = document.activeElement;
+        try {
+            const choice = await window.confirmDialog({
+                title: revisionContext ? 'Save EC revision?' : 'Save EC record?',
+                message: context + (leave
+                    ? (newRevision ? ' has not been created yet.' : ' has unsaved changes.')
+                    : ' must be saved before attaching PDFs.'),
+                highlightText: context,
+                okText: revisionContext ? 'Save revision' : 'Save record',
+                cancelText: 'Keep editing',
+                discardText: leave ? 'Discard changes' : '',
+            });
+            if (choice === 'discard' && leave) {
+                edited = false;
+                return true;
+            }
+            if (choice !== true) {
+                focus?.focus({ preventScroll: true });
+                return false;
+            }
+            if (!form.reportValidity()) return false;
+            error.hidden = true;
+            const data = new FormData(form);
+            data.set('card_continue', '1');
+            setSaving(true);
+            editor.inert = true;
+            const response = await fetch(form.action, {
+                method: 'POST', body: data, headers: { Accept: 'application/json' },
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.saved || !result.url) {
+                throw new Error(Object.values(result.errors || {}).flat().join(' ') || result.message || 'Unable to save the EC record.');
+            }
+            edited = false;
+            // The host can remove the frame before a queued postMessage is delivered.
+            if (action === 'close') return 'saved';
+            notifyUpdated();
+            if (leave) return true;
+            submitting = true;
+            window.location.replace(result.url + (action === 'library' ? '#wo-documents' : '#ec-documents'));
+        } catch (failure) {
+            error.textContent = failure.message;
+            error.hidden = false;
+            error.scrollIntoView({ block: 'nearest' });
+        } finally {
+            editor.inert = false;
+            if (!submitting) setSaving(false);
+            pending = false;
+        }
+        return false;
+    }
+    editor.querySelector('[data-ec-draft-library]')?.addEventListener('click', () => confirmCardChanges('library'));
+    const deleteRevision = form.querySelector('[data-ec-revision-delete]');
+    deleteRevision?.addEventListener('click', async () => {
+        if (pending || submitting) return;
+        const error = form.querySelector('[data-ec-revision-error]');
+        error.hidden = true;
+        pending = deleteRevision.disabled = true;
+        try {
+            const count = editor.querySelectorAll('[data-ec-doc-group] [data-media-id]').length;
+            const result = await window.ecDeleteRevision(deleteRevision, form.elements.version.value, count,
+                form.elements._token.value, edited);
+            if (!result) return;
+            edited = false;
+            submitting = true;
+            notifyUpdated();
+            window.location.replace(editor.querySelector('[data-ec-original]').href);
+        } catch (failure) {
+            submitting = false;
+            error.textContent = failure.message;
+            error.hidden = false;
+        } finally {
+            pending = deleteRevision.disabled = false;
+        }
+    });
     if (embedded) {
         const activeRevision = editor.querySelector('.ec-card-revisions [aria-current="page"]');
         if (activeRevision) {
@@ -749,6 +878,7 @@
         window.ecCardState = {
             get dirty() { return edited; },
             get busy() { return pending || submitting || Boolean(document.querySelector('.modal.show')); },
+            confirmLeave: () => confirmCardChanges('close'),
             closePreview() {
                 const preview = editor.querySelector('dialog[open]');
                 if (preview?.querySelector('[data-cancel]:disabled')) return true;
@@ -764,13 +894,44 @@
         });
     }
 
-    editor.addEventListener('input', event => { if (event.target.form === form) edited = true; });
+    function updateEdited() {
+        edited = needsSave || formValues() !== initialValues || Array.from(form.elements).some(field => field.validity?.badInput);
+        setSaving(submitting);
+        const saved = editor.querySelector('[data-ec-card-saved]');
+        if (saved && edited) saved.hidden = true;
+    }
+    function markEdited(event) {
+        if (event.target.form === form) updateEdited();
+    }
+    editor.addEventListener('input', markEdited);
+    editor.addEventListener('change', markEdited);
+    function setSaving(busy) {
+        if (unsaved) unsaved.hidden = busy || !edited;
+        for (const button of saveButtons) {
+            button.dataset.idleLabel ??= button.textContent;
+            button.disabled = busy || !edited;
+            button.textContent = busy ? 'Saving…' : button.dataset.idleLabel;
+        }
+    }
+    setSaving(false);
     form.addEventListener('submit', event => {
-        if (pending || submitting) event.preventDefault();
-        else if (embedded) submitting = true;
-        else edited = false;
+        if (!edited || pending || submitting || event.defaultPrevented) {
+            event.preventDefault();
+            return;
+        }
+        submitting = true;
+        setSaving(true);
     });
-    window.addEventListener('pageshow', event => { if (event.persisted) submitting = false; });
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        submitting = false;
+        updateEdited();
+    });
+    window.addEventListener('beforeunload', event => {
+        if (!edited || submitting) return;
+        event.preventDefault();
+        event.returnValue = true;
+    });
 
     const approval = form.querySelector('[data-ec-card-approval]');
     if (approval) {
@@ -804,7 +965,7 @@
             if (clearChoice) clearChoice.disabled = !clearingChoice;
             if (status) status.value = action && action !== 'text' ? action : statusBeforeChoice;
             showChoice(clearingRejection || clearingChoice ? '' : choice, tone);
-            edited = true;
+            updateEdited();
             picker.open = false;
             trigger.focus();
         }
@@ -894,11 +1055,7 @@
             window.showNotification?.(warning.textContent.trim(), 'error');
             return;
         }
-        const leave = await window.confirmDialog({
-            title: 'Leave EC record?',
-            message: 'Your unsaved changes will be discarded.',
-            okText: 'Leave record',
-        });
+        const leave = await confirmCardChanges();
         if (leave) window.location.assign(link.href);
     }, true);
 
@@ -972,7 +1129,8 @@
             const bounds = link.getBoundingClientRect();
             const x = event.type === 'contextmenu' ? event.clientX : bounds.left;
             const y = event.type === 'contextmenu' ? event.clientY : bounds.bottom;
-            window.EcPdfActions.show(documentMenu, link.closest('[data-ec-doc-group]').dataset.ecDocGroup, x, y);
+            window.EcPdfActions.show(documentMenu, link.closest('[data-ec-doc-group]').dataset.ecDocGroup, x, y,
+                link.closest('[data-media-id]').dataset.linked === '1');
         }
 
         editor.addEventListener('click', event => {
@@ -1028,9 +1186,13 @@
         });
     }
 
-    function canAttach() {
-        if (pending) return false;
+    function canAttach(action = 'upload') {
+        if (pending || submitting) return false;
         if (!edited) return true;
+        if (revisionContext) {
+            confirmCardChanges(action);
+            return false;
+        }
         message.textContent = 'Save your changes before attaching PDFs.';
         window.showNotification?.(message.textContent, 'error');
         return false;
@@ -1065,6 +1227,7 @@
         if (list.querySelector(`[data-media-id="${Number(documentInfo.id)}"]`)) return;
         const item = document.createElement('li');
         item.dataset.mediaId = documentInfo.id;
+        item.dataset.linked = documentInfo.linked ? '1' : '0';
         const icon = document.createElement('i');
         icon.className = 'bi bi-file-earmark-pdf';
         icon.setAttribute('aria-hidden', 'true');
@@ -1137,30 +1300,48 @@
 
     let localSelection = [];
     const destination = libraryForm.elements.folder;
+    const librarySearch = libraryForm.querySelector('[data-ec-wo-search]');
+    const itemLinks = new WeakMap();
+    librarySearch.addEventListener('input', () => {
+        const q = librarySearch.value.trim().toLowerCase();
+        for (const row of libraryFiles.children) {
+            row.hidden = !row.querySelector('input:checked:not(:disabled)') && !row.textContent.toLowerCase().includes(q);
+        }
+        updateLibraryButton();
+    });
     function openAttachmentPicker(files) {
         localSelection = files;
         library.querySelector('h2').textContent = files.length ? 'Upload PDFs' : 'WO Documents';
         destination.value = direction.value;
         libraryFiles.replaceChildren();
+        librarySearch.hidden = files.length > 0;
+        librarySearch.value = '';
         libraryStatus.textContent = files.length ? '' : 'Loading PDFs…';
         files.forEach(({ name }, i) => addPickerItem(i, name, '', true));
         updateLibraryButton();
         library.showModal();
     }
 
-    function addPickerItem(id, name, info, checked = false) {
+    function addPickerItem(id, name, info, checked = false, links = []) {
         const label = document.createElement('label');
         const box = document.createElement('input');
         box.type = 'checkbox';
         box.value = id;
         box.dataset.name = name;
         box.checked = checked;
+        itemLinks.set(box, links);
         const detail = document.createElement('span');
         detail.textContent = name;
         if (info) {
             const category = document.createElement('small');
             category.textContent = info;
             detail.append(category);
+        }
+        for (const link of links) {
+            const ref = document.createElement('small');
+            ref.className = 'ec-existing-link';
+            ref.textContent = link.label;
+            detail.append(ref);
         }
         label.append(box, detail);
         libraryFiles.append(label);
@@ -1196,12 +1377,21 @@
 
     function updateLibraryButton() {
         const folder = direction.querySelector('option[value="' + destination.value + '"]');
-        libraryAttach.textContent = 'Attach to ' + folder.textContent.trim();
-        libraryAttach.disabled = !libraryFiles.querySelector('input:checked');
+        let selected = 0;
+        for (const box of libraryFiles.querySelectorAll('input')) {
+            const linked = itemLinks.get(box).some(ref => String(ref.entry) === library.dataset.entry
+                && String(ref.revision ?? '') === library.dataset.revision && ref.direction === destination.value);
+            if (linked || box.disabled) box.checked = linked;
+            box.disabled = linked;
+            if (box.checked && !linked) selected++;
+        }
+        libraryAttach.textContent = (localSelection.length ? 'Upload' : 'Link') +
+            (selected ? ' (' + selected + ')' : '') + ' to ' + folder.textContent.trim();
+        libraryAttach.disabled = !selected;
     }
 
     chooser.addEventListener('click', async () => {
-        if (!canAttach()) return;
+        if (!canAttach('library')) return;
         openAttachmentPicker([]);
         const lookup = new AbortController();
         libraryRequest = lookup;
@@ -1213,9 +1403,10 @@
             }
             if (lookup !== libraryRequest || !library.open) return;
             for (const item of result.documents) {
-                addPickerItem(item.id, item.name, [item.category, item.date].filter(Boolean).join(' · '));
+                addPickerItem(item.id, item.name, [item.category, item.date].filter(Boolean).join(' · '), false, item.links);
             }
             libraryStatus.textContent = result.documents.length ? '' : 'No PDFs are available in this Work Order.';
+            updateLibraryButton();
         } catch (error) {
             if (!lookup.signal.aborted) libraryStatus.textContent = error.message;
         }
@@ -1229,11 +1420,15 @@
     libraryForm.addEventListener('change', updateLibraryButton);
     libraryForm.addEventListener('submit', event => {
         event.preventDefault();
-        const files = Array.from(libraryFiles.querySelectorAll('input:checked'), box =>
+        const files = Array.from(libraryFiles.querySelectorAll('input:checked:not(:disabled)'), box =>
             localSelection.length ? localSelection[Number(box.value)] : { id: box.value, name: box.dataset.name });
         if (!files.length) return;
         direction.value = destination.value;
         library.close();
         uploadFiles(files);
     });
+    if (revisionContext && !edited && location.hash === '#wo-documents') {
+        history.replaceState(history.state, '', location.pathname + location.search);
+        chooser.click();
+    }
 })();

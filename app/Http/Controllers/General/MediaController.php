@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\General;
 
+use App\Services\EcDocumentLibrary;
+
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\Workorder;
 use App\Services\Media\MobileLandscapePhotoProcessor;
 use App\Services\Media\WorkorderPhotoStorageService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -56,6 +59,7 @@ class MediaController extends Controller
         // Формируем список загруженных файлов для фронта
         $uploadedPhotos = [];
         foreach ($workorder->getMedia($category) as $media) {
+            if (EcDocumentLibrary::isEc($media)) continue;
             if (!$media->id) continue;
 
             $uploadedPhotos[] = [
@@ -145,6 +149,7 @@ class MediaController extends Controller
     {
         $media = Media::findOrFail($mediaId);
 
+        abort_if(EcDocumentLibrary::isEc($media), 404);
         $path = $media->getPath();
 
         if (!$path || !file_exists($path)) {
@@ -194,6 +199,7 @@ class MediaController extends Controller
         $uploadedPhotos = [];
 
         foreach ($workorder->getMedia($category) as $media) {
+            if (EcDocumentLibrary::isEc($media)) continue;
             $uploadedPhotos[] = [
                 'id' => $media->id,
                 'big_url' => route('image.show.big', [
@@ -230,43 +236,42 @@ class MediaController extends Controller
             'doc_kind' => ['nullable', $isVideo ? \Illuminate\Validation\Rule::in(['video']) : \Illuminate\Validation\Rule::exists('document_categories', 'key')->whereNull('deleted_at')],
         ]);
 
-        if ($request->hasFile('pdf')) {
+        $duplicate = DB::transaction(function () use ($request, $workorder) {
             $pdf = $request->file('pdf');
             $documentName = $request->input('document_name');
             $docKind = $request->input('doc_kind') ?: 'general';
+            $properties = ['doc_kind' => $docKind, 'original_name' => $pdf->getClientOriginalName()];
+            if ($pdf->getMimeType() === 'application/pdf') {
+                Workorder::whereKey($workorder->id)->lockForUpdate()->firstOrFail();
+                $library = app(EcDocumentLibrary::class);
+                $properties['sha256'] = $library->fingerprint($pdf->getPathname());
+                if ($library->hasVisiblePdf($workorder, $pdf, $properties['sha256'])) return true;
+            }
+            if ($documentName) $properties['document_name'] = $documentName;
 
             // Формируем уникальное читаемое имя файла
             $filename = 'wo_' . $workorder->number . '_' . now()->format('Ymd_Hi') . '_' . Str::random(3) . '.' . $pdf->extension();
 
-            $media = $workorder->addMedia($pdf)
-                ->usingName(pathinfo($pdf->getClientOriginalName(), PATHINFO_FILENAME))
+            $workorder->addMedia($pdf)
+                ->usingName($documentName ?: pathinfo($pdf->getClientOriginalName(), PATHINFO_FILENAME))
+                ->withCustomProperties($properties)
                 ->usingFileName($filename)
                 ->toMediaCollection('pdfs');
-
-            // Категория документа (General / EC Approved)
-            $media->setCustomProperty('doc_kind', $docKind);
-            // Сохраняем название документа в custom property
-            if ($documentName) {
-                $media->setCustomProperty('document_name', $documentName);
-                $media->name = $documentName;
-            }
-            $media->save();
-        }
+            return false;
+        });
 
         // Формируем список загруженных PDF для фронта
         $uploadedPdfs = [];
-        foreach ($workorder->getMedia('pdfs') as $media) {
+        foreach (app(EcDocumentLibrary::class)->pdfs($workorder) as $media) {
             if (!$media->id) continue;
             // process-document generations are accessed from the process row, not the library
             if ($media->getCustomProperty('source') === 'process_document') continue;
 
-            $documentName = $media->getCustomProperty('document_name') ?: ($media->name ?? null);
-
             $uploadedPdfs[] = [
                 'id' => $media->id,
                 'read_only' => $media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE,
-                'name' => $documentName ?: $media->file_name,
-                'file_name' => $media->file_name,
+                'name' => EcDocumentLibrary::woName($media),
+                'file_name' => EcDocumentLibrary::woFilename($media),
                 'size' => $media->size,
                 'created_at' => $media->created_at->format('Y-m-d H:i:s'),
                 'url' => route('workorders.pdf.show', [
@@ -283,7 +288,8 @@ class MediaController extends Controller
         return response()->json([
             'success' => true,
             'pdfs' => $uploadedPdfs,
-            'pdf_count' => count($uploadedPdfs),
+            'duplicate' => $duplicate,
+            'pdf_count' => app(EcDocumentLibrary::class)->rows($workorder)->count(),
         ]);
     }
 
@@ -296,7 +302,9 @@ class MediaController extends Controller
             abort(404, 'PDF not found');
         }
 
-        $filePath = $media->getPath();
+        $library = app(EcDocumentLibrary::class);
+        abort_unless($library->canRead($media), 404);
+        $filePath = $library->filePath($media);
 
         if (!file_exists($filePath)) {
             abort(404, 'PDF file not found');
@@ -304,7 +312,8 @@ class MediaController extends Controller
 
         return response()->file($filePath, [
             'Content-Type' => $media->mime_type,
-            'Content-Disposition' => 'inline; filename="' . $media->file_name . '"',
+            'Content-Disposition' => 'inline; filename="' . EcDocumentLibrary::woFilename($media) . '"',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 
@@ -317,13 +326,15 @@ class MediaController extends Controller
             abort(404, 'PDF not found');
         }
 
-        $filePath = $media->getPath();
+        $library = app(EcDocumentLibrary::class);
+        abort_unless($library->canRead($media), 404);
+        $filePath = $library->filePath($media);
 
         if (!file_exists($filePath)) {
             abort(404, 'PDF file not found');
         }
 
-        return response()->download($filePath, $media->file_name);
+        return response()->download($filePath, EcDocumentLibrary::woFilename($media), ['Cache-Control' => 'private, no-store']);
     }
 
     public function showWorkorderScan(Request $request, Workorder $workorder, int $mediaId): BinaryFileResponse
@@ -393,6 +404,7 @@ class MediaController extends Controller
 
     public function move_workorder_media(Request $request, Media $media)
     {
+        abort_if(EcDocumentLibrary::inUse($media), 409);
         abort_if($media->getCustomProperty('source') === \App\Models\EcRegisterEntry::DOCUMENT_SOURCE, 403);
         $data = $request->validate([
             'workorder_id' => ['required','integer'],

@@ -15,7 +15,7 @@
     <td colspan="7" class="ec-revision-info">
         <span title="{{ $revision?->correspondenceLabel() ?? 'Draft' }}">{{ $label }}</span>
         @if($editable)
-            <form method="post" enctype="multipart/form-data" id="{{ $formId }}" data-ec-revision-form
+            <form method="post" enctype="multipart/form-data" id="{{ $formId }}" data-ec-revision-form data-no-spinner
                   action="{{ $revision ? route('ec.register.revisions.update', [$entry, $revision]) : route('ec.register.revisions.store', $entry) }}">
                 @csrf
                 @if($revision)

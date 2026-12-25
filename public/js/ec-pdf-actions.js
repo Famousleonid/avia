@@ -13,7 +13,10 @@
         });
     }
 
-    function show(menu, folder, x, y) {
+    function show(menu, folder, x, y, linked = false) {
+        const remove = menu.querySelector('[data-action="delete"]');
+        remove.dataset.linked = linked ? '1' : '0';
+        remove.textContent = linked ? 'Detach PDF' : 'Delete PDF';
         for (const option of menu.querySelectorAll('[data-folder]')) {
             option.hidden = option.dataset.folder === folder;
         }
@@ -25,6 +28,7 @@
 
     async function perform(button, { name, link, url, token, version, target }) {
         const { action, folder } = button.dataset;
+        const linked = button.dataset.linked === '1';
         const body = version == null ? {} : { version: Number(version) };
         switch (action) {
             case 'open':
@@ -43,9 +47,10 @@
             case 'delete':
                 if (!window.confirmDialog) throw new Error('The confirmation dialog could not be opened.');
                 if (!await window.confirmDialog({
-                    title: 'Delete PDF?',
-                    message: 'Delete ' + name + ' from ' + target + ' and remove its EC copy from WO Documents? Any original attached from WO will be kept.',
-                    highlightText: name, okText: 'Delete PDF', danger: true,
+                    title: linked ? 'Detach PDF?' : 'Delete PDF?',
+                    message: linked ? 'Detach ' + name + ' from ' + target + '? The source PDF will be kept.'
+                        : 'Delete ' + name + ' from ' + target + '? The original WO document, if any, will be kept.',
+                    highlightText: name, okText: linked ? 'Detach PDF' : 'Delete PDF', danger: true,
                 })) return;
                 break;
             default:
@@ -61,7 +66,7 @@
         if (!response.ok || !result || (version != null && !result.version)) {
             throw new Error(Object.values(result?.errors || {})[0]?.[0] || result?.message || 'Could not update the PDF. Refresh and try again.');
         }
-        return { result, action, notice: { delete: 'PDF deleted.', rename: 'PDF renamed.', move: 'PDF moved.' }[action] };
+        return { result, action, notice: { delete: linked ? 'PDF detached.' : 'PDF deleted.', rename: 'PDF renamed.', move: 'PDF moved.' }[action] };
     }
 
     window.EcPdfActions = { show, perform };

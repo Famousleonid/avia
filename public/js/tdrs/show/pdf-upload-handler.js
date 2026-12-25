@@ -172,18 +172,21 @@ const PdfUploadHandler = {
                     throw new Error(data.message || 'Upload failed');
                 }
 
-                this.setProgress(100, 'Uploaded');
+                this.setProgress(100, data.duplicate ? 'Already in library' : 'Uploaded');
 
                 if (typeof PdfLibraryHandler !== 'undefined') {
-                    await PdfLibraryHandler.loadPdfLibrary(workorderId);
+                    const search = document.getElementById('pdfLibrarySearch');
+                    if (search) search.value = '';
+                    await PdfLibraryHandler.loadPdfLibrary(workorderId, { resetFilter: !!data.duplicate });
                     const filter = document.getElementById('pdfCategoryFilter');
-                    if (filter && filter.value !== 'all' && Array.from(filter.options).some(option => option.value === uploadCategory)) {
+                    if (!data.duplicate && filter && filter.value !== 'all' && Array.from(filter.options).some(option => option.value === uploadCategory)) {
                         filter.value = uploadCategory;
                         PdfLibraryHandler.renderPdfList();
                     }
                 }
 
-                this.showSuccessToast('Document uploaded successfully.');
+                if (data.duplicate) showNotification('This PDF is already in the Work Order library.', 'warning');
+                else this.showSuccessToast('Document uploaded successfully.');
                 window.setTimeout(() => this.resetUploadUi(), 650);
             } catch (error) {
                 console.error('Upload error:', error);

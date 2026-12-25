@@ -76,7 +76,8 @@ final class EcOemCorrection
                 : $entry->documents()->whereNull('custom_properties->ec_register_revision_id');
             $pdf = $documents->where('mime_type', 'application/pdf')->lockForUpdate()->find($data['media_id']);
             abort_unless($pdf, 422, 'Select a supporting PDF attached to this exact EC and revision.');
-            $hash = app(EcDocumentLibrary::class)->fingerprint($pdf->getPath());
+            $library = app(EcDocumentLibrary::class);
+            $hash = $library->fingerprint($library->filePath($pdf));
             abort_if($pdf->getCustomProperty('sha256') && $hash !== $pdf->getCustomProperty('sha256'),
                 409, 'The supporting PDF changed. Verify the document before continuing.');
 

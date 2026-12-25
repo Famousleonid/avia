@@ -154,7 +154,7 @@
             </div>
         </div>
         <dialog class="ec-panel ec-approval-presets-dialog" data-ec-approval-dialog aria-labelledby="ec-approval-presets-title">
-            <form action="{{ route('ec.register.approval-presets.update') }}" data-ec-approval-form>
+            <form action="{{ route('ec.register.approval-presets.update') }}" data-ec-approval-form data-no-spinner>
                 <header class="ec-approval-dialog-header">
                     <h2 class="h6 mb-0" id="ec-approval-presets-title">Edit approval choices</h2>
                     <button type="button" class="btn-close" aria-label="Close" data-ec-approval-cancel></button>

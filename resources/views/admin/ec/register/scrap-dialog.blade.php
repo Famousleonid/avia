@@ -1,6 +1,6 @@
 <dialog class="ec-scrap-dialog bg-body text-body border rounded-3 shadow" aria-labelledby="ec-scrap-title"
         data-ec-scrap-dialog>
-    <form method="post">
+    <form method="post" data-no-spinner>
         @csrf
         <input type="hidden" name="confirmed" value="1">
         <input type="hidden" name="revision_id">

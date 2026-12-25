@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\Mobile;
 
+use App\Services\EcDocumentLibrary;
+
 use App\Http\Controllers\Admin\MachiningController as AdminMachiningController;
 use App\Http\Controllers\Admin\LogCardController;
 use App\Http\Controllers\Admin\TdrProcessController;
@@ -1471,6 +1473,7 @@ class MobileApiController extends Controller
 
     public function deleteWorkorderMedia(int $workorderId, Media $media): JsonResponse
     {
+        abort_if(EcDocumentLibrary::isEc($media), 403);
         $workorder = $this->findWorkorder($workorderId);
         abort_unless(
             (int) $media->model_id === (int) $workorder->id
@@ -2428,10 +2431,9 @@ class MobileApiController extends Controller
         abort_unless($workorder->isOpenForMachiningBoard(), 404);
         abort_unless($this->mobileMachiningWorkorderContextCore($workorder, $user, false) !== null, 403);
 
-        $items = $workorder->getMedia('pdfs')->map(function ($media) {
-            $documentName = $media->getCustomProperty('document_name') ?: ($media->name ?? null);
+        $items = app(EcDocumentLibrary::class)->pdfs($workorder)->map(function ($media) {
             return array_merge($this->mediaPayload($media), [
-                'label' => $documentName ?: $media->file_name,
+                'label' => EcDocumentLibrary::woName($media),
             ]);
         })->values();
 
@@ -2440,6 +2442,7 @@ class MobileApiController extends Controller
 
     public function deleteMachiningWorkorderMedia(Request $request, int $workorderId, Media $media): JsonResponse
     {
+        abort_if(EcDocumentLibrary::isEc($media), 403);
         $user = $request->user();
         abort_unless($user?->roleIs(['Machining', 'Admin', 'Manager']), 403);
 
@@ -2466,6 +2469,11 @@ class MobileApiController extends Controller
     public function mediaFile(Request $request, Media $media, string $variant = 'file')
     {
         abort_unless($this->canAccessMedia($request, $media), 404);
+        if (EcDocumentLibrary::isEc($media)) {
+            $library = app(EcDocumentLibrary::class);
+            abort_unless($library->canRead($media), 404);
+            return response()->file($library->filePath($media), ['Cache-Control' => 'private, no-store']);
+        }
 
         if ($variant === 'thumb') {
             $thumbPath = $media->mime_type && str_starts_with($media->mime_type, 'image/')
@@ -2986,7 +2994,8 @@ class MobileApiController extends Controller
 
     protected function mediaPayloads($media): array
     {
-        return collect($media)->map(fn (Media $item) => $this->mediaPayload($item))->values()->all();
+        return collect($media)->reject(fn (Media $item) => EcDocumentLibrary::isEc($item))
+            ->map(fn (Media $item) => $this->mediaPayload($item))->values()->all();
     }
 
     protected function firstMediaPayload($media): ?array
@@ -3000,8 +3009,8 @@ class MobileApiController extends Controller
     {
         return [
             'id' => $media->id,
-            'name' => $media->name,
-            'file_name' => $media->file_name,
+            'name' => EcDocumentLibrary::isEc($media) ? EcDocumentLibrary::woName($media) : $media->name,
+            'file_name' => EcDocumentLibrary::woFilename($media),
             'mime_type' => $media->mime_type,
             'size' => $media->size,
             'collection' => $media->collection_name,
@@ -3729,6 +3738,7 @@ class MobileApiController extends Controller
 
     protected function workorderMediaCount(Workorder $workorder, string $collection, ?string $mimePrefix = null): int
     {
+        if ($collection === 'pdfs') return app(EcDocumentLibrary::class)->pdfs($workorder)->count();
         $query = $workorder->media()->where('collection_name', $collection);
         if ($mimePrefix !== null) {
             $query->where('mime_type', 'like', $mimePrefix . '%');

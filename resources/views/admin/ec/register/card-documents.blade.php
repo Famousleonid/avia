@@ -44,7 +44,7 @@
                     <ul class="ec-documents">
                         @foreach($items as $document)
                             @php($file = \App\Models\EcRegisterEntry::worksheetDocumentLink($document))
-                            <li data-media-id="{{ $document->id }}">
+                            <li data-media-id="{{ $document->id }}" data-linked="{{ (int) $file['linked'] }}">
                                 <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
                                 <a href="{{ $file['url'] }}" target="_blank" rel="noopener"
                                    data-ec-card-pdf="{{ $file['downloadUrl'] }}">{{ $file['displayName'] }}</a>
@@ -58,10 +58,18 @@
         </div>
         @include('admin.ec.register.pdf-actions')
         @include('admin.ec.register.pdf-preview')
-        <dialog class="ec-panel ec-card-library-dialog" aria-labelledby="ec-card-library-title" data-ec-card-library>
+        <dialog class="ec-panel ec-card-library-dialog" aria-labelledby="ec-card-library-title" data-ec-card-library
+                data-entry="{{ $entry->id }}" data-revision="{{ $revision?->id }}">
             <form method="dialog" data-ec-card-library-form data-no-spinner>
                 <h2 id="ec-card-library-title">WO Documents</h2>
                 <p class="text-body-secondary">WO {{ $entry->workorder->number }} · Sec {{ $entry->form_line }} · {{ $correspondence }}</p>
+                <div class="ec-link-part">
+                    <strong>{{ $entry->description }}</strong>
+                    <div>P/N {{ $entry->affected_part_number ?: '—' }} · S/N {{ $entry::knownSerial($entry->affected_serial_number) ?? $entry::knownSerial($entry->tdrProcess?->tdr?->serial_number) ?? '—' }}</div>
+                    @unless($entry->tdrProcess?->tdr)
+                        <small>No linked TDR part. Documents will be linked to this EC only.</small>
+                    @endunless
+                </div>
                 <fieldset class="ec-attach-destination">
                     <legend>Attach to</legend>
                     @foreach(\App\Models\EcRegisterEntry::DOCUMENT_GROUPS as $key => $label)
@@ -69,6 +77,8 @@
                     @endforeach
                 </fieldset>
                 <p data-ec-library-status role="status"></p>
+                <input type="search" class="form-control form-control-sm" data-ec-wo-search
+                       placeholder="Search WO documents" aria-label="Search WO documents" hidden>
                 <div class="ec-card-library-files" data-ec-library-files></div>
                 <div class="ec-card-library-actions">
                     <button type="button" class="btn btn-outline-secondary" data-ec-library-cancel>Cancel</button>
@@ -76,6 +86,15 @@
                 </div>
             </form>
         </dialog>
+    @elseif($selection === 'new')
+        <div class="ec-draft-documents">
+            <strong>Save this revision first</strong>
+            <p>You can save it with empty dates. Then upload PDFs or link documents from this work order.</p>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" form="ec-editor-form" class="btn btn-primary btn-sm">Save revision</button>
+                <button type="button" class="btn btn-outline-primary btn-sm" data-ec-draft-library>From WO</button>
+            </div>
+        </div>
     @else
         <p class="text-body-secondary mb-0">{{ $original ? 'Link a Work Order and save the record to attach PDFs.' : 'Save the revision to attach PDFs.' }}</p>
     @endif

@@ -1004,6 +1004,17 @@ body:has([data-ec-card-window]) { background-color: var(--bs-body-bg) !important
 }
 .ec-card-revisions span, .ec-card-section-heading span { color: var(--bs-secondary-color); font-size: .8rem; }
 .ec-card-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ec-revision-tools { display: flex; align-items: center; gap: 6px; }
+.ec-revision-tools .ec-revision-trash {
+    display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0;
+    font-size: 13px; line-height: 1; border-radius: 4px;
+}
+.ec-card-revisions .ec-unsaved-label { color: var(--bs-warning-text-emphasis); font-weight: 600; }
+.ec-draft-documents {
+    padding: 12px; border-left: 3px solid var(--bs-primary);
+    background: var(--bs-tertiary-bg); border-radius: 4px;
+}
+.ec-draft-documents p { margin: 4px 0 12px; color: var(--bs-secondary-color); }
 .ec-card-file-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
 .ec-card-file-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .ec-card-dropzone { padding: 8px 10px; border: 1px dashed var(--ec-divider); margin-top: 8px; color: var(--bs-secondary-color); }
@@ -1044,6 +1055,12 @@ body:has([data-ec-card-window]) { background-color: var(--bs-body-bg) !important
     display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ec-divider);
 }
 .ec-card-library-files small { display: block; color: var(--bs-secondary-color); }
+.ec-link-part { margin: 0 0 12px; padding: 8px 12px; background: var(--bs-tertiary-bg); border-left: 3px solid var(--bs-primary); overflow-wrap: anywhere; }
+.ec-card-library-files .ec-existing-link { color: var(--bs-link-color); }
+.ec-card-library-files label[hidden] { display: none; }
+.ec-card-library-files label:has(input:disabled) { background: var(--bs-tertiary-bg); cursor: default; }
+.ec-card-library-files label:has(input:checked:enabled) { background: var(--bs-primary-bg-subtle); }
+.ec-card-library-dialog [data-ec-wo-search] { margin-bottom: 6px; }
 .ec-card-library-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .ec-card-activity {
     width: min(100%, 29rem);

@@ -24,6 +24,10 @@
         $currentFee = $original ? $entry->ec_fee : $revision?->ec_fee;
         $workorderNumber = old('workorder_number', $entry->workorder_number);
         $correspondence = $revision ? 'Rev. '.$revision->number : ($original ? 'Original' : 'New revision');
+        $identity = implode(' · ', array_filter([
+            $workorderNumber ? 'WO '.preg_replace('/^WO?\s*/i', '', $workorderNumber) : null,
+            $entry->form_line ? 'Sec '.$entry->form_line : null,
+        ]));
         $formatActivityValue = static fn (mixed $value) => is_array($value)
             ? json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)
             : ($value ?? '—');
@@ -34,6 +38,13 @@
         ]);
     @endphp
     <section class="ec-register ec-case-card" aria-labelledby="ec-title" data-ec-editor
+             data-ec-card-context="{{ $entry->exists ? ($identity ? $identity.' · ' : '').$correspondence : 'New EC record' }}"
+             @unless($entry->exists) data-ec-new-record @endunless
+             @unless($original)
+                 data-ec-revision-title="{{ $correspondence }}"
+                 data-ec-revision-context="WO {{ $entry->workorder?->number ?? $entry->workorder_id }} · Sec {{ $entry->form_line }} · {{ $correspondence }}"
+                 @if(!$revision) data-ec-new-revision @endif
+             @endunless
              @if($embedded ?? false) data-ec-card-window @endif
              data-workorders-url="{{ route('ec.register.workorders') }}">
         @unless($embedded ?? false)
@@ -42,7 +53,7 @@
         <header class="ec-header">
             <div>
                 @if(!($embedded ?? false) && ($workorderNumber || $entry->form_line))
-                    <div class="ec-case-identity">{{ $workorderNumber ? 'WO '.preg_replace('/^WO?\s*/i', '', $workorderNumber) : '' }}{{ $workorderNumber && $entry->form_line ? ' · ' : '' }}{{ $entry->form_line ? 'Sec '.$entry->form_line : '' }}</div>
+                    <div class="ec-case-identity">{{ $identity }}</div>
                 @endif
                 <h1 id="ec-title">{{ $entry->exists ? $entry->description : 'New EC' }}</h1>
             </div>
@@ -65,6 +76,7 @@
                             data-part-processes="{{ route('ec.register.part-processes', $entry) }}"
                             data-correspondence="{{ $correspondence }}">Part Processes</button>
                 @endif
+                <span class="badge text-bg-warning" role="status" data-ec-unsaved hidden>Unsaved changes</span>
                 <button type="submit" form="ec-editor-form" class="btn btn-primary">{{ $original ? 'Save record' : 'Save revision' }}</button>
             </div>
         </header>
@@ -115,7 +127,7 @@
         <div class="ec-editor-grid">
             @if($entry->exists && $entry->type === 'CONC')
                 <nav class="ec-card-revisions" aria-label="Concession correspondence">
-                    <a href="{{ $cardRoute() }}" @if($original) aria-current="page" @endif>
+                    <a href="{{ $cardRoute() }}" data-ec-original @if($original) aria-current="page" @endif>
                         <strong>Original</strong><span>{{ \App\Models\EcRegisterEntry::STATUSES[$entry->status] ?? $entry->status }}</span>
                     </a>
                     @foreach($entry->revisions as $item)
@@ -125,12 +137,13 @@
                     @endforeach
                     @if($entry->canAddRevision())
                         <a href="{{ $cardRoute('new') }}" @if($selection === 'new') aria-current="page" @endif>
-                            <strong>+ Add revision</strong>
+                            <strong>{{ $selection === 'new' ? 'New revision' : '+ Add revision' }}</strong>
+                            @if($selection === 'new')<span class="ec-unsaved-label">Not saved</span>@endif
                         </a>
                     @endif
                 </nav>
             @endif
-            <form method="POST" id="ec-editor-form" class="ec-panel ec-editor-card ec-card-submission"
+            <form method="POST" id="ec-editor-form" data-no-spinner class="ec-panel ec-editor-card ec-card-submission"
                   action="{{ $original ? ($entry->exists ? route('ec.register.update', $entry) : route('ec.register.store'))
                       : ($revision ? route('ec.register.revisions.update', [$entry, $revision]) : route('ec.register.revisions.store', $entry)) }}">
                 @csrf
@@ -148,8 +161,24 @@
                     <input type="hidden" name="worksheet_query" value="{{ request()->query('worksheet_query') }}">
                 @endif
                 <div class="ec-card-section-heading">
-                    <h2>Submission and result</h2><span>{{ $correspondence }}</span>
+                    <h2>Submission and result</h2>
+                    @if($revision && $entry->workorder_id && $entry->type === 'CONC' && !$hold && !$linkedPart?->isScrapped())
+                        <div class="ec-revision-tools">
+                        <span>{{ $correspondence }}</span>
+                        <button type="button" class="btn btn-sm btn-outline-danger ec-revision-trash"
+                                title="Delete {{ $correspondence }}" aria-label="Delete {{ $correspondence }}"
+                                data-ec-revision-delete="{{ route('ec.register.revisions.destroy', [$entry, $revision]) }}"
+                                data-ec-revision-label="WO {{ $entry->workorder?->number ?? $entry->workorder_id }} · Sec {{ $entry->form_line }} · {{ $correspondence }}">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>
+                        </div>
+                    @else
+                        <span>{{ $correspondence }}</span>
+                    @endif
                 </div>
+                @if($revision)
+                    <div class="alert alert-danger py-1 px-2 mb-2" data-ec-revision-error role="alert" hidden></div>
+                @endif
                 <div class="ec-field-grid">
                     @if($original)
                         <label>Status
