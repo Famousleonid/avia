@@ -446,17 +446,29 @@ class ManualController extends Controller
             ->orderBy('id')
             ->get();
 
-        $partGroups = ManualPartGroup::query()
-            ->where('manual_id', $cmm->id)
+        $additionalPartGroupManuals = Manual::query()
+            ->whereKey($cmm->additionalManualIds())
+            ->orderBy('number')
+            ->get(['id', 'number', 'title']);
+        $linkedManualIds = $additionalPartGroupManuals->modelKeys();
+        $linkedPartGroupParts = Component::query()
+            ->whereIn('manual_id', $linkedManualIds)
+            ->get(['id', 'manual_id', 'ipl_num', 'part_number', 'name', 'units_assy']);
+        $partGroupParts = $parts->concat($linkedPartGroupParts)->sortBy(fn (Component $part): array => [
+            (int) $part->manual_id, ...StdProcess::iplSortKey($part->ipl_num), (int) $part->id,
+        ]);
+        $packagePartGroups = ManualPartGroup::query()
+            ->whereIn('manual_id', [$cmm->id, ...$linkedManualIds])
             ->with([
-                'options.coverages.component:id,ipl_num,part_number,name',
-                'options.coverages.coveredOption.group:id,name,type',
-                'options.coverages.coveredOption.coverages.component:id,ipl_num,part_number,name',
+                'options.coverages.component:id,manual_id,ipl_num,part_number,name',
+                'options.coverages.coveredOption.group:id,manual_id,name,type',
+                'options.coverages.coveredOption.coverages',
                 'options.component:id,ipl_num,part_number,name',
                 'serviceBulletin',
             ])
             ->orderBy('name')
             ->get();
+        $partGroups = $packagePartGroups->where('manual_id', $cmm->id);
 
         $partGroupsByComponent = collect();
         // Badges describe this position, not every assembly containing it.
@@ -505,7 +517,8 @@ class ManualController extends Controller
         return view('admin.manuals.show', compact('cmm','planes','builders','scopes',
         'units','parts','manualProcesses','manualProcessGroups','userCanManageLockedManualProcesses','userCanManageLockedManualParts','manualPartLock','manualPartsLocked','stdProcessesByType','stdExistingPartKeysByStd','stdAddSourceManuals','stdProcessPicklists','stdProcessPicklistOptions','serviceBulletins',
         'revisionChecks', 'latestRevisionCheck', 'revisionStatus', 'canRecordRevisionCheck', 'manualShowTab',
-        'dimensionFigures', 'dimManualProcesses', 'codes', 'stdProcessAuditWarnings', 'partGroups', 'partGroupsByComponent'
+        'dimensionFigures', 'dimManualProcesses', 'codes', 'stdProcessAuditWarnings', 'partGroups', 'partGroupsByComponent',
+        'additionalPartGroupManuals', 'partGroupParts', 'packagePartGroups'
         ));
 
     }

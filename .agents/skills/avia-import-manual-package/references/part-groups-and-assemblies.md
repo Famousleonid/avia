@@ -67,6 +67,13 @@ Use `assy` for an orderable assembly P/N and its composition.
 
 If two complete ASSY P/Ns are alternatives, keep one ASSY group for each distinct composition. Create a separate `alternative_pn` only when needed to link different base IPL positions, not merely letter suffixes. Automatic letter coverage does not traverse another variant ASSY's different composition: nest the applicable child ASSY explicitly.
 
+### Composition from another CMM
+
+- Confirm the parent IPL, P/N and applicability against the parent IPL reference and the corresponding child CMM. The same IPL can identify different parts in the two manuals.
+- Keep the orderable ASSY head in the parent manual. If the child CMM lists the complete unit as an RF heading and a Unit, use the actual child Parts and nested groups as coverage targets. Where the child already has a matching orderable ASSY option, reference that verified option instead.
+- Add the child under Additional Manuals for the parent CMM. The child manual must be USED on the workorder for its parts and groups to participate in coverage.
+- In the ASSY editor, use the shared CMM field next to Members / alternatives. It offers the current CMM and its active Additional Manuals, and controls both Add (Parts) and Add group (nested groups). Opening either picker collapses the other, while preserving the shared source and any checked parts. The Parts picker uses numeric FIG/item order with the standard IPL sort key, keeping letter variants together. The ASSY head belongs to the current CMM, and selected members retain their existing component or group-option IDs. Both catalog selections are drafts until Save group. Cycle validation follows nested links across CMMs. Existing saved links remain editable after a CMM is detached, while new links require it to be attached. For bulk cross-manual composition, use the reviewed SQL import and read-only verification.
+
 ## Ordering and cross-outs
 
 - Selecting an ASSY must cover its ASSY component and every direct and nested member, preventing duplicate ordering of the assembly and its included parts.

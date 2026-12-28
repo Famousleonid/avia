@@ -1,7 +1,8 @@
 @php
-    $partGroupPayload = $partGroups->map(function ($group) use ($cmm) {
+    $partGroupPayload = $packagePartGroups->map(function ($group) use ($cmm) {
         return [
             'id' => (int) $group->id,
+            'manual_id' => (int) $group->manual_id,
             'code' => $group->code,
             'name' => $group->name,
             'type' => $group->type,
@@ -25,9 +26,11 @@
                     'choice_slot' => $coverage->choice_slot,
                     'applies_to' => $coverage->applies_to,
                     'part_number' => $coverage->component?->part_number,
+                    'manual_id' => $coverage->component?->manual_id,
                     'ipl_num' => $coverage->component?->ipl_num,
                     'name' => $coverage->component?->name,
                     'covered_option' => $coverage->coveredOption ? [
+                        'manual_id' => $coverage->coveredOption->group?->manual_id,
                         'part_number' => $coverage->coveredOption->part_number,
                         'ipl_num' => $coverage->coveredOption->ipl_num,
                         'group_name' => $coverage->coveredOption->group?->name,
@@ -40,16 +43,24 @@
                     ] : null,
                 ])->values()->all(),
             ])->values()->all(),
-            'update_url' => route('manuals.part-groups.update', ['manual' => $cmm, 'partGroup' => $group]),
-            'delete_url' => route('manuals.part-groups.destroy', ['manual' => $cmm, 'partGroup' => $group]),
+            'update_url' => (int) $group->manual_id === (int) $cmm->id
+                ? route('manuals.part-groups.update', ['manual' => $cmm, 'partGroup' => $group]) : null,
+            'delete_url' => (int) $group->manual_id === (int) $cmm->id
+                ? route('manuals.part-groups.destroy', ['manual' => $cmm, 'partGroup' => $group]) : null,
         ];
     })->values();
-    $partGroupCatalog = $parts->map(fn ($part) => [
+    $partGroupCatalog = $partGroupParts->map(fn ($part) => [
         'component_id' => (int) $part->id,
+        'manual_id' => (int) $part->manual_id,
         'ipl_num' => (string) $part->ipl_num,
         'part_number' => (string) $part->part_number,
         'name' => (string) $part->name,
         'units_assy' => $part->units_assy,
+    ])->values();
+    $partGroupManuals = collect([$cmm])->concat($additionalPartGroupManuals)->map(fn ($manual) => [
+        'id' => (int) $manual->id,
+        'number' => $manual->number,
+        'title' => $manual->title,
     ])->values();
 @endphp
 
@@ -113,15 +124,19 @@
                                     @endforeach
                                 </div>
                                 <div class="col-12">
-                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
-                                        <label class="form-label mb-0">{{ __('Members / alternatives') }}</label>
+                                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                        <label class="form-label mb-0 me-auto">{{ __('Members / alternatives') }}</label>
+                                        <div class="manual-part-group-source d-none d-flex align-items-center gap-2 order-3 order-sm-0" id="manual-part-group-source-wrap">
+                                            <label class="form-label small mb-0" for="manual-part-group-source">{{ __('CMM') }}</label>
+                                            <select class="form-select form-select-sm" id="manual-part-group-source"></select>
+                                        </div>
                                         <button type="button" class="btn btn-sm btn-outline-info" id="manual-part-group-add" aria-expanded="false" aria-controls="manual-part-group-picker"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ __('Add') }}</button>
                                     </div>
                                     <div class="mb-2">
                                         <span class="small text-muted" id="manual-part-group-member-help"></span>
                                     </div>
                                     <div class="border rounded p-2 mb-2 d-none" id="manual-part-group-picker">
-                                        <label class="form-label small" for="manual-part-group-search">{{ __('Parts in this CMM — search Item / IPL, P/N or name') }}</label>
+                                        <label class="form-label small" for="manual-part-group-search">{{ __('Search parts by Item / IPL, P/N or name') }}</label>
                                         <input type="search" class="form-control form-control-sm mb-2" id="manual-part-group-search" autocomplete="off" placeholder="{{ __('Search all Parts') }}">
                                         <div class="table-responsive border rounded" style="max-height:220px; overflow:auto">
                                             <table class="table table-sm mb-0" style="min-width:480px">
@@ -179,7 +194,12 @@
 </div>
 
 <style>
+    body:has(#manualPartGroupsModal.show) #aiAssistantWidget { display: none; }
     #manualPartGroupsModal .row > div { min-width: 0; }
+    #manualPartGroupsModal .manual-part-group-source { flex: 0 1 22rem; min-width: 0; }
+    @media (max-width: 575.98px) {
+        #manualPartGroupsModal .manual-part-group-source { flex-basis: 100%; }
+    }
     #manualPartGroupsModal details > summary { cursor: pointer; overflow-wrap: anywhere; }
     #manualPartGroupsModal .part-group-nested-row { display: flex; align-items: flex-start; gap: .5rem; padding: .5rem 0; }
     #manualPartGroupsModal .part-group-nested-row > details { flex: 1; min-width: 0; }
@@ -203,6 +223,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
     let groups = @json($partGroupPayload);
     const partCatalog = @json($partGroupCatalog);
+    const sourceManuals = @json($partGroupManuals);
+    const currentManualId = sourceManuals[0].id;
+    const manualNumbers = new Map(sourceManuals.map(manual => [manual.id, manual.number]));
+    const sourceSelect = document.getElementById('manual-part-group-source');
+    sourceSelect.replaceChildren(...sourceManuals.map(manual => new Option(
+        [manual.number, manual.title].filter(Boolean).join(' · '), String(manual.id)
+    )));
     const picker = document.getElementById('manual-part-group-picker');
     const pickerRows = document.getElementById('manual-part-group-picker-rows');
     const pickerSearch = document.getElementById('manual-part-group-search');
@@ -257,18 +284,25 @@ document.addEventListener('DOMContentLoaded', function () {
         return Array.from(partsTable.querySelectorAll('.manual-part-select:checked')).map(function (box) {
             const row = box.closest('tr');
             const cells = row?.querySelectorAll('td') || [];
-            return { component_id: Number(box.dataset.componentId), ipl_num: cells[1]?.textContent.trim() || '', part_number: cells[2]?.textContent.trim() || '', name: cells[3]?.textContent.trim() || '', qty: 1, is_default: false };
+            return { component_id: Number(box.dataset.componentId), manual_id: currentManualId, ipl_num: cells[1]?.textContent.trim() || '', part_number: cells[2]?.textContent.trim() || '', name: cells[3]?.textContent.trim() || '', qty: 1, is_default: false };
         });
     }
 
     function isBundle() { return ['assy', 'kit'].includes(type.value); }
     function isAssy() { return type.value === 'assy'; }
     function isKit() { return type.value === 'kit'; }
+    function selectedSource() { return isAssy() ? Number(sourceSelect.value) : currentManualId; }
+    function canBeDefault(member) { return !isAssy() || Number(member.manual_id) === currentManualId; }
 
     function closePicker() {
         picker.classList.add('d-none');
         pickerToggle.setAttribute('aria-expanded', 'false');
+    }
+
+    function resetPicker() {
+        closePicker();
         pickedParts.clear();
+        pickerSearch.value = '';
     }
 
     function pickerStatus(part) {
@@ -287,6 +321,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function renderPicker() {
         const terms = pickerSearch.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
         const matches = partCatalog.filter(part => {
+            if (part.manual_id !== selectedSource()) return false;
             const text = [part.ipl_num, part.part_number, part.name].join(' ').toLocaleLowerCase();
             return terms.every(term => text.includes(term));
         });
@@ -300,11 +335,15 @@ document.addEventListener('DOMContentLoaded', function () {
 
     pickerToggle.addEventListener('click', function () {
         if (!picker.classList.contains('d-none')) { closePicker(); return; }
-        pickerSearch.value = '';
+        closeNestedPicker();
         picker.classList.remove('d-none');
         pickerToggle.setAttribute('aria-expanded', 'true');
         renderPicker();
         pickerSearch.focus();
+    });
+    sourceSelect.addEventListener('change', function () {
+        if (!picker.classList.contains('d-none')) renderPicker();
+        if (!nestedPicker.classList.contains('d-none')) renderNestedPicker();
     });
     pickerSearch.addEventListener('input', renderPicker);
     pickerSearch.addEventListener('keydown', function (event) {
@@ -317,12 +356,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (checkbox.checked) pickedParts.add(id); else pickedParts.delete(id);
         refreshPickerCount();
     });
-    document.getElementById('manual-part-group-picker-cancel').addEventListener('click', closePicker);
+    document.getElementById('manual-part-group-picker-cancel').addEventListener('click', resetPicker);
     pickerApply.addEventListener('click', function () {
         partCatalog.filter(part => pickedParts.has(part.component_id) && !pickerStatus(part)).forEach(part => {
-            members.push(Object.assign({}, part, { qty: 1, is_default: members.length === 0 }));
+            members.push(Object.assign({}, part, { qty: 1, is_default: canBeDefault(part) && !members.some(member => member.is_default) }));
         });
-        closePicker();
+        resetPicker();
         updateSuggestedGroupName();
         renderMembers();
         pickerToggle.focus();
@@ -435,11 +474,19 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function refreshType() {
-        closePicker();
+        resetPicker();
         closeNestedPicker();
         orderFields.classList.toggle('d-none', !isKit());
         sbWrap.classList.toggle('d-none', !isKit());
         assyWrap.classList.toggle('d-none', !isBundle());
+        document.getElementById('manual-part-group-source-wrap').classList.toggle('d-none', !isAssy() || sourceManuals.length < 2);
+        if (isAssy()) {
+            members.forEach(member => { if (!canBeDefault(member)) member.is_default = false; });
+            if (!members.some(member => member.is_default)) {
+                const head = members.find(canBeDefault);
+                if (head) head.is_default = true;
+            }
+        }
         document.getElementById('manual-part-group-nested-help').textContent = '{{ __('Only directly included groups are listed. Expand a group to see its contents.') }}';
         document.getElementById('manual-part-group-default-heading').textContent = isAssy()
             ? '{{ __('ASSY part') }}'
@@ -462,9 +509,11 @@ document.addEventListener('DOMContentLoaded', function () {
             const displayedQty = type.value === 'oversize'
                 ? Math.max(1, parseInt(partCatalog.find(part => Number(part.component_id) === Number(member.component_id))?.units_assy, 10) || 1)
                 : Number(member.qty || 1);
-            return '<tr data-index="' + index + '" class="' + (invalidBushing ? 'table-warning' : '') + '"><td>' + escapeHtml(member.ipl_num) + '</td><td>' + escapeHtml(member.part_number) + '</td><td>' + escapeHtml(member.name) + '</td>' +
+            const source = Number(member.manual_id) !== currentManualId ? manualNumbers.get(Number(member.manual_id)) : '';
+            const sourceLabel = source ? '<span class="text-muted small d-block">' + escapeHtml(source) + '</span>' : '';
+            return '<tr data-index="' + index + '" class="' + (invalidBushing ? 'table-warning' : '') + '"><td>' + escapeHtml(member.ipl_num) + '</td><td>' + escapeHtml(member.part_number) + '</td><td>' + escapeHtml(member.name) + sourceLabel + '</td>' +
                 '<td><input type="number" min="1" max="9999" class="form-control form-control-sm part-group-member-qty" value="' + displayedQty + '" ' + (!isBundle() ? 'disabled' : '') + '></td>' +
-                '<td class="text-center"><input type="radio" name="part-group-default" class="form-check-input part-group-member-default" ' + (member.is_default ? 'checked' : '') + ' ' + (isKit() ? 'disabled' : '') + '></td>' +
+                '<td class="text-center"><input type="radio" name="part-group-default" class="form-check-input part-group-member-default" ' + (member.is_default ? 'checked' : '') + ' ' + (isKit() || !canBeDefault(member) ? 'disabled' : '') + '></td>' +
                 '<td><button type="button" class="btn btn-sm btn-outline-danger part-group-member-remove" aria-label="Remove"><i class="bi bi-x"></i></button></td></tr>';
         }).join('');
         refreshBushingWarning();
@@ -478,7 +527,9 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function nestedLabel(entry) {
-        return [entry.option.ipl_num, entry.group.name || entry.option.part_number].filter(Boolean).join(' · ');
+        const source = Number(entry.group.manual_id) !== currentManualId ? manualNumbers.get(Number(entry.group.manual_id)) : '';
+        return [source, entry.option.ipl_num, entry.option.part_number, entry.group.name]
+            .filter((value, index, values) => value && values.indexOf(value) === index).join(' · ');
     }
 
     function compositionHtml(entry, visited = []) {
@@ -504,7 +555,8 @@ document.addEventListener('DOMContentLoaded', function () {
         const includedGroupIds = Object.keys(includedGroups).map(id => groupForOptionId(Number(id))?.id);
         return groups
             .filter(function (group) {
-                return allowedTypes.includes(group.type)
+                return group.manual_id === selectedSource()
+                    && allowedTypes.includes(group.type)
                     && Number(group.id) !== currentGroupId
                     && !includedGroupIds.includes(group.id)
                     && (group.options || []).length
@@ -532,7 +584,8 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('manual-part-group-included-count').textContent = ids.length;
         assyMembers.innerHTML = ids.map(id => {
             const entry = optionEntry(Number(id));
-            const label = entry ? nestedLabel(entry) : '{{ __('Unavailable group') }} #' + id;
+            const saved = includedGroups[id].option;
+            const label = entry ? nestedLabel(entry) : (saved?.group_name || '{{ __('Unavailable group') }} #' + id);
             return '<div class="part-group-nested-row" data-option-id="' + id + '"><details><summary>' + escapeHtml(label) + (entry ? ' <span class="badge text-bg-secondary">' + groupTypeLabel(entry.group) + '</span>' : '') + '</summary>' + (entry ? compositionHtml(entry) : '') + '</details><div class="part-group-nested-actions"><label class="small" for="nested-qty-' + id + '">Qty</label><input id="nested-qty-' + id + '" type="number" min="1" max="9999" class="form-control form-control-sm manual-part-group-assy-qty" data-option-id="' + id + '" value="' + Number(includedGroups[id].qty || 1) + '"><button type="button" class="btn btn-sm btn-outline-danger part-group-nested-remove" data-option-id="' + id + '" aria-label="{{ __('Remove group from composition') }}">×</button></div></div>';
         }).join('') || '<div class="small text-muted">{{ __('No included groups') }}</div>';
         if (!nestedPicker.classList.contains('d-none')) renderNestedPicker();
@@ -545,6 +598,7 @@ document.addEventListener('DOMContentLoaded', function () {
         closeNestedPicker();
         nestedDetails.open = false;
         form.reset();
+        sourceSelect.value = String(currentManualId);
         editingExistingGroup = false;
         document.getElementById('manual-part-group-id').value = '';
         document.querySelectorAll('.manual-part-group-scope').forEach(function (scope) { scope.checked = true; });
@@ -581,7 +635,7 @@ document.addEventListener('DOMContentLoaded', function () {
         members = isBundle() ? (option.coverages || []).filter(function (coverage) { return Number(coverage.component_id) > 0 && !coverage.choice_slot; }).map(function (coverage) { return Object.assign({}, coverage); }) : group.options.map(function (item) {
             const row = partsTable.querySelector('.manual-part-select[data-component-id="' + item.component_id + '"]')?.closest('tr');
             const cells = row?.querySelectorAll('td') || [];
-            return { component_id: item.component_id, ipl_num: item.ipl_num || '', part_number: item.part_number || '', name: cells[3]?.textContent.trim() || '', qty: 1, is_default: item.is_default };
+            return { component_id: item.component_id, manual_id: currentManualId, ipl_num: item.ipl_num || '', part_number: item.part_number || '', name: cells[3]?.textContent.trim() || '', qty: 1, is_default: item.is_default };
         });
         if (type.value === 'oversize') {
             const original = group.options.find(item => item.option_kind === 'original')
@@ -595,7 +649,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         includedGroups = {};
         (option.coverages || []).filter(function (coverage) { return Number(coverage.covered_option_id) > 0 && !coverage.choice_slot; }).forEach(function (coverage) {
-            includedGroups[Number(coverage.covered_option_id)] = { qty: Number(coverage.qty || 1) };
+            includedGroups[Number(coverage.covered_option_id)] = { qty: Number(coverage.qty || 1), option: coverage.covered_option };
         });
         document.querySelectorAll('.manual-part-group-scope').forEach(function (scope) { scope.checked = (group.applies_to || []).includes(scope.value); });
         document.getElementById('manual-part-group-delete').classList.remove('d-none');
@@ -605,7 +659,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function renderList() {
-        list.innerHTML = groups.length ? groups.map(function (group) {
+        const manualGroups = groups.filter(group => group.manual_id === currentManualId);
+        list.innerHTML = manualGroups.length ? manualGroups.map(function (group) {
             return '<button type="button" class="list-group-item list-group-item-action part-group-list-item" data-id="' + group.id + '"><strong>' + escapeHtml(group.name) + '</strong><div class="small text-muted">' + escapeHtml(group.code) + ' · ' + escapeHtml(group.type) + '</div></button>';
         }).join('') : '<div class="text-muted small">{{ __('No groups yet.') }}</div>';
     }
@@ -631,7 +686,7 @@ document.addEventListener('DOMContentLoaded', function () {
             manual_service_bulletin_id: document.getElementById('manual-part-group-sb').value || null,
             notes: document.getElementById('manual-part-group-notes').value.trim() || null,
             component_ids: componentIds,
-            default_component_id: members.find(function (member) { return member.is_default; })?.component_id || componentIds[0] || null,
+            default_component_id: members.find(function (member) { return member.is_default; })?.component_id || members.find(canBeDefault)?.component_id || null,
             included_group_option_ids: includedOptionIds,
             included_group_qty: includedGroupQty,
             order_part_number: isKit() ? (document.getElementById('manual-part-group-order-pn').value.trim() || null) : null,
@@ -669,6 +724,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     nestedAdd.addEventListener('click', function () {
         if (!nestedPicker.classList.contains('d-none')) { closeNestedPicker(); return; }
+        closePicker();
         nestedPicker.classList.remove('d-none');
         nestedAdd.setAttribute('aria-expanded', 'true');
         nestedSearch.value = '';
@@ -691,7 +747,10 @@ document.addEventListener('DOMContentLoaded', function () {
     tbody.addEventListener('click', function (event) {
         const button = event.target.closest('.part-group-member-remove'); if (!button) return;
         members.splice(Number(button.closest('tr').dataset.index), 1);
-        if (!members.some(function (member) { return member.is_default; }) && members[0]) members[0].is_default = true;
+        if (!members.some(member => member.is_default)) {
+            const head = members.find(canBeDefault);
+            if (head) head.is_default = true;
+        }
         updateSuggestedGroupName();
         renderMembers();
     });
