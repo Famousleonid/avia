@@ -721,10 +721,13 @@ class MainController extends Controller
         $mainEcEntries = $mainEcEntries->whereNotIn('id', $displayedEntries);
 
         $scrapNotes = \App\Services\TdrScrapDetails::workorderNotes($current_workorder);
+        $scrapStates = $scrapNotes->mapWithKeys(fn ($note) => [
+            $note->tdr_id => json_decode($note->process_states ?? '{}', true) ?: [],
+        ]);
         $holdParts = $current_workorder->tdrs()->whereNull('result_status')->with('component')->get()->keyBy('id');
         $ecHolds = \App\Services\EcRepairHold::forParts($holdParts->keys()->all());
         return view('admin.mains.main', compact(
-            'scrapNotes', 'ecHolds', 'holdParts',
+            'scrapNotes', 'scrapStates', 'ecHolds', 'holdParts',
             'userUiSettingsInitial', 'mainUiSettings', 'mainTabs', 'initialMainTab', 'initialGeneralTask', 'showTasks', 'canManageTasks',
             'users',
             'current_workorder',

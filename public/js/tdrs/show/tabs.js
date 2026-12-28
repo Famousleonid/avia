@@ -3307,6 +3307,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // The server renders the saved tab; initialise only that tab's deferred content.
     tdrShowTabListEl?.querySelector('.nav-link.active')?.dispatchEvent(new Event('shown.bs.tab', {bubbles: true}));
+    if (body?.dataset.initialPartId) {
+        loadProcessesAndBind(body.dataset.initialPartId);
+    }
     restoringTdrTab = false;
     revealTabsContent();
 

@@ -42,6 +42,29 @@ class ScrapHistoryTest extends TestCase
             ->invoke(app(TdrController::class), $wo));
     }
 
+    public function test_main_opens_part_processes_for_the_exact_tdr_even_with_identical_parts(): void
+    {
+        $first = $this->repair('Admin');
+        $second = $first->replicate();
+        $second->serial_number = 'KEEP-02';
+        $second->save();
+        $name = ProcessName::firstOrCreate(['name' => 'Paint']);
+        $main = route('mains.show', $first->workorder_id);
+        foreach ([$first, $second] as $part) {
+            $part->tdrProcesses()->create(['process_names_id' => $name->id, 'processes' => [], 'sort_order' => 1]);
+        }
+        $page = $this->get($main)->assertOk();
+        foreach ([$first, $second] as $part) {
+            $url = route('tdrs.show', ['id' => $part->workorder_id, 'part_processes' => $part->id]);
+            $page->assertSee('data-part-url="'.$url.'"', false);
+            $this->get($url)->assertOk()->assertViewHas('initialTdrTab', 'tab-part-processes')
+                ->assertSee('data-initial-part-id="'.$part->id.'"', false);
+        }
+        $other = $this->createWorkorder();
+        $this->get(route('tdrs.show', ['id' => $other->id, 'part_processes' => $first->id]))
+            ->assertOk()->assertViewHas('initialTdrTab', 'tab-tdr')->assertDontSee('data-initial-part-id', false);
+    }
+
     public function test_main_shows_the_current_scrap_finding_without_writing_into_manual_notes(): void
     {
         $part = $this->repair('Admin');
@@ -179,8 +202,12 @@ class ScrapHistoryTest extends TestCase
         $this->assertSame('Completed', $states[$pass->id]);
         $this->assertSame('Cancelled', $states[$later->id]);
         $main = route('mains.show', $part->workorder_id);
+        $url = route('tdrs.show', ['id' => $part->workorder_id, 'part_processes' => $part->id]);
         $this->get($main)->assertOk()->assertSee('aria-controls="scrap-history-'.$part->id.'"', false)
+            ->assertSee('data-part-url="'.$url.'"', false)->assertSee('Not performed')
             ->assertSee('data-scrap-history hidden', false)->assertDontSee('Awaiting return');
+        $this->get($url)->assertOk()->assertViewHas('initialTdrTab', 'tab-part-processes')
+            ->assertSee('data-initial-part-id="'.$part->id.'"', false);
         $this->get(route('mains.scrap-processes', [$part->workorder_id, $scrap->id]))->assertOk()
             ->assertSee('2/3 performed')->assertSee('Scrap basis · Shot peening')->assertSee('Not performed');
         $this->get($body)->assertOk()->assertSee('Traveler #1 · 2/3 performed')

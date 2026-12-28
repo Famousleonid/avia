@@ -208,7 +208,8 @@
             color: var(--dir-text);
         }
 
-        .main-traveler-toggle {
+        .main-traveler-toggle,
+        .main-part-name {
             align-items: center;
             background: transparent;
             border: 0;
@@ -220,6 +221,8 @@
             text-align: left;
         }
 
+        .main-part-name:hover,
+        .main-part-name:focus-visible,
         .main-traveler-toggle:hover,
         .main-traveler-toggle:focus-visible {
             color: #6edff6;
@@ -1308,6 +1311,12 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                 ])->values();
                                             @endphp
                                             @if($mainProcessRows->isNotEmpty())
+                                                @php
+                                                    $partUrl = $isDraftMain ? null : route('tdrs.show', [
+                                                        'id' => $current_workorder->id, 'part_processes' => $tdr->id,
+                                                    ]);
+                                                    $states = $scrapStates->get($tdr->id, []);
+                                                @endphp
                                                 <div class="mt-2 ps-2">
                                                     <table
                                                         class="table table-sm table-dark table-bordered table-hover mb-2 align-middle dir-table">
@@ -1323,6 +1332,8 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                             <tr>
                                                                 <th colspan="5" class="text-start">
                                                                     <button type="button" class="main-traveler-toggle flex-wrap w-100" data-scrap-toggle
+                                                                            @if($partUrl) data-part-url="{{ $partUrl }}" title="{{ __('Click to expand or collapse. Double-click to open Part Processes.') }}" @endif
+                                                                            data-no-spinner
                                                                             aria-expanded="false" aria-controls="scrap-history-{{ $tdr->id }}">
                                                                         <span class="scrap-chevron" aria-hidden="true">▶</span>
                                                                         <strong>{{ $cmp->name ?? ('#'.$cmp->id) }}</strong>
@@ -1343,7 +1354,15 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     Process
                                                                 @else
                                                                     <div class="text-info">
-                                                                        {{ $cmp->name ?? ('#'.$cmp->id) }}&nbsp;&nbsp;
+                                                                        @if($partUrl)
+                                                                            <button type="button" class="main-part-name" data-part-url="{{ $partUrl }}"
+                                                                                    title="{{ __('Double-click to open Part Processes') }}" data-no-spinner>
+                                                                                {{ $cmp->name ?? ('#'.$cmp->id) }}
+                                                                            </button>
+                                                                        @else
+                                                                            {{ $cmp->name ?? ('#'.$cmp->id) }}
+                                                                        @endif
+                                                                        &nbsp;&nbsp;
                                                                         @if(isset($ecHolds[$tdr->id]))
                                                                             <span class="badge text-bg-danger" title="{{ $ecHolds[$tdr->id]['reference'] }} · {{ $ecHolds[$tdr->id]['reason'] }}">{{ $ecHolds[$tdr->id]['label'] }}</span>
                                                                             {{ $tdr->serial_number }}
@@ -1438,6 +1457,11 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                             <div class="main-traveler-process">
                                                                                 <span class="text-muted">{{ $travelerProcessIndex + 1 }}.</span>
                                                                                 <span class="main-traveler-process-name">{{ $travelerProcess->processName?->name ?? '—' }}</span>
+                                                                                @if(isset($states['traveler_performed'][$travelerGroup][$travelerProcess->id]))
+                                                                                    <span class="text-muted small">{{ $states['traveler_performed'][$travelerGroup][$travelerProcess->id] ? 'Performed' : 'Not performed' }}</span>
+                                                                                @elseif(isset($states[$travelerProcess->id]))
+                                                                                    <span class="text-muted small">{{ $states[$travelerProcess->id] }}</span>
+                                                                                @endif
                                                                             </div>
                                                                         @endforeach
                                                                     </div>
@@ -1458,6 +1482,9 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                         @endcan
                                                                         @if(filled($ecEntry?->approval_number))
                                                                             <span class="text-muted small ms-1">{{ $ecEntry->approval_number }}</span>
+                                                                        @endif
+                                                                        @if(isset($states[$pr->id]))
+                                                                            <span class="text-muted small ms-1">{{ $states[$pr->id] }}</span>
                                                                         @endif
                                                                     </td>
                                                                     <td><span class="main-readonly-ro">{{ $mainReadonlyText($pr->repair_order ?? '') }}</span></td>
@@ -1500,7 +1527,12 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                         </span>">
                                                                     {{ $dateUserName }}
                                                                 </td>
-                                                                <td>{{ $pr->processName->name ?? '—' }}</td>
+                                                                <td>
+                                                                    {{ $pr->processName->name ?? '—' }}
+                                                                    @if(isset($states[$pr->id]))
+                                                                        <span class="text-muted small ms-1">{{ $states[$pr->id] }}</span>
+                                                                    @endif
+                                                                </td>
 
                                                                 <td>
                                                                     <span class="main-readonly-ro {{ $processRoDisplay !== '' ? 'has-value' : 'is-empty' }}">{{ $processRoDisplay }}</span>
@@ -2212,11 +2244,36 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     </script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-            document.querySelectorAll('[data-scrap-toggle]').forEach(toggle => {
-                toggle.addEventListener('click', () => {
-                    const history = document.getElementById(toggle.getAttribute('aria-controls'));
+            document.querySelectorAll('[data-part-url], [data-scrap-toggle]').forEach(button => {
+                const history = document.getElementById(button.getAttribute('aria-controls'));
+                let pendingToggle;
+                const openPart = () => {
+                    clearTimeout(pendingToggle);
+                    window.location.assign(button.dataset.partUrl);
+                };
+                const toggleHistory = () => {
                     history.hidden = !history.hidden;
-                    toggle.setAttribute('aria-expanded', String(!history.hidden));
+                    button.setAttribute('aria-expanded', String(!history.hidden));
+                };
+                if (button.dataset.partUrl) {
+                    button.addEventListener('dblclick', openPart);
+                    button.addEventListener('keydown', event => {
+                        if (event.key !== 'Enter') return;
+                        event.preventDefault();
+                        openPart();
+                    });
+                }
+                button.addEventListener('click', event => {
+                    if (!history) {
+                        if (event.detail === 0) openPart();
+                        return;
+                    }
+                    clearTimeout(pendingToggle);
+                    if (!button.dataset.partUrl || event.detail === 0) {
+                        toggleHistory();
+                    } else if (event.detail === 1) {
+                        pendingToggle = setTimeout(toggleHistory, 350);
+                    }
                 });
             });
             document.querySelectorAll('[data-main-traveler-details]').forEach((detailsRow) => {

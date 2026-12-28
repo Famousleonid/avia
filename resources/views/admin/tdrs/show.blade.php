@@ -155,7 +155,7 @@
                             </button>
                         </li>
                         {{-- Temporary Part Processes tab (shown when user clicks Component Processes, hidden when switching to another tab) --}}
-                        <li class="nav-item d-none" role="presentation" id="tab-part-processes-li">
+                        <li class="nav-item {{ $initialTdrTab === 'tab-part-processes' ? '' : 'd-none' }}" role="presentation" id="tab-part-processes-li">
                             <button class="nav-link {{ $initialTdrTab === 'tab-part-processes' ? 'active' : '' }}" id="tab-part-processes" data-bs-toggle="tab"
                                     data-bs-target="#content-part-processes" type="button" role="tab">
                                 {{ __('Part Processes') }}
@@ -301,6 +301,9 @@
 
                 <div class="tab-content" id="tdrShowTabContent">
                     <div class="tab-pane fade {{ $initialTdrTab === 'tab-tdr' ? 'show active' : '' }}" id="content-tdr" role="tabpanel">
+                        @if($partUnavailable ?? false)
+                            <div class="alert alert-warning" role="status">{{ __('This part is no longer available in this work order.') }}</div>
+                        @endif
                         @include('admin.tdrs.partials.tdr-body')
                     </div>
                     {{-- Temporary Part Processes tab content --}}
@@ -321,7 +324,7 @@
                                     <div data-process-header-toolbar></div>
                                 </div>
                             </div>
-                            <div class="card-body p-2" id="componentProcessesTabBody">
+                            <div class="card-body p-2" id="componentProcessesTabBody" @isset($initialPartId) data-initial-part-id="{{ $initialPartId }}" @endisset>
                                 <div
                                     class="text-center py-5 text-muted">{{ __('Click a component processes button to load.') }}</div>
                             </div>

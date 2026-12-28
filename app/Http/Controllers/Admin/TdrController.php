@@ -1762,6 +1762,14 @@ class TdrController extends Controller
     public function show($id)
     {
         $viewData = $this->getShowData($id);
+        $partId = request()->query('part_processes');
+        if ($partId !== null) {
+            $available = is_string($partId) && ctype_digit($partId)
+                && Tdr::forWorkorder((int) $id)->visibleInActiveTable(true)->whereKey($partId)->exists();
+            $viewData['initialTdrTab'] = $available ? 'tab-part-processes' : 'tab-tdr';
+            $viewData['initialPartId'] = $available ? $partId : null;
+            $viewData['partUnavailable'] = ! $available;
+        }
         return view('admin.tdrs.show', $viewData);
     }
 

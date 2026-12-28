@@ -190,7 +190,7 @@ final class TdrScrapDetails
                 'tdrs.id as tdr_id', 'tdrs.serial_number', 'tdrs.qty', 'tdrs.replaced_by_tdr_id',
                 'c.name', 'c.part_number', 'author.name as author', 'operation.name as operation',
                 's.id', 's.process_id', 's.ec_register_entry_id', 's.ec_register_revision_id', 's.replacement_id',
-                's.basis_label', 's.decision_source', 's.scrapped_on', 's.reason', 's.description',
+                's.basis_label', 's.decision_source', 's.scrapped_on', 's.reason', 's.description', 's.process_states',
             ])->unique('tdr_id');
 
         $ids = $notes->pluck('ec_register_entry_id')->filter();
