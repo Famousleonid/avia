@@ -102,6 +102,9 @@ class TdrProcessTravelerGroupFormTest extends TestCase
                 'sort_order' => $i, 'in_traveler' => $group !== null, 'traveler_group' => $group,
                 'repair_order' => $ro, 'vendor_id' => $rowVendor?->id, 'ignore_row' => false, 'description' => 'Detail instruction '.$i]));
         }
+        $ec = ProcessName::firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'OTHER', 'form_number' => 'QA']);
+        $concession = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $ec->id, 'processes' => [],
+            'sort_order' => 0, 'in_traveler' => false, 'ignore_row' => false, 'description' => 'Standalone concession']);
         $hidden = $rows->first()->replicate(); $hidden->ignore_row = true; $hidden->description = 'Ignored operation'; $hidden->save();
         $otherTdr = $tdr->replicate(); $otherTdr->serial_number = 'OTHER-PART'; $otherTdr->save();
         $otherRow = $rows->first()->replicate(); $otherRow->tdrs_id = $otherTdr->id; $otherRow->description = 'Another part operation'; $otherRow->save();
@@ -115,6 +118,21 @@ class TdrProcessTravelerGroupFormTest extends TestCase
                 'traveler_group' => $stage === 'receiving' ? 2 : null, 'ignore_row' => false,
                 'description' => 'Inspection stage: '.$stage, 'repair_order' => 'R-LEGACY', 'vendor_id' => $vendor->id]));
         }
+        $vendorDefaults = [];
+        foreach (['Machining (AT)', 'Stress Relief', 'Machining (Outside)'] as $name) {
+            $pn = ProcessName::firstOrCreate(['name' => $name], ['process_sheet_name' => 'OTHER', 'form_number' => 'QA']);
+            $vendorDefaults[$name] = TdrProcess::create([
+                'tdrs_id' => $tdr->id, 'process_names_id' => $pn->id, 'processes' => [],
+                'sort_order' => 0, 'in_traveler' => false, 'ignore_row' => false, 'repair_order' => 'R-EXTERNAL',
+            ]);
+        }
+        $groupStress = $vendorDefaults['Stress Relief']->replicate();
+        $groupStress->in_traveler = true;
+        $groupStress->traveler_group = 1;
+        $groupStress->sort_order = 2;
+        $groupStress->repair_order = 'R-T1';
+        $groupStress->vendor_id = $external->id;
+        $groupStress->save();
         $before = TdrProcess::orderBy('id')->get()->map->getAttributes()->all();
         $this->actingAs($admin)->withSession(['auth.version' => (int) $admin->auth_version, 'password_hash_web' => $admin->getAuthPassword()]);
         foreach ([[1, $override->id], [2, $override->id], [1, null]] as [$selected, $selectedVendorId]) {
@@ -123,10 +141,21 @@ class TdrProcessTravelerGroupFormTest extends TestCase
                 ->assertDontSee('Ignored operation')->assertDontSee('Another part operation')->assertSee('Unnamed inspection still prints');
             $dom = new \DOMDocument(); @$dom->loadHTML($response->getContent()); $xpath = new \DOMXPath($dom);
             $response->assertDontSee('Inspection stage: outgoing')->assertDontSee('Inspection stage: receiving');
+            $response->assertDontSee('Standalone concession')->assertSee('Machining (EC)');
+            $this->assertCount(0, $xpath->query('//tr[@data-process-id="'.$concession->id.'"]'));
             foreach ($legacyInspections as $legacyInspection) {
                 $this->assertCount(0, $xpath->query('//tr[@data-process-id="'.$legacyInspection->id.'"]'));
             }
             $this->assertCount(1, $xpath->query('//tr[@data-process-id="'.$unnamed->id.'"]'));
+            foreach ($vendorDefaults as $name => $row) {
+                $cells = $xpath->query('//tr[@data-process-id="'.$row->id.'"]/td');
+                $outside = $name === 'Machining (Outside)';
+                $this->assertSame($outside ? 'R-EXTERNAL' : 'W'.$wo->number, trim($cells[3]->textContent));
+                $this->assertSame($outside ? '' : 'AT', trim($cells[4]->textContent));
+            }
+            $cells = $xpath->query('//tr[@data-process-id="'.$groupStress->id.'"]/td');
+            $this->assertSame('R-T1', trim($cells[3]->textContent));
+            $this->assertSame($selected === 1 && $selectedVendorId ? $override->name : $vendor->name, trim($cells[4]->textContent));
             $this->assertSame(2, substr_count($response->getContent(), '<strong>Receiving inspection</strong>'));
             $this->assertSame(2, substr_count($response->getContent(), '<strong>Outcoming inspection</strong>'));
             foreach ($rows as $row) {
@@ -142,6 +171,9 @@ class TdrProcessTravelerGroupFormTest extends TestCase
             foreach ($xpath->query('//tbody/tr[not(@data-process-id)]') as $tr) {
                 $cells = $xpath->query('./td', $tr);
                 $this->assertSame('', trim($cells[4]->textContent));
+                if (trim($cells[1]->textContent) !== '') {
+                    $this->assertSame('AT', trim($cells[3]->textContent));
+                }
             }
             if (getenv('TRAVELER_ROUTE_QA_EXPORT')) file_put_contents(base_path('codex-test-runtime/traveler-whole-route-t'.$selected.'.html'), $response->getContent());
         }
@@ -151,12 +183,31 @@ class TdrProcessTravelerGroupFormTest extends TestCase
                 $rows[4]->id => [0 => $external->id],
                 $rows[3]->id => [0 => $external->id], // Cannot override another Traveler group.
                 $otherRow->id => [0 => $external->id],
+                $vendorDefaults['Machining (AT)']->id => [0 => $external->id],
+                $vendorDefaults['Stress Relief']->id => [0 => $external->id],
+                $vendorDefaults['Machining (Outside)']->id => [0 => $external->id],
             ]]))->assertOk();
         $dom = new \DOMDocument(); @$dom->loadHTML($response->getContent()); $xpath = new \DOMXPath($dom);
         foreach ([[$rows[0], 'R-MACH', $vendor->name], [$rows[4], '', $external->name], [$rows[3], 'R-T2', $vendor->name]] as [$row, $ro, $expectedVendor]) {
             $cells = $xpath->query('//tr[@data-process-id="'.$row->id.'"]/td');
             $this->assertSame($ro, trim($cells[3]->textContent));
             $this->assertSame($expectedVendor, trim($cells[4]->textContent));
+        }
+        foreach ($vendorDefaults as $row) {
+            $cells = $xpath->query('//tr[@data-process-id="'.$row->id.'"]/td');
+            $this->assertSame('R-EXTERNAL', trim($cells[3]->textContent));
+            $this->assertSame($external->name, trim($cells[4]->textContent));
+        }
+        $at = Vendor::firstOrCreate(['name' => 'Aviatechnik Corporation']);
+        $response = $this->get(route('tdr-processes.travelForm', ['id' => $tdr->id, 'traveler_group' => 1,
+            'vendor_id' => $at->id, 'row_vendor_ids' => [$rows[0]->id => [0 => $at->id]]]))->assertOk();
+        $dom = new \DOMDocument();
+        @$dom->loadHTML($response->getContent());
+        $xpath = new \DOMXPath($dom);
+        foreach ([$rows[0], $rows[1]] as $row) {
+            $cells = $xpath->query('//tr[@data-process-id="'.$row->id.'"]/td');
+            $this->assertSame('W'.$wo->number, trim($cells[3]->textContent));
+            $this->assertSame('AT', trim($cells[4]->textContent));
         }
         $this->assertSame($before, TdrProcess::orderBy('id')->get()->map->getAttributes()->all());
     }
@@ -185,7 +236,8 @@ class TdrProcessTravelerGroupFormTest extends TestCase
             $printed = $xpath->query('//tr[@data-process-id]');
             $this->assertSame(array_map(fn ($i) => (string) $rows[$i]->id, $expected), array_map(fn ($tr) => $tr->getAttribute('data-process-id'), iterator_to_array($printed)));
             foreach ($expected as $position => $index) {
-                $this->assertSame('R-ROW-'.$index, trim($xpath->query('./td', $printed[$position])[3]->textContent));
+                $expectedRo = in_array($index, [1, 8], true) ? 'W'.$wo->number : 'R-ROW-'.$index;
+                $this->assertSame($expectedRo, trim($xpath->query('./td', $printed[$position])[3]->textContent));
             }
             $this->assertSame(2, substr_count($response->getContent(), '<strong>Outcoming inspection</strong>'));
             $this->assertSame(2, substr_count($response->getContent(), '<strong>Receiving inspection</strong>'));

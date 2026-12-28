@@ -1,5 +1,6 @@
 @php
     $printMarkFormKey = 'traveler';
+    $workOrderNumber = filled($current_wo->number) ? 'W'.$current_wo->number : '';
     $printableProcessRows = $tdrProcesses->reject(fn ($row) => $row->processName?->hasIdentity('EC'));
     $figureWarnings = \App\Services\TravelerProcessTemplates::figureWarningsForProcesses($printableProcessRows);
 @endphp
@@ -417,7 +418,7 @@
 
         <div class="parent">
             <div class="div1" style="text-align: end"> <strong>WO No.</strong></div>
-            <div class="div2 border-b" style="text-align: center">{{ filled($current_wo->number) ? 'W'.$current_wo->number : '' }}</div>
+            <div class="div2 border-b" style="text-align: center">{{ $workOrderNumber }}</div>
             <div class="div3" style="text-align: end"> <strong>Description</strong></div>
             <div class="div4 border-b ps-2"> {{ $current_tdr->component->name }} ( {{ $current_tdr->component->ipl_num }})</div>
             <div class="div5" style="text-align: end"> <strong>P/N</strong></div>
@@ -470,6 +471,7 @@
                 // sort_order values interleave its members with standalone work.
                 $travelerBlocks = collect($processLines)->filter(fn ($line) => $line['inTraveler'])
                     ->groupBy(fn ($line) => (int) ($line['tp']->traveler_group ?: 1));
+                $groupVendors = $travelerBlocks->map(fn ($block) => $block->first()['tp']->vendor?->name ?? '');
                 $printedGroups = [];
                 $processLines = collect($processLines)->flatMap(function ($line) use ($travelerBlocks, &$printedGroups) {
                     if (!$line['inTraveler']) return [$line];
@@ -482,15 +484,18 @@
                 $previousTravelerGroup = null;
                 $previousSelectedTraveler = false;
                 $previousIsOutgoingInspection = false;
-                $isOutgoingInspection = static function ($process): bool {
+                $inspectionStage = static function ($process): ?string {
                     $names = array_map(static fn ($name) => strtolower(trim($name)), [
                         $process->processName?->name ?? '', $process->processName?->identityName() ?? '',
                     ]);
-                    $isInspection = count(array_intersect($names, ['inspect', 'outcoming inspection', 'outgoing inspection'])) > 0;
+                    $isInspection = count(array_intersect($names, ['inspect', 'outcoming inspection', 'outgoing inspection', 'receiving inspection'])) > 0;
                     if ($isInspection && preg_match('/\binspection\s+stage\s*:\s*(receiving|outgoing)\b/i', (string) $process->description, $stage)) {
-                        return strtolower($stage[1]) === 'outgoing';
+                        return strtolower($stage[1]);
                     }
-                    return count(array_intersect($names, ['outcoming inspection', 'outgoing inspection'])) > 0;
+                    if (in_array('receiving inspection', $names, true)) {
+                        return 'receiving';
+                    }
+                    return array_intersect($names, ['outcoming inspection', 'outgoing inspection']) ? 'outgoing' : null;
                 };
                 $receivingInspectionRenderedForBlock = false;
             @endphp
@@ -514,8 +519,21 @@
                         fn ($id) => $rowVendorNames[$tp->id][$id] ?? $rowVendorNames[$tp->id][0] ?? $tp->vendor?->name ?? '',
                         $specificationIds
                     );
+                    if ($inTraveler) {
+                        $printVendor = $selectedTravelerLine && filled($vendorName)
+                            ? $vendorName
+                            : $groupVendors->get($currentTravelerGroup);
+                    } else {
+                        $printVendor = $rowVendorNamesForOperations[0];
+                        if (blank($printVendor) && $tp->processName?->hasIdentity(['Machining (AT)', 'Stress Relief'])) {
+                            $printVendor = 'AT';
+                        }
+                    }
+                    $multipleVendors = !$inTraveler && count(array_unique($rowVendorNamesForOperations)) > 1;
+                    $isAt = !$multipleVendors && in_array(strtolower(trim($printVendor)), ['at', 'aviatechnik corporation'], true);
                     $normalizedProcessName = strtoupper($tp->processName?->identityName() ?? '');
-                    $currentIsOutgoingInspection = $isOutgoingInspection($tp);
+                    $currentInspectionStage = $inspectionStage($tp);
+                    $currentIsOutgoingInspection = $currentInspectionStage === 'outgoing';
                     $isNdt6TravelerLine = $inTraveler && (
                         str_starts_with($normalizedProcessName, 'NDT-6')
                         || $normalizedProcessName === 'EDDY CURRENT TEST'
@@ -541,7 +559,7 @@
                     <tr class="{{ $selectedTravelerLine ? 'traveler-selected' : '' }}"><td class="div1 border-l-b-r " style="min-height: 36px; align-content: center">{{ $dateRows }}</td>
                     <td class="div2 border-r-b fs-9" style="min-height: 36px; align-content: center"><strong>{{ __('Outcoming inspection') }}</strong></td>
                     <td class="div3 border-r-b fs-9" style="min-height: 36px; align-content: center">{{ __('Visual') }}</td>
-                    <td class="div4 border-r-b " style="min-height: 36px; align-content: center">{{ __('N/A') }}</td>
+                    <td class="div4 border-r-b " style="min-height: 36px; align-content: center">AT</td>
                     <td class="div5 border-r-b " style="min-height: 36px; align-content: center"></td>
                     <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>
                     <td class="div7 border-r-b" style="min-height: 36px; align-content: center"></td>
@@ -594,19 +612,17 @@
                     @if($hasOperationList)</ol>@endif
                 </td>
                 <td class="div4 border-r-b " style="min-height: 36px; align-content: center">
-                    {{ $tp->repair_order }}
+                    {{ $currentInspectionStage ? 'AT' : ($isAt ? $workOrderNumber : $tp->repair_order) }}
                 </td>
                 <td class="div5 border-r-b " style="min-height: 36px; align-content: center">
-                    @if($inTraveler)
-                        {{ $selectedTravelerLine ? ($vendorName ?: ($tp->vendor?->name ?? '')) : ($tp->vendor?->name ?? '') }}
-                    @elseif(count(array_unique($rowVendorNamesForOperations)) > 1)
+                    @if($multipleVendors)
                         <ol class="operation-list">
                             @foreach($rowVendorNamesForOperations as $operationVendorName)
                                 <li>{{ $operationVendorName }}</li>
                             @endforeach
                         </ol>
                     @else
-                        {{ $rowVendorNamesForOperations[0] }}
+                        {{ $isAt ? 'AT' : $printVendor }}
                     @endif
                 </td>
                 <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>

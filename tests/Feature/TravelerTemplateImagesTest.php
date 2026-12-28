@@ -161,8 +161,9 @@ class TravelerTemplateImagesTest extends TestCase
                 @$dom->loadHTML($html);
                 $xpath = new \DOMXPath($dom);
                 $row = $xpath->query('//tr[td/strong[text()="Outcoming inspection"]]')->item(0);
-                $this->assertSame('N/A', trim($xpath->query('./td[4]', $row)->item(0)->textContent));
-                $this->assertSame('AT', trim($xpath->query('./td[5]', $row)->item(0)->textContent));
+                $this->assertSame('AT', trim($xpath->query('./td[4]', $row)->item(0)->textContent));
+                $this->assertSame('', trim($xpath->query('./td[5]', $row)->item(0)->textContent));
+                $this->assertSame('AT', trim($xpath->query('//tr[td[contains(., "Inspection stage: receiving")]]/td[4]')->item(0)->textContent));
             }
             $step->delete();
         }
