@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Admin\TdrPrintFormController;
 use App\Models\Component;
 use App\Models\ManualPartGroup;
 use App\Models\Necessary;
 use App\Models\Tdr;
 use App\Models\Unit;
+use App\Models\WorkorderAssyConfigurationChoice;
 use App\Services\LogCardAssemblyIdentity;
 use App\Services\ManualPartGroupCompositionResolver;
 use App\Services\PartGroupCoverageResolver;
@@ -18,6 +20,78 @@ use Tests\TestCase;
 class AssyConfigurationChoiceTest extends TestCase
 {
     use BuildsDomainData, DatabaseTransactions;
+
+    public function test_catalog_base_kit_applies_to_multiple_workorders_and_respects_work_scope(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $manual = $this->createManual();
+        $unit = $this->createUnit(['manual_id' => $manual->id]);
+        $overhaul = $this->createOverhaulInstruction();
+        $head = $this->part($manual->id, '3-810C', 'DRAG-STRUT');
+        $parent = $this->assy($manual->id, $head);
+        $base = $this->assy($manual->id, $this->part($manual->id, '5-1C', 'STRUT-BASE'));
+        $sb = $this->assy($manual->id, $this->part($manual->id, '5-1D', 'STRUT-SB'));
+        $washer = $this->createComponent($manual, ['ipl_num' => '5-50', 'part_number' => 'BASE-WASHER', 'kit' => true, 'units_assy' => 12]);
+        $bolt = $this->createComponent($manual, ['ipl_num' => '5-70C', 'part_number' => 'SB-BOLT', 'kit' => true, 'units_assy' => 5]);
+        $outside = $this->createComponent($manual, ['ipl_num' => '6-10', 'part_number' => 'OUTSIDE', 'kit' => true]);
+        $base->coverages()->create(['component_id' => $washer->id, 'qty' => 2]);
+        $sb->coverages()->create(['component_id' => $bolt->id, 'qty' => 3]);
+        $baseEdge = $parent->coverages()->create(['covered_manual_part_group_option_id' => $base->id,
+            'choice_slot' => 'figure_5', 'qty' => 2]);
+        $sbEdge = $parent->coverages()->create(['covered_manual_part_group_option_id' => $sb->id,
+            'choice_slot' => 'figure_5', 'qty' => 1]);
+
+        $this->actingAs($admin)->withSession([
+            'auth.version' => (int) $admin->auth_version,
+            'password_hash_web' => $admin->getAuthPassword(),
+        ]);
+        $groupForm = ['type' => 'assy', 'name' => 'Drag Strut', 'applies_to' => ManualPartGroup::validScopes(),
+            'component_ids' => [$head->id], 'default_component_id' => $head->id];
+        $groupRoute = route('manuals.part-groups.update', [$manual, $parent->group]);
+        $this->putJson($groupRoute, $groupForm + ['kit_default_coverage_ids' => [$baseEdge->id, $sbEdge->id]])->assertUnprocessable();
+        $this->putJson($groupRoute, $groupForm + ['kit_default_coverage_ids' => [$baseEdge->id]])->assertOk();
+        $this->assertTrue($baseEdge->fresh()->is_kit_default);
+
+        $workorder = ['unit_id' => $unit->id, 'user_id' => $admin->id, 'instruction_id' => $overhaul->id];
+        $assembly = ['scope_type' => Unit::SCOPE_PART_GROUP_OPTION, 'scope_part_group_option_id' => $parent->id];
+        $first = $this->createWorkorder($workorder + $assembly);
+        $second = $this->createWorkorder($workorder + $assembly);
+        WorkorderAssyConfigurationChoice::create(['workorder_id' => $second->id, 'parent_option_id' => $parent->id,
+            'choice_slot' => 'figure_5', 'selected_coverage_id' => $sbEdge->id]);
+        $print = app(TdrPrintFormController::class);
+        $kit = fn ($wo) => $print->kitRows($wo)->mapWithKeys(fn ($row) => [$row['component']['part_number'] => (int) $row['qty']])->all();
+        $this->assertSame(['BASE-WASHER' => 4], $kit($first));
+        $this->assertSame($kit($first), $kit($second));
+        $this->assertArrayHasKey($bolt->id, app(WorkorderPartScopeResolver::class)->componentQuantities($second));
+        $this->assertTrue($second->usesStdProcesses());
+        $this->get(route('tdrs.show', $second->id))->assertOk()->assertViewHas('kitPrlCount', 1)
+            ->assertSee(route('tdrs.ndtStd', $second->id));
+        $this->get(route('tdrs.kitForm', $second->id))->assertOk()->assertSee('BASE-WASHER')->assertDontSee('SB-BOLT');
+        Tdr::create(['workorder_id' => $second->id, 'component_id' => $bolt->id, 'order_component_id' => $bolt->id,
+            'necessaries_id' => Necessary::firstOrCreate(['name' => 'Order New'])->id, 'qty' => 3]);
+        $this->get(route('tdrs.prlForm', $second->id))->assertOk()->assertSee('SB-BOLT')->assertDontSee('BASE-WASHER');
+
+        $part = $this->createWorkorder($workorder + ['scope_type' => Unit::SCOPE_COMPONENT, 'scope_component_id' => $head->id]);
+        $this->assertSame([], $kit($part));
+        $kitGroup = ManualPartGroup::create(['manual_id' => $manual->id, 'type' => 'kit', 'behavior' => 'bundle',
+            'name' => 'Work Scope KIT', 'code' => 'BASE-SCOPE-KIT']);
+        $kitGroup->options()->create(['part_number' => $head->part_number, 'ipl_num' => $head->ipl_num,
+            'option_kind' => 'kit', 'is_default' => true])->coverages()->create(['component_id' => $washer->id, 'qty' => 2]);
+        $this->assertSame(['BASE-WASHER' => 2], $kit($part));
+        $single = $this->createWorkorder($workorder + ['scope_type' => Unit::SCOPE_COMPONENT, 'scope_component_id' => $washer->id]);
+        $this->assertSame(['BASE-WASHER' => 1], $kit($single));
+        $crossout = route('tdrs.kit-crossouts.update', [$single, $washer]);
+        $this->patchJson($crossout, ['crossed_out' => true])->assertOk()->assertJsonPath('crossed_out', true);
+        $this->assertTrue($print->kitRows($single)->sole()['prl_crossed_out']);
+        $this->patchJson($crossout, ['crossed_out' => false])->assertOk()->assertJsonPath('crossed_out', false);
+        $this->assertFalse($print->kitRows($single)->sole()['prl_crossed_out']);
+        $complete = $this->createWorkorder($workorder + ['scope_type' => Unit::SCOPE_FULL_UNIT]);
+        $this->assertEquals(['BASE-WASHER' => 12, 'SB-BOLT' => 5, $outside->part_number => 1], $kit($complete));
+
+        $repair = $this->createWorkorder(['instruction_id' => $this->createInstruction(['name' => 'Repair'])->id] + $workorder + $assembly);
+        $this->assertSame([], $kit($repair));
+        $this->get(route('tdrs.kitForm', $repair->id))->assertRedirect(route('tdrs.prlForm', $repair->id));
+    }
 
     public function test_selected_upper_torque_link_is_included_once_and_not_separately_ordered(): void
     {

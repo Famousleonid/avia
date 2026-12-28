@@ -81,6 +81,8 @@ Run:
 
 The analyzer supports `.xls` and `.xlsx` through the project's PhpSpreadsheet dependency. It aggregates numbered CSVs, validates Parts, maps workbook tabs, and writes:
 
+For an explicitly user-approved Parts/ASSY-only PDF package with no workbook, pass `--allow-no-workbook` to both the renderer and analyzer. The analyzer then validates/reconciles Parts and records the other stages as N/A; it produces no process/SB/Log Card/Check Sheet assignments and never invents a workbook. Without this explicit flag, a missing workbook remains an error.
+
 - `parts.csv` — canonical basic Parts import;
 - `component_flags.json` — additive flags by IPL;
 - `in_process_check_sheet.json` — manual-specific tasks/stages/references and empty stamp slots, with source evidence (not a shared default checklist);
@@ -111,7 +113,7 @@ For each source IPL:
 
 For LLP, match both normalized part number and normalized name. A repeated part number or weak/ambiguous name match requires review.
 
-For SB, identify existing records by normalized AC MFG SB number. Do not replace or duplicate a differing existing bulletin silently.
+For SB, identify existing records by a meaningful normalized AC MFG SB number. A blank or placeholder such as `N/A` is not an identity: use the explicit OEM SB number to keep distinct source bulletins separate, preserving the original AC value. Audit duplicate or ambiguous OEM identities. Do not replace or duplicate a differing existing bulletin silently.
 
 ### 5. Ask only about real conflicts
 

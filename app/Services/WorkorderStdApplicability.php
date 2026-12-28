@@ -10,10 +10,12 @@ class WorkorderStdApplicability
 {
     public function exclusionReason(Workorder $workorder, string $type, ?WorkorderStdProcess $process = null): ?string
     {
+        if (! $workorder->hasStdProcessScope()) {
+            return 'Not applicable to Part / Assembly';
+        }
+
         if ($process?->ignore_row) {
-            return app(WorkorderScopeService::class)->businessSelectionForWorkorder($workorder)['mode'] === WorkorderScopeService::MODE_PART_ASSEMBLY
-                ? 'Ignored for Part / Assembly'
-                : 'Ignored';
+            return 'Ignored';
         }
 
         // Use the same quantity/alternative/KIT/ASSY filtering as the printed
@@ -47,5 +49,23 @@ class WorkorderStdApplicability
         $current ??= new WorkorderStdProcess(['std_type' => $type, 'ignore_row' => $process->ignore_row]);
 
         return $this->exclusionReason($workorder, $type, $current) === null;
+    }
+
+    public function appliesToActiveWork(WorkorderStdProcess|TdrProcess $process): bool
+    {
+        if ($process instanceof WorkorderStdProcess) {
+            return $process->workorder?->usesStdProcesses() && $this->appliesTo($process);
+        }
+
+        if ($process->tdr?->isScrapped()) {
+            return false;
+        }
+
+        if (in_array($process->processName?->identityName(), WorkorderStdListProcessesService::NAME_BY_KEY, true)
+            && ! $process->tdr?->workorder?->usesStdProcesses()) {
+            return false;
+        }
+
+        return $this->appliesTo($process);
     }
 }

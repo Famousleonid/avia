@@ -27,6 +27,9 @@ window.TdrshowConfig0 = {
 };
 </script>
 <script src="{{ asset('js/tdrs/show/page-actions.js') }}?v={{ filemtime(public_path('js/tdrs/show/page-actions.js')) }}"></script>
+@if($current_wo->usesStdReview() || $current_wo->canApplyStdReview(auth()->user()))
+    <script src="{{ asset('js/tdrs/show/std-paper-counts.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/std-paper-counts.js')) }}" defer></script>
+@endif
 @include('admin.tdrs.partials.component-inspection-scripts')
 <script>
 window.TdrshowConfig1 = {
@@ -195,6 +198,8 @@ window.TdrshowConfig1InitTransfers = function () {
 };
 </script>
 <script src="{{ asset('js/quantum-traveler-rebind.js') }}?v={{ filemtime(public_path('js/quantum-traveler-rebind.js')) }}"></script>
+<script src="{{ asset('js/scrap-assembly.js') }}?v={{ filemtime(public_path('js/scrap-assembly.js')) }}"></script>
+<script src="{{ asset('js/scrap-reasons.js') }}?v={{ filemtime(public_path('js/scrap-reasons.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/tabs.js') }}?v={{ filemtime(public_path('js/tdrs/show/tabs.js')) }}"></script>
 <script src="{{ asset('js/tdrs/show/workorder-form-handler.js') }}"></script>
 <script src="{{ asset('js/tdrs/show/pdf-badge-handler.js') }}?v={{ hash_file('sha256', public_path('js/tdrs/show/pdf-badge-handler.js')) }}"></script>

@@ -24,6 +24,7 @@ class TdrMachiningSelectionTest extends TestCase
             $wo = $this->createWorkorder(['user_id' => $user->id]);
             $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'LEGACY-'.$role, 'name' => 'Rod']);
             $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id]);
+            $tdr->forceFill(['standalone_ec_workflow' => false])->save();
             $this->flushSession(); $this->actingAs($user);
             $rows = [];
             foreach ([$first, $second] as $kind) {
@@ -59,6 +60,7 @@ class TdrMachiningSelectionTest extends TestCase
         $wo = $this->createWorkorder(['user_id' => $user->id]);
         $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'MACH-QA', 'name' => 'Rod']);
         $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id]);
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $this->actingAs($user);
         $choices = [];
         foreach (['AT', 'EC', 'Outside', 'NDT'] as $kind) {

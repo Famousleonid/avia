@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\QuantumRoLine;
+use App\Models\{Component, EcRegisterEntry, ProcessName, QuantumRoLine, Tdr, TdrProcess};
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\BuildsDomainData;
 use Tests\TestCase;
@@ -91,6 +91,8 @@ class MainQuantumRoTest extends TestCase
     {
         $first = \App\Models\ProcessName::create(['name' => 'Plan First', 'process_sheet_name' => 'QA', 'code' => 'PLAN1', 'sp_sort_order' => 1, 'show_in_process_picker' => true]);
         $second = \App\Models\ProcessName::create(['name' => 'Plan Second', 'process_sheet_name' => 'QA', 'code' => 'PLAN2', 'sp_sort_order' => 2, 'show_in_process_picker' => true]);
+        $ec = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'show_in_process_picker' => true]);
+        $ril = ProcessName::query()->firstOrCreate(['name' => 'RIL'], ['process_sheet_name' => 'RIL', 'show_in_process_picker' => true]);
         $part = new \App\Models\Component(['part_number' => 'PART-PLAN', 'name' => 'Planned part']);
         $tdr = new \App\Models\Tdr(['serial_number' => 'SN1']);
         $make = function ($id, $name, $attrs = []) {
@@ -101,9 +103,12 @@ class MainQuantumRoTest extends TestCase
         $tdr->setRelation('component', $part)->setRelation('tdrProcesses', collect([
             $make(1, $first, ['date_start' => '2026-10-01', 'date_finish' => '2026-10-02']),
             $make(2, $second, ['ignore_row' => true]),
-            $make(3, $second, ['in_traveler' => true, 'traveler_group' => 1]),
-            $make(4, $first, ['in_traveler' => true, 'traveler_group' => 1]),
+            $make(3, $ec, ['in_traveler' => true, 'traveler_group' => 1]),
+            $make(4, $ec, ['in_traveler' => true, 'traveler_group' => 2]),
             $make(5, $second),
+            $make(6, $ril, ['in_traveler' => true, 'traveler_group' => 3]),
+            $make(7, $second, ['in_traveler' => true, 'traveler_group' => 1]),
+            $make(8, $first, ['in_traveler' => true, 'traveler_group' => 1]),
         ]));
         $lines = collect([
             new QuantumRoLine(['pn' => 'PART-PLAN', 'serial_number' => 'SN1', 'bom_ref' => 'PLAN1', 'ro_number' => 'R1', 'returned_date' => '2026-10-02']),
@@ -114,6 +119,12 @@ class MainQuantumRoTest extends TestCase
         $this->assertFalse($matrix['columns'][$key]['complete']);
         $this->assertTrue($matrix['columns'][json_encode(['PART-PLAN', 'SN2'])]['complete']);
         $rows = collect($matrix['rows'])->keyBy('label');
+        $this->assertTrue($rows->has('EC'));
+        $this->assertArrayNotHasKey('pending', $rows['EC']);
+        $this->assertTrue($rows->has('RIL'));
+        $this->assertArrayNotHasKey('pending', $rows['RIL']);
+        $this->assertFalse($rows->has('Traveler 2'));
+        $this->assertFalse($rows->has('Traveler 3'));
         $this->assertSame([2], $rows['Traveler 1']['pending'][$key]);
         $this->assertSame([3], $rows['Plan Second']['pending'][$key]);
         foreach ($tdr->tdrProcesses as $process) $process->date_finish = '2026-10-03';
@@ -130,13 +141,124 @@ class MainQuantumRoTest extends TestCase
         $part = \App\Models\Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'PLAN-ONLY', 'name' => 'No RO yet', 'ipl_num' => '1-1']);
         $tdr = \App\Models\Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'serial_number' => 'PLAN-SN', 'qty' => 1]);
         $name = \App\Models\ProcessName::create(['name' => 'Planned operation', 'process_sheet_name' => 'QA', 'show_in_process_picker' => true]);
+        $ril = ProcessName::query()->firstOrCreate(['name' => 'RIL'], ['process_sheet_name' => 'RIL', 'show_in_process_picker' => true]);
+        $next = ProcessName::create(['name' => 'Planned finishing', 'process_sheet_name' => 'QA', 'show_in_process_picker' => true]);
         \App\Models\TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $name->id, 'sort_order' => 1]);
+        TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $ril->id, 'sort_order' => 2]);
+        TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $next->id, 'sort_order' => 3]);
         $user = $this->createUserWithRole('Manager');
         $html = $this->actingAs($user)->getJson(route('mains.quantum-ro-lines', $wo))->assertOk()->json('html');
         $this->assertStringContainsString('PLAN-ONLY', $html);
         $this->assertStringContainsString('Planned operation', $html);
         $this->assertStringContainsString('Process 1: not sent, RO not assigned', $html);
+        $this->assertMatchesRegularExpression('/<th scope="row">RIL<\/th>\s*<td[^>]*>\s*<span class="main-ro-orders">\s*<\/span>/', $html);
+        $this->assertMatchesRegularExpression('/<th scope="row">Planned finishing<\/th>\s*<td[^>]*>\s*<span class="main-ro-orders">\s*<span[^>]*>2<\/span>/', $html);
+        $this->assertStringNotContainsString('Process 3: not sent, RO not assigned', $html);
         $this->assertStringNotContainsString('main-ro-part-complete', $html);
+    }
+
+    public function test_not_required_closes_only_the_ec_and_marks_its_linked_machining_in_ro_envelope(): void
+    {
+        $wo = $this->createWorkorder();
+        $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'NR-PART', 'name' => 'Cylinder', 'ipl_num' => '1-1']);
+        $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'serial_number' => 'NR-SN', 'qty' => 1]);
+        $ecName = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'show_in_process_picker' => true]);
+        $machiningName = ProcessName::query()->firstOrCreate(['name' => 'Machining (EC)'], ['process_sheet_name' => 'Machining', 'show_in_process_picker' => true]);
+        $machining = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $machiningName->id,
+            'processes' => [123], 'sort_order' => 1, 'repair_order' => 'AT', 'date_start' => '2026-12-03']);
+        $companion = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $ecName->id,
+            'processes' => [123], 'sort_order' => 2]);
+        $entry = EcRegisterEntry::create(['workorder_id' => $wo->id, 'tdr_process_id' => $companion->id,
+            'description' => $part->name, 'affected_part_number' => $part->part_number, 'approval_number' => '  nOt  ReQuIrEd  ']);
+        $manager = $this->createUserWithRole('Manager');
+        $read = fn () => $this->actingAs($manager)->getJson(route('mains.quantum-ro-lines', $wo))->assertOk()->json('html');
+
+        $html = $read();
+        $this->assertSame(2, substr_count($html, 'main-ro-ec-not-required'));
+        $this->assertStringContainsString('Details for Machining (EC) — Not required', $html);
+        $this->assertStringContainsString('>AT</button>', $html);
+        $this->assertStringNotContainsString('bi-arrow-right', $html);
+        $this->assertStringNotContainsString('main-ro-part-complete', $html);
+
+        $machining->update(['date_finish' => '2026-12-06']);
+        $entry->update(['sent_on' => '2026-12-02']);
+        $html = $read();
+        $this->assertSame(2, substr_count($html, 'main-ro-ec-not-required'));
+        $this->assertStringContainsString('Sent: <span>02/Dec/2026</span>', $html);
+        $this->assertStringNotContainsString('bi-arrow-right', $html);
+        $this->assertSame(3, substr_count($html, 'main-ro-part-complete'));
+        $this->assertNull($companion->fresh()->date_finish);
+
+        $secondEc = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $ecName->id,
+            'processes' => [123], 'sort_order' => 3, 'standalone_ec_only' => true]);
+        $entry->update(['approval_number' => 'Submitted']);
+        EcRegisterEntry::create(['workorder_id' => $wo->id, 'tdr_process_id' => $secondEc->id,
+            'description' => $part->name, 'affected_part_number' => $part->part_number, 'approval_number' => 'Not required']);
+        $html = $read();
+        $this->assertSame(1, substr_count($html, 'main-ro-ec-not-required'));
+        $this->assertStringNotContainsString('Details for Machining (EC) — Not required', $html);
+        $this->assertStringContainsString('bi-arrow-right', $html);
+
+        $entry->update(['approval_number' => 'Not required']);
+        $secondEc->update(['standalone_ec_only' => false]);
+        $html = $read();
+        $this->assertSame(2, substr_count($html, 'main-ro-ec-not-required'));
+        $this->assertStringNotContainsString('Details for Machining (EC) — Not required', $html);
+    }
+
+    public function test_ec_status_in_ro_envelope_follows_its_register_entry_and_exact_serial(): void
+    {
+        $wo = $this->createWorkorder();
+        $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'EC-PART', 'name' => 'Cylinder Tube', 'ipl_num' => '1-1']);
+        $name = ProcessName::query()->firstOrCreate(['name' => 'EC'], ['process_sheet_name' => 'EC', 'show_in_process_picker' => true]);
+        $processes = [];
+        foreach (['SN-1', 'SN-2'] as $serial) {
+            $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id, 'serial_number' => $serial, 'qty' => 1]);
+            $processes[] = TdrProcess::create(['tdrs_id' => $tdr->id, 'process_names_id' => $name->id, 'sort_order' => 1]);
+        }
+        $entry = EcRegisterEntry::create(['workorder_id' => $wo->id, 'tdr_process_id' => $processes[0]->id,
+            'description' => $part->name, 'affected_part_number' => $part->part_number,
+            'approval_number' => 'CONC-120']);
+        $unlinked = EcRegisterEntry::create(['workorder_id' => $wo->id, 'description' => $part->name, 'affected_part_number' => $part->part_number,
+            'approval_number' => 'Ambiguous EC', 'issue_date' => '2026-12-03']);
+        $user = $this->createUserWithRole('Manager');
+        $read = fn () => $this->actingAs($user)->getJson(route('mains.quantum-ro-lines', $wo))->assertOk()->json('html');
+        $emptyCell = fn ($serial) => '/<td data-ro-pn="EC-PART" data-ro-serial="'.$serial.'"[^>]*>\s*<span class="main-ro-orders">\s*<\/span>\s*<\/td>/';
+
+        $draft = $read();
+        $this->assertMatchesRegularExpression($emptyCell('SN-1'), $draft);
+        $this->assertMatchesRegularExpression($emptyCell('SN-2'), $draft);
+        $this->assertStringNotContainsString('main-ro-part-complete', $draft);
+
+        $entry->update(['sent_on' => '2026-12-02']);
+        $sent = $read();
+        $this->assertMatchesRegularExpression('/main-ro-number main-ro-ec main-ro-ec-sent"\s+aria-expanded="false"\s+aria-label="Details for EC — Sent, awaiting reply"/', $sent);
+        $this->assertMatchesRegularExpression('/<i class="bi bi-arrow-right" aria-hidden="true"><\/i>\s*<\/button>/', $sent);
+        $this->assertStringContainsString('Sent: <span>02/Dec/2026</span>', $sent);
+        $this->assertMatchesRegularExpression($emptyCell('SN-2'), $sent);
+        $this->assertStringNotContainsString('Ambiguous EC', $sent);
+        $this->assertStringNotContainsString('main-ro-part-complete', $sent);
+
+        $entry->update(['status' => 'rejected']);
+        $undated = $read();
+        $this->assertStringContainsString('bi bi-arrow-right', $undated);
+        $this->assertStringNotContainsString('bi bi-box-arrow-in-left', $undated);
+
+        $entry->update(['status' => 'approved', 'issue_date' => '2026-12-04']);
+        $received = $read();
+        $this->assertMatchesRegularExpression('/main-ro-number main-ro-ec main-ro-returned"\s+aria-expanded="false"\s+aria-label="Details for EC — Received"/', $received);
+        $this->assertMatchesRegularExpression('/<i class="bi bi-box-arrow-in-left" aria-hidden="true"><\/i>\s*<\/button>/', $received);
+        $this->assertStringContainsString('Issue Date: <span>04/Dec/2026</span>', $received);
+        $this->assertSame(3, substr_count($received, 'class="main-ro-part-complete"'));
+        $this->assertMatchesRegularExpression($emptyCell('SN-2'), $received);
+        $this->assertNull($processes[0]->fresh()->date_start);
+        $this->assertNull($processes[0]->fresh()->date_finish);
+
+        $entry->delete();
+        $this->assertStringNotContainsString('Ambiguous EC', $read());
+        $processes[0]->delete();
+        $unlinked->update(['approval_number' => 'Unlinked EC']);
+        $this->assertStringContainsString('Approval No. <span>Unlinked EC</span>', $read());
     }
 
     public function test_internal_operations_show_at_with_their_own_dates_and_status(): void

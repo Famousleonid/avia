@@ -1,6 +1,11 @@
 @php
     $canEditPartReceipts = auth()->user()?->hasAnyRole('Admin|Manager');
     $formatQty = fn ($qty) => rtrim(rtrim(number_format($qty, 4, '.', ''), '0'), '.');
+    $showNeedsPaint = $current_workorder->usesStdReview();
+    $paintParts = $showNeedsPaint
+        ? \App\Models\Component::whereKey(collect($prl_parts)->pluck('paint_candidate_id')->filter()->unique()->values())->get(['id', 'manual_id'])->keyBy('id')
+        : collect();
+    $paintOptionsByManual = [];
 @endphp
             <div class="modal-header">
                 <h4 class="modal-title" id="orderModalLabel{{ $current_workorder->number }}">Part Replacement List <span class="text-info">w{{ $current_workorder->number }}</span></h4>
@@ -36,9 +41,10 @@
                                 data-direction="asc">{{__('Part Number')}}</th>
                             <th class="main-prl-qty" data-direction="asc">{{__('QTY')}}</th>
                             <th scope="col" class="main-prl-qty" title="Quantity reserved on this WO in the Quantum snapshot">Qty Res</th>
-                            <th class="main-prl-qty" title="Received quantity" hidden>Rec.<br>QTY</th>
+                            <th class="main-prl-qty" title="Received quantity"{{ $showNeedsPaint ? '' : ' hidden' }}>Rec.<br>QTY</th>
                             <th hidden>{{__('PO NO.')}}</th>
                             <th hidden>{{__('Received')}}</th>
+                            @if($showNeedsPaint)<th scope="col">Needs Paint</th>@endif
                         </tr>
                         </thead>
                         <tbody>
@@ -59,7 +65,7 @@
                                 @else {{$currentComponent->part_number ?? ''}} @endif </td>
                                 <td class="main-prl-qty"> {{$part->qty}} </td>
                                 <td class="main-prl-qty" @if($quantumReserve) title="Quantum P/N: {{ $quantumReserve['pn'] }}" @endif>{{ $quantumReserve ? $formatQty($quantumReserve['qty']) : '—' }}</td>
-                                <td class="main-prl-qty" hidden>
+                                <td class="main-prl-qty" @if(!$showNeedsPaint) hidden @endif>
                                     @if(!$part->crossed_out)
                                     <input type="number" class="form-control form-control-sm received-qty" min="0" max="{{ (int) $part->qty }}" step="1" aria-label="Received quantity"
                                            @disabled(!$canEditPartReceipts) data-tdrs-id="{{ $part->id }}" data-workorder-number="{{ $current_workorder->number }}"
@@ -112,6 +118,34 @@
                                            value="{{ format_project_date($part->received) }}">
                                     @endif
                                 </td>
+                                @if($showNeedsPaint)
+                                    <td>
+                                        @php
+                                            $paintPart = $paintParts->get($part->paint_candidate_id);
+                                        @endphp
+                                        @if($paintPart && !$part->crossed_out && $canEditPartReceipts && !$current_workorder->isDone())
+                                            @php
+                                                $paintOptions = $paintOptionsByManual[$paintPart->manual_id] ??=
+                                                    \App\Models\StdProcess::processPicklistOptionsForManual((int) $paintPart->manual_id, 'paint');
+                                            @endphp
+                                            <details class="main-needs-paint" @if(!$part->received_qty) hidden @endif>
+                                                <summary>Needs Paint <span class="main-needs-paint-count">{{ (int) $part->paint_required_qty }}</span></summary>
+                                                <form class="main-needs-paint-form mt-1" data-row-key="{{ $part->id }}" data-component="{{ $paintPart->id }}">
+                                                    <label>Qty <input name="qty" class="form-control form-control-sm" type="number" min="0" step="1" max="{{ (int) $part->received_qty }}" required value="{{ (int) $part->paint_required_qty }}"></label>
+                                                    <label>Process <select name="process" class="form-select form-select-sm">
+                                                        <option value="">Select process</option>
+                                                        @foreach($paintOptions as $option)
+                                                            <option value="{{ $option['value'] }}" @selected($part->paint_process === $option['value'] || (!$part->paint_process && count($paintOptions) === 1))>{{ $option['label'] }}</option>
+                                                        @endforeach
+                                                    </select></label>
+                                                    <button class="btn btn-sm btn-outline-primary mt-1" type="submit">Save</button>
+                                                </form>
+                                            </details>
+                                        @elseif($part->paint_required_qty)
+                                            {{ $part->paint_required_qty }}
+                                        @endif
+                                    </td>
+                                @endif
                             </tr>
                         @endforeach
                         </tbody>

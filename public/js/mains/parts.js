@@ -215,6 +215,11 @@
             if (field === 'received_qty') {
                 const qty = document.querySelector('.received-qty[data-tdrs-id="' + tdrsId + '"]');
                 qty.dataset.savedQty = String(value ?? '');
+                const paint = qty.closest('tr').querySelector('.main-needs-paint');
+                if (paint) {
+                    paint.hidden = !(Number(value) > 0);
+                    paint.querySelector('input[name="qty"]').max = Number(value);
+                }
                 PartsAppearance.refresh(qty.closest('tr'));
                 return;
             }
@@ -439,6 +444,30 @@
         }
     };
     document.addEventListener('change', EventHandlers.handleChange);
+    document.addEventListener('submit', async (event) => {
+        const form = event.target.closest('.main-needs-paint-form');
+        if (!form) return;
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        try {
+            const qty = Number(form.elements.qty.value);
+            const response = await fetch(config.paintReceiptUrl, {
+                method: 'PATCH',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': TokenUtils.getCsrfToken() },
+                body: JSON.stringify({ row_key: form.dataset.rowKey, component_id: Number(form.dataset.component), qty, process: form.elements.process.value }),
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(Object.values(result.errors || {}).flat()[0] || result.message || 'Save failed');
+            form.closest('details').querySelector('.main-needs-paint-count').textContent = qty;
+            form.closest('details').open = false;
+            showNotification('Needs Paint saved', 'success');
+        } catch (error) {
+            showNotification(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
     document.addEventListener('input', EventHandlers.handleInput);
     document.addEventListener('focusin', EventHandlers.handleFocus);
     TransferPicker.init();

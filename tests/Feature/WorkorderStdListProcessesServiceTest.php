@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Component;
 use App\Models\Condition;
+use App\Models\Instruction;
 use App\Models\ProcessName;
 use App\Models\Tdr;
 use App\Models\TdrProcess;
@@ -16,6 +17,63 @@ class WorkorderStdListProcessesServiceTest extends TestCase
 {
     use DatabaseTransactions;
     use BuildsDomainData;
+
+    public function test_library_setting_is_applied_to_new_workorders_or_an_explicit_upgrade(): void
+    {
+        $admin = $this->createUserWithRole('Admin');
+        $manager = $this->createUserWithRole('Manager');
+        $instruction = Instruction::where('name', 'Repair')->firstOrFail();
+        $workorder = $this->createWorkorder(['instruction_id' => $instruction->id, 'user_id' => $admin->id]);
+        $closed = $this->createWorkorder(['instruction_id' => $instruction->id]);
+        $closed->forceFill(['done_at' => '2026-12-01'])->save();
+        $processName = ProcessName::firstOrCreate(['name' => 'STD NDT List'], [
+            'process_sheet_name' => 'NDT', 'form_number' => 'NDT',
+        ]);
+        Component::create([
+            'manual_id' => $workorder->unit->manual_id,
+            'part_number' => 'STD-INSTRUCTION-NDT', 'name' => 'PIN', 'ipl_num' => '1-10',
+            'units_assy' => 1, 'ndt_list' => true,
+        ]);
+
+        $this->assertTrue(Instruction::where('name', 'Overhaul')->firstOrFail()->use_std_processes);
+        $this->assertFalse($instruction->fresh()->use_std_processes);
+        $toggle = route('directories.toggle', ['directory' => 'instructions', 'id' => $instruction->id, 'field' => 'use_std_processes']);
+        $form = route('tdrs.ndtStd', $workorder);
+
+        $this->actingAs($manager)->patchJson($toggle)->assertForbidden();
+        $this->actingAs($admin)->withSession([
+            'auth.version' => (int) $admin->auth_version,
+            'password_hash_web' => $admin->getAuthPassword(),
+        ])->get(route('instructions.index'))->assertOk()->assertSee('Enable STD Review by default');
+        $this->get($form)->assertForbidden();
+        $this->assertNull($this->get(route('mains.show', $workorder))->assertOk()->viewData('stdListTdrProcesses'));
+
+        $this->patchJson($toggle)->assertOk()->assertJsonPath('value', true);
+        $this->get($form)->assertForbidden();
+        $newWorkorder = $this->createWorkorder(['instruction_id' => $instruction->id]);
+        $this->assertTrue($newWorkorder->usesStdReview());
+        $this->get(route('workorders.std-workflow.preview', $workorder))->assertOk()->assertSee('Keep current workflow');
+        $this->patch(route('workorders.std-workflow.apply', $workorder))->assertRedirect(route('tdrs.show', $workorder->id));
+        $this->get($form)->assertOk()->assertSee('STD-INSTRUCTION-NDT');
+        $this->get(route('mains.show', $workorder))->assertOk()->assertViewHas('stdListTdrProcesses');
+        $this->getJson(route('quality.workorder', ['q' => $workorder->number]))
+            ->assertOk()->assertJsonPath('workorder.std_processes', []);
+        $row = $workorder->stdProcesses()->where('process_name_id', $processName->id)->sole();
+        $row->update(['repair_order' => 'R-STD-TEST', 'date_start' => '2026-12-01']);
+
+        $this->assertNull(app(WorkorderStdListProcessesService::class)->resolveForWorkorder($closed));
+        $this->assertSame(0, $closed->stdProcesses()->count());
+
+        $this->patchJson($toggle)->assertOk()->assertJsonPath('value', false);
+        $this->get($form)->assertOk();
+        $this->assertTrue($newWorkorder->fresh()->usesStdReview());
+        $this->assertFalse($this->createWorkorder(['instruction_id' => $instruction->id])->usesStdProcesses());
+        $this->assertSame('R-STD-TEST', $row->fresh()->repair_order);
+
+        $this->patchJson($toggle)->assertOk()->assertJsonPath('value', true);
+        $resolved = app(WorkorderStdListProcessesService::class)->resolveForWorkorder($workorder->fresh());
+        $this->assertSame($row->id, $resolved->get('ndt')->id);
+    }
 
     public function test_service_prefers_legacy_std_process_with_data_over_blank_new_carrier_row(): void
     {

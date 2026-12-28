@@ -12,6 +12,8 @@ class TdrProcess extends Model
 {
     use HasFactory, LogsActivity;
 
+    public const DESCRIPTION_LIMIT = 500;
+
     protected $fillable = [
         'tdrs_id',
         'process_names_id',
@@ -40,6 +42,8 @@ class TdrProcess extends Model
         'traveler_group',
         'ec',
         'standalone_ec_only', // true = «только EC» (отдельная строка в SP Form); false = companion к Machining/RIL
+        'ec_source_machining_id',
+        'ec_source_specification_id',
         'concession_number',  // EC-Finish: OEM concession number / date / authority
         'concession_date',
         'concession_oem',
@@ -58,12 +62,22 @@ class TdrProcess extends Model
         'in_traveler' => 'boolean',
         'traveler_group' => 'integer',
         'standalone_ec_only' => 'boolean',
+        'ec_source_machining_id' => 'integer',
+        'ec_source_specification_id' => 'integer',
         'requires_fig' => 'boolean',
         'requires_zone' => 'boolean',
     ];
 
 
     /** AT marks internal work and must not trigger external-RO structure locks. */
+    public function isExternalDispatch(): bool
+    {
+        if ($this->processName?->hasIdentity('EC')) return false;
+
+        return $this->in_traveler || $this->hasAssignedExternalRo()
+            || ($this->vendor_id && strcasecmp(trim((string) $this->repair_order), 'AT') !== 0);
+    }
+
     public function hasAssignedExternalRo(): bool
     {
         $ro = trim((string) $this->repair_order);
@@ -71,9 +85,74 @@ class TdrProcess extends Model
         return $ro !== '' && strcasecmp($ro, 'AT') !== 0;
     }
 
+    public function machiningEcRequests()
+    {
+        return $this->hasMany(self::class, 'ec_source_machining_id');
+    }
+
+    public function ecSourceMachining()
+    {
+        return $this->belongsTo(self::class, 'ec_source_machining_id');
+    }
+
+    public function ecRepairLinks()
+    {
+        return $this->hasMany(EcRepairLink::class, 'ec_process_id')->orderBy('position');
+    }
+
+    public function ecRepairIds(): array
+    {
+        if (!$this->ec_source_machining_id) {
+            return [];
+        }
+
+        return $this->ecRepairLinks->pluck('specification_id')->all()
+            ?: array_filter([$this->ec_source_specification_id]);
+    }
+
+    public function ecRepairLines(): array
+    {
+        if (!$this->ec_source_machining_id) {
+            return [];
+        }
+        $lettered = $this->ecRepairLinks->count() > 1 || $this->ecRepairLinks->first()?->position > 1;
+
+        return $this->ecRepairLinks->map(fn (EcRepairLink $link) => $link->line($lettered))->all();
+    }
+
+    public function ecSourceSpecification()
+    {
+        return $this->belongsTo(Process::class, 'ec_source_specification_id');
+    }
+
+    public function ecRegisterEntry()
+    {
+        return $this->hasOne(EcRegisterEntry::class, 'tdr_process_id');
+    }
+
     public function machiningWorkSteps()
     {
         return $this->hasMany(MachiningWorkStep::class, 'tdr_process_id')->orderBy('step_index');
+    }
+
+    // A merge can combine multiple valid descriptions. Let each saved field
+    // retain its own length without extending that allowance to new repairs.
+    public function descriptionEditLimit(): int
+    {
+        return max(self::DESCRIPTION_LIMIT, mb_strlen((string) $this->description));
+    }
+
+    public function specificationEditLimits(): array
+    {
+        $limits = [];
+        foreach (self::normalizeStoredProcessIds($this->processes) as $id) {
+            $length = mb_strlen($this->descriptionForSpecification($id));
+            if ($length > self::DESCRIPTION_LIMIT) {
+                $limits[$id] = $length;
+            }
+        }
+
+        return $limits;
     }
 
     public function descriptionForSpecification(int $processId): string

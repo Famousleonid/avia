@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
@@ -20,7 +21,10 @@ class EcRegisterEntry extends Model
     public const DOCUMENT_CATEGORY = 'ec_approved';
     public const DOCUMENT_SOURCE = 'ec_register';
     public const MACHINING_SOURCE = 'machining_ec';
-    public const DOCUMENT_DIRECTIONS = ['send' => 'Send', 'received' => 'Received'];
+    public const STANDALONE_SOURCE = 'standalone_ec';
+    public const ORDER_NEW_EVENT = 'Repair closed · Order New';
+    public const DOCUMENT_DIRECTIONS = ['preparation' => 'Preparation', 'send' => 'Send', 'received' => 'Received'];
+    public const DOCUMENT_GROUPS = ['preparation' => 'Preparation', 'send' => 'Sent Package', 'received' => 'Received Response'];
     public const DOCUMENT_LABELS = self::DOCUMENT_DIRECTIONS + ['legacy' => 'PDF'];
     public const DATE_STATE_RANK = 'CASE WHEN issue_date IS NOT NULL THEN 3 WHEN sent_on IS NOT NULL THEN 2 ELSE 1 END';
     public const WO_SORT = "CAST(COALESCE(LEFT(REGEXP_SUBSTR(workorder_number, '[0-9]+'), 12), '0') AS UNSIGNED)";
@@ -60,24 +64,84 @@ class EcRegisterEntry extends Model
         'sent' => 'Sent',
         'approved' => 'Approved',
         'rejected' => 'Rejected',
+        'not_required' => 'Not required',
+    ];
+    public const APPROVAL_ACTIONS = ['text' => 'Display only'] + self::STATUSES;
+    public const DEFAULT_APPROVAL_CHOICES = [
+        ['label' => 'Submitted', 'action' => 'sent'],
+        ['label' => 'Approved', 'action' => 'approved'],
+        ['label' => 'Denied', 'action' => 'rejected'],
+        ['label' => 'Denied by customer', 'action' => 'rejected'],
+        ['label' => 'Denied by OEM', 'action' => 'rejected'],
+        ['label' => 'Not required', 'action' => 'not_required'],
     ];
     public const CORRESPONDENCE_FILTERS = ['waiting' => 'Sent, awaiting reply', 'received' => 'Received'];
+    public const FEE_RULES = ['nullable', 'regex:/\A[0-9]{1,10}(?:\.[0-9]{1,2})?\z/'];
 
     protected $fillable = [
         'workorder_id', 'tdr_process_id', 'workorder_number', 'form_line', 'type', 'description',
-        'assembly_part_number', 'affected_part_number', 'applicability', 'applicability_variant',
-        'approval_number', 'issue_date', 'issue_date_text', 'sent_on', 'status', 'notes', 'sample_key', 'version', 'cell_colors',
+        'assembly_part_number', 'affected_part_number', 'affected_serial_number', 'applicability', 'applicability_variant',
+        'approval_number', 'approval_choice', 'issue_date', 'issue_date_text', 'sent_on', 'received_on', 'status', 'notes', 'ec_fee', 'sample_key', 'version', 'cell_colors',
     ];
 
-    protected $casts = ['issue_date' => 'date', 'sent_on' => 'date', 'version' => 'integer', 'cell_colors' => 'array'];
+    protected $casts = ['issue_date' => 'date', 'sent_on' => 'date', 'received_on' => 'date', 'version' => 'integer',
+        'cell_colors' => 'array', 'approval_choice' => 'array', 'ec_fee' => 'decimal:2'];
+
+    public static function knownSerial(?string $value): ?string
+    {
+        $serial = trim($value ?? '');
+
+        return in_array(strtoupper($serial), ['', 'NSN', 'N/S/N', 'N/A', 'UNKNOWN', '-', '—'], true) ? null : $serial;
+    }
+
+    public static function legacyApprovalAction(?string $value): ?string
+    {
+        return match (strtolower(Str::squish($value ?? ''))) {
+            'submitted', 'sent' => 'sent',
+            'denied', 'denied by customer', 'denied by oem',
+            'declined', 'declined by customer', 'declined by oem', 'rejected' => 'rejected',
+            'not required' => 'not_required',
+            default => null,
+        };
+    }
+
+    public function approvalNotRequired(): bool
+    {
+        return $this->status === 'not_required' || self::legacyApprovalAction($this->approval_number) === 'not_required';
+    }
+
+    public function approvalLabel(): ?string
+    {
+        if ($this->approval_choice) {
+            return $this->approval_choice['label'] === $this->approval_number ? null : $this->approval_choice['label'];
+        }
+
+        return match ($this->status) {
+            'rejected' => self::legacyApprovalAction($this->approval_number) === 'rejected' ? null : 'Denied',
+            'not_required' => self::legacyApprovalAction($this->approval_number) === 'not_required' ? null : 'Not required',
+            'sent' => self::legacyApprovalAction($this->approval_number) === 'sent' ? null : 'Submitted',
+            default => null,
+        };
+    }
 
     public function scopeVisible(Builder $query): Builder
     {
         return app()->environment('local', 'testing') ? $query : $query->whereNull('sample_key');
     }
 
-    public function scopeInEntryOrder(Builder $query): Builder
+    public function scopeInEntryOrder(Builder $query, ?string $sort = null): Builder
     {
+        if ($sort !== null) {
+            [$column, $order] = explode(':', $sort, 2);
+            $direction = $order === 'desc' ? 'DESC' : 'ASC';
+            $expression = match ($column) {
+                'wo' => 'NULLIF('.self::WO_SORT.', 0)',
+                'sec' => 'NULLIF(form_line, 0)',
+                'description' => "NULLIF(TRIM(description), '')",
+            };
+            $query->orderByRaw("($expression) IS NULL, $expression $direction");
+        }
+
         $sourceRow = "CASE WHEN sample_key REGEXP ? THEN CAST(SUBSTRING_INDEX(sample_key, ':', -1) AS UNSIGNED) END";
 
         return $query->orderByRaw("($sourceRow) IS NULL, $sourceRow", [self::FORM_SOURCE_ROW_PATTERN, self::FORM_SOURCE_ROW_PATTERN])
@@ -130,9 +194,12 @@ class EcRegisterEntry extends Model
             return $query->whereRaw("($received)", $bindings);
         }
 
-        return $query->whereNotNull('sent_on')->whereNull('issue_date')
-            ->whereRaw("TRIM(COALESCE(issue_date_text, '')) = ''")
-            ->whereRaw("NOT ($received)", $bindings);
+        return $query->where(fn (Builder $group) => $group
+            ->where(fn (Builder $original) => $original->whereNotNull('sent_on')->whereNull('issue_date')
+                ->where('status', '!=', 'not_required')
+                ->whereRaw("TRIM(COALESCE(issue_date_text, '')) = ''")
+                ->whereRaw("NOT ($received)", $bindings))
+            ->orWhereHas('revisions', self::waitingRevision(...)));
     }
 
     private static function receivedCondition(): array
@@ -146,7 +213,7 @@ class EcRegisterEntry extends Model
             ->where('media.custom_properties->direction', 'received');
 
         return [
-            "issue_date IS NOT NULL OR status IN ('approved', 'rejected') OR EXISTS ({$received->toSql()})",
+            "received_on IS NOT NULL OR issue_date IS NOT NULL OR status IN ('approved', 'rejected') OR EXISTS ({$received->toSql()})",
             $received->getBindings(),
         ];
     }
@@ -179,7 +246,9 @@ class EcRegisterEntry extends Model
                 ->where('custom_properties->source', self::DOCUMENT_SOURCE)
                 ->whereIn('custom_properties->direction', array_keys(self::DOCUMENT_LABELS))
                 ->orderBy('id'),
-        ]);
+        ])->withExists(['orderNewEvent', 'events as standalone_managed' => self::standaloneCreationEvent(...),
+            'tdrProcess as part_scrapped' => fn ($query) => $query->whereHas('tdr',
+                fn ($tdr) => $tdr->where('result_status', Tdr::RESULT_SCRAPPED))]);
     }
 
     public static function worksheetDocumentLink(Media $media): array
@@ -188,9 +257,13 @@ class EcRegisterEntry extends Model
             'id' => $media->id,
             'name' => $media->name,
             'originalName' => $media->getCustomProperty('original_name'),
+            'displayName' => $media->getCustomProperty('ec_display_name')
+                ?: $media->getCustomProperty('original_name') ?: $media->name,
+            'linked' => \App\Services\EcDocumentLibrary::isLink($media),
             'direction' => $media->getCustomProperty('direction'),
             'date' => format_project_date($media->created_at),
             'url' => route('workorders.pdf.show', ['workorderId' => $media->model_id, 'mediaId' => $media->id]),
+            'downloadUrl' => route('workorders.pdf.download', ['workorderId' => $media->model_id, 'mediaId' => $media->id]),
         ];
     }
 
@@ -200,6 +273,15 @@ class EcRegisterEntry extends Model
             ->filter(fn (Media $media) => (string) $media->getCustomProperty('ec_register_entry_id') === (string) $this->id)
             ->map(self::worksheetDocumentLink(...))
             ->values()->all() ?? [];
+    }
+
+    /** Derived only. Undo restores the original status without rewriting correspondence. */
+    public function isUnsentDraft(): bool
+    {
+        return $this->type === 'CONC' && $this->status === 'draft' && !$this->sent_on && !$this->received_on
+            && !$this->issue_date && blank($this->issue_date_text) && blank($this->approval_number)
+            && !$this->approval_choice && !$this->correspondence
+            && !($this->revisions_count ?? $this->revisions->count());
     }
 
     public function worksheetRow(array $format, bool $visible): array
@@ -217,7 +299,7 @@ class EcRegisterEntry extends Model
 
         return [
             'id' => (string) $this->id, 'version' => $this->version, 'status' => $this->status,
-            'correspondence' => $this->correspondence,
+            'correspondence' => $this->correspondence, 'approvalLabel' => $this->approvalLabel(),
             'sourceRow' => $this->formSourceRow(), 'addedAt' => $this->getRawOriginal('created_at'),
             'values' => $values, 'format' => $format,
             'issueDate' => $this->issue_date?->toDateString(), 'issueDateText' => $this->issue_date_text,
@@ -226,6 +308,11 @@ class EcRegisterEntry extends Model
                 'id' => $workorder->id, 'number' => $workorder->number, 'url' => route('mains.show', $workorder),
             ] : null,
             'documents' => $this->worksheetDocuments(),
+            'revisionCount' => $this->revisions_count ?? 0, 'revisionWaiting' => (bool) $this->revision_waiting,
+            'orderNew' => (bool) $this->order_new_event_exists,
+            'scrapped' => (bool) $this->part_scrapped,
+            'unsentDraft' => $this->isUnsentDraft(),
+            'removesStandaloneProcess' => (bool) $this->standalone_managed && $this->tdr_process_id !== null,
             'ids' => $this->worksheetFilterIds($customer), 'colors' => $this->cell_colors, 'visible' => $visible,
         ];
     }
@@ -235,15 +322,104 @@ class EcRegisterEntry extends Model
         return $this->belongsTo(Workorder::class);
     }
 
+    public function tdrProcess(): BelongsTo
+    {
+        return $this->belongsTo(TdrProcess::class);
+    }
+
+    /** Related Repair / Process as shown on the EC card, including historical closures. */
+    public function relatedRepairLines(): array
+    {
+        $closure = $this->orderNewEvent;
+        $step = $this->tdrProcess;
+        $lines = $closure ? ($closure->details['repair_lines'] ?? []) : ($step?->ecRepairLines() ?? []);
+        if ($lines) return $lines;
+
+        if ($closure) {
+            $name = $closure->details['repair'] ?? $closure->details['description'] ?? null;
+            $description = $closure->details['repair_description'] ?? null;
+        } else {
+            $repair = $step?->ecSourceSpecification;
+            $name = $repair?->process ?? $step?->description;
+            $description = $repair ? $step->ecSourceMachining?->descriptionForSpecification($repair->id) : null;
+        }
+        $line = collect([$name, $description])->filter(fn ($value) => filled($value))->implode(' · ');
+
+        return filled($line) ? [$line] : [];
+    }
+
+    public function revisionDocuments(): Builder
+    {
+        return Media::query()
+            ->where('model_type', (new Workorder())->getMorphClass())
+            ->where('model_id', $this->workorder_id)
+            ->where('collection_name', 'pdfs')
+            ->where('custom_properties->source', self::DOCUMENT_SOURCE)
+            ->whereNull('custom_properties->ec_register_entry_id');
+    }
+
     public function events(): HasMany
     {
         return $this->hasMany(EcRegisterEvent::class, 'entry_id');
+    }
+
+    public function orderNewEvent(): HasOne
+    {
+        return $this->hasOne(EcRegisterEvent::class, 'entry_id')->where('action', self::ORDER_NEW_EVENT);
+    }
+
+    /** Closed repair history remains visible in Form #120, but is never a spare process link. */
+    public function scopeForActiveRoutes(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('orderNewEvent');
+    }
+
+    public function totalEcFeeCents(): ?int
+    {
+        // Both models cast fees to two decimal places. A missing fee differs from an explicit zero.
+        $fees = $this->revisions->pluck('ec_fee')->push($this->ec_fee)->filter(fn ($fee) => $fee !== null);
+
+        return $fees->isEmpty() ? null : $fees->sum(fn ($fee) => (int) str_replace('.', '', $fee));
+    }
+
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(EcRegisterRevision::class, 'entry_id');
+    }
+
+    public function canAddRevision(): bool
+    {
+        return $this->type === 'CONC' && $this->workorder_id !== null && $this->tdr_process_id !== null
+            && $this->workorder && !$this->workorder->done_at && !$this->workorder->is_draft
+            && $this->tdrProcess?->tdr?->workorder_id === $this->workorder_id
+            && !$this->tdrProcess->tdr->isScrapped()
+            && (!$this->tdrProcess?->tdrs_id || !\App\Services\EcRepairHold::forPart($this->tdrProcess->tdrs_id));
+    }
+
+    public function scopeWithRevisionSummary(Builder $query): Builder
+    {
+        return $query->withCount('revisions')->withExists(['revisions as revision_waiting' => self::waitingRevision(...)]);
+    }
+
+    private static function waitingRevision(Builder $query): Builder
+    {
+        return $query->whereNotNull('sent_on')->whereNull('received_on');
     }
 
     public function scopeManagedByMachining(Builder $query): Builder
     {
         return $query->whereHas('events', fn ($events) => $events->where('action', 'Created')
             ->where('details->source', self::MACHINING_SOURCE));
+    }
+
+    public static function standaloneCreationEvent(Builder $query): Builder
+    {
+        return $query->where('action', 'Created')->where('details->source', self::STANDALONE_SOURCE);
+    }
+
+    public function scopeManagedByStandaloneEc(Builder $query): Builder
+    {
+        return $query->whereHas('events', self::standaloneCreationEvent(...));
     }
 
     public function latestDeletion(): HasOne

@@ -371,6 +371,7 @@ class TdrProcessCombinedFormTest extends TestCase
     public function test_delete_selected_requires_explicit_selection_of_a_linked_ec_row_that_would_be_removed(): void
     {
         [$admin, $tdr] = $this->createFormContext();
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $ril = ProcessName::whereIdentityName('RIL')->first() ?? ProcessName::create(['name' => 'RIL', 'process_sheet_name' => 'OTHER']);
         $ec = ProcessName::whereIdentityName('EC')->first() ?? ProcessName::create(['name' => 'EC', 'process_sheet_name' => 'EC']);
         $first = Process::create(['process_names_id' => $ril->id, 'process' => 'First EC specification']);
@@ -402,9 +403,10 @@ class TdrProcessCombinedFormTest extends TestCase
         [$admin, $tdr, $name] = $this->createFormContext();
         $spec = Process::create(['process_names_id' => $name->id, 'process' => 'Description boundary']);
         ManualProcess::create(['manual_id' => $tdr->workorder->unit->manual_id, 'processes_id' => $spec->id]);
-        $text = str_repeat('Ж', 500);
+        $text = str_repeat('Ж', 249)."\n".str_repeat('Ж', 250);
+        $browserText = str_replace("\n", "\r\n", $text);
         $data = ['process_names_id' => $name->id, 'processes' => [$spec->id],
-            'description' => $text, 'specification_descriptions' => [$spec->id => $text]];
+            'description' => $browserText, 'specification_descriptions' => [$spec->id => $browserText]];
         $this->actingAs($admin)->postJson(route('tdr-processes.store'), [
             'tdrs_id' => $tdr->id, 'processes' => [$data],
         ])->assertSuccessful();

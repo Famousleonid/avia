@@ -88,6 +88,11 @@ class User extends Authenticatable implements MustVerifyEmail, HasMedia
         return $this->isAdmin() && $this->roleIs('Admin');
     }
 
+    public function canManageScrapReasons(): bool
+    {
+        return $this->roleIs(['Admin', 'Manager']);
+    }
+
     public function canManageGroupMessages(): bool
     {
         return $this->isSystemAdmin() || $this->roleIs('Manager');
@@ -200,6 +205,11 @@ class User extends Authenticatable implements MustVerifyEmail, HasMedia
     {
         $roles = (array) $roles;
         return in_array($this->roleName(), $roles, true);
+    }
+
+    public function canChangeOwnTeam(): bool
+    {
+        return !$this->roleIs('Team Leader');
     }
 
     // ---- Матрица тренингов (Training All) ----

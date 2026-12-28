@@ -408,20 +408,31 @@
             margin: 0 1rem .35rem 0;
         }
 
-        .processes-modal-body .process-action-col {
-            width: 78px;
-            min-width: 78px;
-            max-width: 78px;
-            white-space: nowrap;
+        .processes-modal-body:has([data-scrap-dialog]) {
+            --process-action-width: 148px;
         }
 
+        .processes-modal-body .process-action-col,
         .processes-modal-body .process-action-cell {
             white-space: nowrap;
-            width: 78px;
-            min-width: 78px;
-            max-width: 78px;
+            width: var(--process-action-width, 78px);
+            min-width: var(--process-action-width, 78px);
+            max-width: var(--process-action-width, 78px);
             padding-left: .15rem !important;
             padding-right: .15rem !important;
+        }
+
+        /* The app-wide margin reset also clears the browser's dialog centering. */
+        dialog:is([data-scrap-dialog], [data-undo-dialog]) {
+            position: fixed;
+            inset: 0;
+            margin: auto;
+            max-height: 92dvh;
+            overflow: auto;
+        }
+
+        dialog:is([data-scrap-dialog], [data-undo-dialog])::backdrop {
+            background: rgba(0, 0, 0, .48);
         }
 
         .processes-modal-body .process-action-cell .btn {
@@ -515,6 +526,17 @@
 
         #componentProcessesTabBody .processes-modal-body[data-header-toolbar] {
             grid-template-rows: minmax(0, 1fr) auto;
+        }
+
+        /* The history has no editable grid. Keep the finding, audit and route together. */
+        #componentProcessesTabBody .processes-modal-body.scrap-history-body {
+            display: block;
+            overflow: auto;
+            overflow-wrap: anywhere;
+        }
+
+        .scrap-history-body .table-responsive {
+            overflow-wrap: normal;
         }
         #content-part-processes .card > .card-header { flex-shrink: 0; }
         #partProcessesHeaderActions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-left: auto; }

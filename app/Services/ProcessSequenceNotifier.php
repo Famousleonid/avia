@@ -22,8 +22,8 @@ class ProcessSequenceNotifier
         if (! $nextProcess) {
             return;
         }
-        if (! app(WorkorderStdApplicability::class)->appliesTo($nextProcess)
-            || ! app(WorkorderStdApplicability::class)->appliesTo($completedProcess)) {
+        if (! app(WorkorderStdApplicability::class)->appliesToActiveWork($nextProcess)
+            || ! app(WorkorderStdApplicability::class)->appliesToActiveWork($completedProcess)) {
             return;
         }
 

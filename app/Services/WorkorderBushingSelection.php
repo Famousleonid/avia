@@ -33,14 +33,19 @@ class WorkorderBushingSelection
         ])->orderBy('id')->get();
     }
 
-    public function snapshot(Workorder $wo, ?PartGroupCoverageResolver $coverageResolver = null, ?PartVariantGrouping $grouping = null): array
+    public function snapshot(
+        Workorder $wo,
+        ?PartGroupCoverageResolver $coverageResolver = null,
+        ?PartVariantGrouping $grouping = null,
+        bool $forStdExclusions = false
+    ): array
     {
         $lines = $this->lines($wo);
         $protected = app(BushingRouteBatches::class)->protectedLineIds($lines);
         $decisions = DB::table('workorder_bushing_decisions')->where('workorder_id', $wo->id)->orderBy('family_key')->get();
-        $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $wo->id)->orderBy('component_id')->pluck('component_id');
+        $crossouts = WorkorderKitPrlCrossout::where('workorder_id', $wo->id)->where('form_type', 'kit')->orderBy('component_id')->pluck('component_id');
         $coverage = $wo->isOverhaul() ? ($coverageResolver ?? app(PartGroupCoverageResolver::class))
-            ->coverageForWorkorder($wo, 'prl', true, false) : [];
+            ->coverageForKit($wo, includeBushingChoices: false, forStdExclusions: $forStdExclusions) : [];
         $groups = [];
         $families = $this->families($wo, $grouping);
         $capacityOptions = BushingPrlGrouping::capacityOptions($families->flatten(1));
@@ -170,7 +175,7 @@ class WorkorderBushingSelection
                 ->whereIn('component_id', $desired->filter(fn ($o) => !$o['selected'])->keys())->pluck('id'))
                 ->update(['selection_active' => false]);
             $this->decide($wo, $group['key']);
-            WorkorderKitPrlCrossout::where('workorder_id', $wo->id)->whereIn('component_id', $options->keys())->delete();
+            WorkorderKitPrlCrossout::where('workorder_id', $wo->id)->where('form_type', 'kit')->whereIn('component_id', $options->keys())->delete();
             $result = $this->snapshot($wo);
             // Choosing a size can redistribute a partial ASSY supply to that size.
             foreach (collect($result['groups'])->flatMap(fn ($g) => $g['options']) as $option) {

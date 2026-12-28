@@ -64,6 +64,8 @@ class ProcessName extends Model implements \Spatie\MediaLibrary\HasMedia
 
     /** Постоянные назначения ID, объединяемые в одну групповую форму обработки. */
     public const MACHINING_EC_MERGE_NAMES = ['Machining', 'Machining (EC)', 'Machining(EC)'];
+
+    public const LEGACY_INTERNAL_MACHINING_NAMES = ['Machining (EC)', 'Machining (Blend)'];
     public const SYSTEM_TRAVELER_NAME = 'Traveler';
     public const BUSHING_MACHINING_NAMES = ['Machining', 'Machining (AT)'];
 
@@ -194,6 +196,38 @@ class ProcessName extends Model implements \Spatie\MediaLibrary\HasMedia
     public static function isMachiningMachiningEcMergeMember(?self $processName): bool
     {
         return $processName !== null && in_array($processName->identityName(), self::MACHINING_EC_MERGE_NAMES, true);
+    }
+
+    public function specificationProcessNameIds(bool $standaloneEc): array
+    {
+        return $standaloneEc && $this->hasIdentity('Machining')
+            ? [$this->id, ...self::identityIds(self::LEGACY_INTERNAL_MACHINING_NAMES)]
+            : [$this->id];
+    }
+
+    public function labelForPart(Tdr $tdr): string
+    {
+        if (!$tdr->usesStandaloneEc()) {
+            return $this->name;
+        }
+
+        return match ($this->identityName()) {
+            'Machining' => 'Machining',
+            'Machining (OUT)' => 'Machining Outside',
+            default => $this->name,
+        };
+    }
+
+    public static function legacyMachiningReplacements(Tdr $tdr): array
+    {
+        if (!$tdr->usesStandaloneEc()) {
+            return [];
+        }
+
+        $legacy = self::identityIds(self::LEGACY_INTERNAL_MACHINING_NAMES);
+        $machining = self::whereIdentityName('Machining')->value('id');
+
+        return $machining ? array_fill_keys($legacy, $machining) : [];
     }
 
     /** Печатная форма с листом MACHINING (Machining, Machining (EC), Machining (Blend) и т.д.). */

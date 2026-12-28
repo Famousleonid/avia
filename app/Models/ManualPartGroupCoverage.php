@@ -15,6 +15,7 @@ class ManualPartGroupCoverage extends Model
         'qty',
         'expand_ipl_family',
         'choice_slot',
+        'is_kit_default',
         'requires_selected_option_ids',
         'applies_to',
     ];
@@ -25,6 +26,7 @@ class ManualPartGroupCoverage extends Model
         'legacy_component_assembly_id' => 'integer',
         'qty' => 'integer',
         'expand_ipl_family' => 'boolean',
+        'is_kit_default' => 'boolean',
         'applies_to' => 'array',
         'requires_selected_option_ids' => 'array',
     ];

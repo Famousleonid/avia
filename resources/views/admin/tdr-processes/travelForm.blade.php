@@ -1,6 +1,7 @@
 @php
     $printMarkFormKey = 'traveler';
-    $figureWarnings = \App\Services\TravelerProcessTemplates::figureWarningsForProcesses($tdrProcesses);
+    $printableProcessRows = $tdrProcesses->reject(fn ($row) => $row->processName?->hasIdentity('EC'));
+    $figureWarnings = \App\Services\TravelerProcessTemplates::figureWarningsForProcesses($printableProcessRows);
 @endphp
 @php
     $formConfig = $formConfig ?? config('process_forms.travel-form', config('process_forms.tdr-processes'));
@@ -324,6 +325,8 @@
         .traveler-document-header .parent > .div1 { white-space: nowrap; }
         /* Preserve intentional newlines, not imported runs of alignment spaces. */
         .traveler-process-table .process-specification { white-space: pre-line; overflow-wrap: anywhere; }
+        .traveler-process-table .operation-list { margin: 0; padding-inline-start: 1.4em; text-align: left; }
+        .traveler-process-table .operation-list li + li { margin-top: 0.2em; }
         .traveler-process-table td.div3,
         .traveler-process-table .process-description { font-size: 14px !important; line-height: 1.15; text-align: left; }
         .traveler-process-table tr { break-inside: avoid; page-break-inside: avoid; }
@@ -441,7 +444,8 @@
             @php
                 $dateRows = 0;
                 $processLines = [];
-                foreach ($tdrProcesses as $tp) {
+                $specificationsById = $proces->keyBy('id');
+                foreach ($printableProcessRows as $tp) {
                     // Legacy inspection rows have no catalogue process and are hidden
                     // in TDR. The Traveler already prints its boundary inspections.
                     if (!$tp->processName && preg_match('/\binspection\s+stage\s*:\s*(outgoing|receiving)\b/i', (string) $tp->description)) {
@@ -449,24 +453,14 @@
                     }
                     $processNameLine = $tp->processName?->name ?? 'N/A';
                     $processData = \App\Models\TdrProcess::normalizeStoredProcessIds($tp->processes);
-                    if (!is_array($processData)) {
-                        $processData = [];
-                    }
                     $inTravelerLine = (bool) $tp->in_traveler;
-                    if (count($processData) === 0) {
+                    $isMachining = \App\Models\ProcessName::isMachiningPrintedForm($tp->processName);
+                    $specificationGroups = $isMachining ? [$processData ?: [null]] : array_chunk($processData ?: [null], 1);
+                    foreach ($specificationGroups as $specificationIds) {
                         $processLines[] = [
                             'tp' => $tp,
                             'processName' => $processNameLine,
-                            'subId' => null,
-                            'inTraveler' => $inTravelerLine,
-                        ];
-                        continue;
-                    }
-                    foreach ($processData as $subId) {
-                        $processLines[] = [
-                            'tp' => $tp,
-                            'processName' => $processNameLine,
-                            'subId' => $subId,
+                            'specificationIds' => $specificationIds,
                             'inTraveler' => $inTravelerLine,
                         ];
                     }
@@ -509,16 +503,17 @@
                     $selectedTravelerLine = $inTraveler && (($travelerGroup ?? 0) <= 0 || (int) ($tp->traveler_group ?: 1) === (int) $travelerGroup);
                     $currentTravelerGroup = $inTraveler ? (int) ($tp->traveler_group ?: 1) : null;
                     $startsTravelerBlock = $inTraveler && $currentTravelerGroup !== $previousTravelerGroup;
-                    $subId = $line['subId'];
-                    $subLabel = '';
-                    if ($subId !== null) {
-                        foreach ($proces as $proc) {
-                            if ((int) $proc->id === (int) $subId) {
-                                $subLabel = $proc->process;
-                                break;
-                            }
-                        }
-                    }
+                    $specificationIds = $line['specificationIds'];
+                    $hasOperationList = count($specificationIds) > 1;
+                    // A merged Machining (EC) row can retain AT specifications. For older
+                    // rows without an EC catalogue specification, use the saved row flag.
+                    $hasEcSpecifications = $tp->processName?->hasIdentity('Machining (EC)')
+                        && collect($specificationIds)->contains(fn ($id) => $id !== null
+                            && (int) $specificationsById->get($id)?->process_names_id === (int) $tp->process_names_id);
+                    $rowVendorNamesForOperations = array_map(
+                        fn ($id) => $rowVendorNames[$tp->id][$id] ?? $rowVendorNames[$tp->id][0] ?? $tp->vendor?->name ?? '',
+                        $specificationIds
+                    );
                     $normalizedProcessName = strtoupper($tp->processName?->identityName() ?? '');
                     $currentIsOutgoingInspection = $isOutgoingInspection($tp);
                     $isNdt6TravelerLine = $inTraveler && (
@@ -573,20 +568,30 @@
                     </strong>
                 </td>
                 <td class="div3 border-r-b fs-75" style="min-height: 36px; align-content: center">
-                    @if($subLabel !== '')
-                        <span class="process-specification">{{ $subLabel }}</span>
-                        @if($tp->ec) ( EC ) @endif
-                    @endif
-                    @php
-                        $additionalDescription = \App\Services\TravelerPrintDescription::additional(
-                            $tp->descriptionForSpecification((int) $subId), $subLabel,
-                            [$processName, $tp->processName?->name ?? '', $tp->processName?->identityName() ?? '',
-                                $tp->processName?->hasIdentity(['NDT-1', 'NDT-4']) ? 'NDT' : '']
-                        );
-                    @endphp
-                    @if($additionalDescription !== '')
-                        <div class="fs-8 process-description" style="white-space: pre-line; overflow-wrap: anywhere;">{{ $additionalDescription }}</div>
-                    @endif
+                    @if($hasOperationList)<ol class="operation-list">@endif
+                    @foreach($specificationIds as $specificationId)
+                        @php
+                            $specification = $specificationsById->get($specificationId);
+                            $subLabel = $specification?->process ?? '';
+                            $showEc = $tp->ec && (!$hasEcSpecifications
+                                || !$specification?->process_names_id
+                                || (int) $specification->process_names_id === (int) $tp->process_names_id);
+                            $additionalDescription = \App\Services\TravelerPrintDescription::additional(
+                                $tp->descriptionForSpecification((int) $specificationId), $subLabel,
+                                [$processName, $tp->processName?->name ?? '', $tp->processName?->identityName() ?? '',
+                                    $tp->processName?->hasIdentity(['NDT-1', 'NDT-4']) ? 'NDT' : '']
+                            );
+                        @endphp
+                        @if($hasOperationList)<li>@endif
+                        @if($subLabel !== '')
+                            <span class="process-specification">{{ $subLabel }}</span>@if($showEc) (EC)@endif
+                        @endif
+                        @if($additionalDescription !== '')
+                            <div class="fs-8 process-description" style="white-space: pre-line; overflow-wrap: anywhere;">{{ $additionalDescription }}</div>
+                        @endif
+                        @if($hasOperationList)</li>@endif
+                    @endforeach
+                    @if($hasOperationList)</ol>@endif
                 </td>
                 <td class="div4 border-r-b " style="min-height: 36px; align-content: center">
                     {{ $tp->repair_order }}
@@ -594,8 +599,14 @@
                 <td class="div5 border-r-b " style="min-height: 36px; align-content: center">
                     @if($inTraveler)
                         {{ $selectedTravelerLine ? ($vendorName ?: ($tp->vendor?->name ?? '')) : ($tp->vendor?->name ?? '') }}
+                    @elseif(count(array_unique($rowVendorNamesForOperations)) > 1)
+                        <ol class="operation-list">
+                            @foreach($rowVendorNamesForOperations as $operationVendorName)
+                                <li>{{ $operationVendorName }}</li>
+                            @endforeach
+                        </ol>
                     @else
-                        {{ $rowVendorNames[$tp->id][$subId] ?? $rowVendorNames[$tp->id][0] ?? $tp->vendor?->name ?? '' }}
+                        {{ $rowVendorNamesForOperations[0] }}
                     @endif
                 </td>
                 <td class="div6 border-r-b " style="min-height: 36px; align-content: center"></td>

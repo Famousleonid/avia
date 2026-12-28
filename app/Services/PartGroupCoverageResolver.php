@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Component;
 use App\Models\ManualPartGroup;
 use App\Models\ManualPartGroupOption;
+use App\Models\StdProcess;
 use App\Models\Tdr;
 use App\Models\Workorder;
 use App\Models\WorkorderPartGroupSelection;
@@ -43,6 +44,21 @@ class PartGroupCoverageResolver
     {
         return $this->snapshotValue($workorder, 'coverage:'.json_encode([$scope, $excludeSelectedHead, $includeBushingChoices]),
             fn () => $this->calculateCoverage($workorder, $scope, $excludeSelectedHead, $includeBushingChoices));
+    }
+
+    public function coverageForKit(Workorder $workorder, bool $includeBushingChoices = true, bool $forStdExclusions = false): array
+    {
+        $coverage = $this->coverageForWorkorder(
+            $workorder, ManualPartGroup::SCOPE_PRL, excludeSelectedHead: true, includeBushingChoices: $includeBushingChoices
+        );
+        if (! $forStdExclusions) {
+            return $coverage;
+        }
+
+        // ASSY supply satisfies purchasing but preserves the mandatory KIT replacement in STD.
+        // Unlimited coverage marks an unselected IPL alternative, which still stays excluded.
+        return array_filter($coverage, static fn (array $entry): bool =>
+            ! isset($entry['assy_part_number']) || $entry['covered_qty'] === PHP_INT_MAX);
     }
 
     /** Excluded IPL alternatives when a TDR replacement or Log Card variant is selected. */
@@ -99,6 +115,94 @@ class PartGroupCoverageResolver
         return $this->calculateCoverage($workorder, ManualPartGroup::SCOPE_PRL, false, $workorder->isOverhaul(), $orders, $assemblyOptions);
     }
 
+    /** Orderable ASSY heads whose configured PRL composition supplies this exact item. */
+    public function replacementAssemblyIds(Workorder $workorder, int $componentId): array
+    {
+        $groups = $this->groups($workorder);
+        $assemblies = $groups->filter(fn ($group) => $group->type === ManualPartGroup::TYPE_ASSY
+            && $group->appliesTo(ManualPartGroup::SCOPE_PRL));
+        if ($assemblies->isEmpty()) {
+            return [];
+        }
+        $selected = $this->explicitSelections($workorder, $assemblies, true);
+        $options = $groups->flatMap(fn ($group) => $group->options)->keyBy('id');
+        $families = $this->bundleIplFamilies($workorder, $groups);
+        $configured = app(WorkorderAssyConfiguration::class)->selectedCoverageIds($workorder);
+        $heads = [];
+        foreach ($assemblies as $group) {
+            foreach ($group->options as $option) {
+                if (!$option->component_id || $option->component_id === $componentId
+                    || (isset($selected[$group->id]) && $selected[$group->id]['option_id'] !== $option->id)) {
+                    continue;
+                }
+                $supply = [];
+                foreach ($this->bundleMembers($option, ManualPartGroup::SCOPE_PRL, $families, $configured) as $member) {
+                    $this->expandBundleMember($supply, $member, 1, ManualPartGroup::SCOPE_PRL, '', $group, $option,
+                        $groups, $options, [$option->id => true], $families, $configured, true);
+                }
+                // PHP_INT_MAX is a crossed-out alternative, not physical supply.
+                if (isset($supply[$componentId]) && $supply[$componentId]['covered_qty'] < PHP_INT_MAX) {
+                    $heads[$option->component_id] = $option->component_id;
+                }
+            }
+        }
+
+        return array_values($heads);
+    }
+
+    public function eligibleAssemblyHeads(Workorder $wo, int $componentId): Collection
+    {
+        $ids = $this->replacementAssemblyIds($wo, $componentId);
+        if (!$ids) {
+            return collect();
+        }
+        $heads = Component::whereKey($ids)->whereIn('manual_id', $wo->usedManualIds())->where('np', false)
+            ->where('is_bush', false)->orderBy('ipl_num')->orderBy('id')->get();
+        $allowed = app(WorkorderPartScopeResolver::class)->filterTdrComponents($heads, $wo);
+        $branches = app(ManualIplBranchRuleResolver::class);
+
+        return $allowed->filter(fn ($head) => filled($head->part_number)
+            && StdProcess::stdRowEffMatchesUnit((string) $head->eff_code, (string) $wo->unit->eff_code)
+            && $branches->allowsComponentForUnit($wo->unit, (string) $head->ipl_num, (int) $head->manual_id));
+    }
+
+    /** Scrap only retires the assembly's demand without creating an order or mutating its members. */
+    private function scrapOnlyAssemblies(Workorder $wo, Collection $groups): array
+    {
+        $options = $groups->where('type', ManualPartGroup::TYPE_ASSY)
+            ->where('behavior', ManualPartGroup::BEHAVIOR_BUNDLE)
+            ->flatMap(fn ($group) => $group->options)->whereNotNull('component_id');
+        if ($options->isEmpty()) {
+            return [];
+        }
+
+        // A replacement order already contributes through the normal order selection.
+        $scraps = $wo->tdrs()->where('result_status', Tdr::RESULT_SCRAPPED)
+            ->whereNull('replaced_by_tdr_id')->with('component')->get()->groupBy('component_id');
+        $retired = [];
+        foreach ($scraps as $componentId => $parts) {
+            $matches = $options->where('component_id', $componentId);
+            if ($matches->isEmpty() && $parts->first()->component?->np) {
+                $heads = $this->eligibleAssemblyHeads($wo, $componentId);
+                if ($heads->count() > 1) {
+                    $heads = $heads->where('part_number', $wo->unit->part_number);
+                }
+                $matches = $options->whereIn('component_id', $heads->pluck('id'));
+            }
+            // Never retire all possible assemblies of a shared component.
+            if ($matches->count() !== 1) {
+                continue;
+            }
+            $option = $matches->first();
+            $qty = $parts->sum(fn ($part) => max(1, (int) $part->qty));
+            $retired[$option->id] = [
+                'option_id' => $option->id, 'head' => $option->component_id,
+                'qty' => ($retired[$option->id]['qty'] ?? 0) + $qty,
+            ];
+        }
+        return $retired;
+    }
+
     private function groups(Workorder $workorder): Collection
     {
         return $this->snapshotValue($workorder, 'groups', fn () => ManualPartGroup::query()
@@ -148,14 +252,64 @@ class PartGroupCoverageResolver
         $coverage = ($includeBushingChoices ? $this->bushingCoverageFromLines($workorder, $groups) : []) + $automaticCoverage;
         $iplFamilies = $this->snapshotValue($workorder, 'families', fn () => $this->bundleIplFamilies($workorder, $allGroups));
         $configuredMembers = $this->snapshotValue($workorder, 'configuration', fn () => app(WorkorderAssyConfiguration::class)->selectedCoverageIds($workorder));
-        $selectedBushingQuantities = $excludeSelectedHead
+        $replacementHeads = [];
+        $purchasing = $scope === ManualPartGroup::SCOPE_PRL && ($excludeSelectedHead || $prlOrders !== null);
+        if ($purchasing && $selected) {
+            $replacementHeads = $this->snapshotValue($workorder, 'scrap-assemblies', function () use ($workorder) {
+                // A retained ASSY still supplies its bushings after the serial number is released.
+                $orders = $workorder->tdrs()->orderNewRows()->where(fn ($rows) => $rows
+                    ->whereHas('replacedParts', fn ($query) => $query->where('result_status', Tdr::RESULT_SCRAPPED)
+                        ->whereHas('component', fn ($part) => $part->where('np', true)))
+                    ->orWhereIn('tdrs.id', fn ($kept) => $kept->from('tdr_scraps')
+                        ->join('tdrs as original', 'original.id', '=', 'tdr_scraps.tdr_id')
+                        ->join('components as part', 'part.id', '=', 'original.component_id')
+                        ->where('original.workorder_id', $workorder->id)->where('part.np', true)
+                        ->where('tdr_scraps.undo_order_action', 'keep')->select('tdr_scraps.replacement_id')))
+                    ->with(['orderComponentAssembly', 'component', 'orderComponent',
+                        'replacedParts' => fn ($rows) => $rows->where('result_status', Tdr::RESULT_SCRAPPED)
+                            ->select('id', 'replaced_by_tdr_id', 'qty')])->get();
+                $legacy = $this->prlAssemblyOptions($workorder, $orders);
+                $allocated = [];
+                foreach ($orders as $order) {
+                    $head = $order->order_component_assembly_id
+                        ? ($legacy[$order->order_component_assembly_id]->component_id ?? null)
+                        : $order->order_component_id;
+                    if ($head) {
+                        $allocated[$head] = ($allocated[$head] ?? 0)
+                            + $order->replacedParts->sum(fn ($row) => max(1, (int) $row->qty));
+                    }
+                }
+                return $allocated;
+            });
+        }
+        if ($purchasing) {
+            $retired = $this->snapshotValue($workorder, 'scrap-only-assemblies',
+                fn () => $this->scrapOnlyAssemblies($workorder, $groups));
+            foreach ($retired as $item) {
+                $groupId = $optionsById[$item['option_id']]->manual_part_group_id;
+                $existing = $selected[$groupId] ?? null;
+                if ($existing && $existing['option_id'] !== $item['option_id']) {
+                    continue;
+                }
+                // An unallocated ASSY may already cover this demand. Only allocations
+                // to other scrapped serials are known to be separate units.
+                $allocated = $replacementHeads[$item['head']] ?? 0;
+                $item['qty'] = max($existing['qty'] ?? 0, $allocated + $item['qty']);
+                $item['scrap_only'] = !$allocated;
+                $selected[$groupId] = $item;
+                $replacementHeads[$item['head']] = $allocated;
+            }
+        }
+        $selectedBushingQuantities = ($excludeSelectedHead || $replacementHeads)
             ? WoBushingLine::query()->where(function ($query) use ($workorder): void {
                 $query->where('workorder_id', $workorder->id)
                     ->orWhereHas('woBushing', fn ($bushing) => $bushing->where('workorder_id', $workorder->id));
-            })->where('do_not_order', false)->get()->groupBy('component_id')
+            })->where('do_not_order', false)->where('selection_active', true)->get()->groupBy('component_id')
                 ->map(fn ($lines): int => $lines->sum(fn ($line): int => max(1, (int) $line->qty)))->all()
             : [];
 
+        $replacementGroups = $replacementHeads
+            ? $this->withReferencedBushingSizes($allGroups, array_keys($selectedBushingQuantities)) : $allGroups;
         $orderedAssemblies = [];
         foreach ($selected as $groupId => $selection) {
             /** @var ManualPartGroup|null $group */
@@ -177,7 +331,9 @@ class PartGroupCoverageResolver
             }
 
             $selectionQty = max(1, (int) $selection['qty']);
-            $reason = $this->coverageReason($group, $option);
+            $reason = ($selection['scrap_only'] ?? false)
+                ? 'Scrapped with ASSY '.$option->part_number
+                : $this->coverageReason($group, $option);
 
             if ($group->behavior === ManualPartGroup::BEHAVIOR_CHOOSE_ONE) {
                 foreach ($group->options as $candidate) {
@@ -193,32 +349,24 @@ class PartGroupCoverageResolver
             }
 
             $reconcileAssy = $prlOrders !== null && $group->type === ManualPartGroup::TYPE_ASSY && $option->component_id;
-            $unitSupply = [];
-            $bundleCoverage =& $coverage;
+            $isReplacement = isset($replacementHeads[$option->component_id]);
+            $bundleGroups = $isReplacement ? $replacementGroups : $allGroups;
+            $demand = $excludeSelectedHead || $isReplacement ? $selectedBushingQuantities : [];
+            $members = $this->bundleMembers($option, $scope, $iplFamilies, $configuredMembers);
+            $expand = function (array &$target, int $qty) use ($members, $scope, $reason, $group, $option,
+                $bundleGroups, $optionsById, $iplFamilies, $configuredMembers, $excludeSelectedHead, $reconcileAssy, $demand) {
+                foreach ($members as $member) {
+                    $this->expandBundleMember($target, $member, $qty, $scope, $reason, $group, $option,
+                        $bundleGroups, $optionsById, [(int) $option->id => true], $iplFamilies, $configuredMembers,
+                        $excludeSelectedHead || $reconcileAssy, $demand);
+                }
+            };
             if ($reconcileAssy) {
-                $bundleCoverage =& $unitSupply;
-            }
-            foreach ($this->bundleMembers($option, $scope, $iplFamilies, $configuredMembers) as $member) {
-                $this->expandBundleMember(
-                    $bundleCoverage,
-                    $member,
-                    $reconcileAssy ? 1 : $selectionQty,
-                    $scope,
-                    $reason,
-                    $group,
-                    $option,
-                    $allGroups,
-                    $optionsById,
-                    [(int) $option->id => true],
-                    $iplFamilies,
-                    $configuredMembers,
-                    $excludeSelectedHead || $reconcileAssy,
-                    $selectedBushingQuantities
-                );
-            }
-            unset($bundleCoverage);
-            if ($reconcileAssy) {
-                $orderedAssemblies[] = ['group' => $group, 'option' => $option, 'qty' => $selectionQty, 'supplied' => $unitSupply];
+                $unitSupply = [];
+                $expand($unitSupply, 1);
+                $orderedAssemblies[] = ['option' => $option, 'qty' => $selectionQty, 'supplied' => $unitSupply, 'expand' => $expand];
+            } else {
+                $expand($coverage, $selectionQty);
             }
         }
         $this->addPrlAssemblySupply($coverage, $orderedAssemblies);
@@ -226,6 +374,36 @@ class PartGroupCoverageResolver
         return $assyOnly
             ? $coverage
             : $this->excludeBundleIplAlternatives($workorder, $groups, $coverage, $prlOrderedIds);
+    }
+
+    /** Resolve an ungrouped size only by its exact, unique original IPL in the same manual.
+     * Never change the catalogue or the cached groups used for other orders and STD. */
+    private function withReferencedBushingSizes(Collection $groups, array $ids): Collection
+    {
+        $assigned = $groups->flatMap(fn ($group) => $group->options->pluck('component_id'))->all();
+        $loose = array_diff($ids, $assigned);
+        if (!$loose) {
+            return $groups;
+        }
+        $originals = [];
+        foreach ($groups->where('type', ManualPartGroup::TYPE_OVERSIZE) as $group) {
+            foreach ($group->options->where('option_kind', 'original') as $original) {
+                $originals[$group->manual_id][strtoupper(trim((string) $original->ipl_num))][] = $group->id;
+            }
+        }
+        $result = clone $groups;
+        foreach (Component::whereKey($loose)->where('is_bush', true)->get(['id', 'manual_id', 'bush_ipl_num']) as $size) {
+            $ipl = strtoupper(trim((string) $size->bush_ipl_num));
+            $matches = $originals[$size->manual_id][$ipl] ?? [];
+            if ($ipl === '' || count($matches) !== 1) {
+                continue;
+            }
+            $group = clone $result->get($matches[0]);
+            $options = clone $group->options;
+            $options->push(new ManualPartGroupOption(['component_id' => $size->id]));
+            $result->put($group->id, $group->setRelation('options', $options));
+        }
+        return $result;
     }
 
     private function inferPrlSelections(Collection $orders, array $assemblyOptions, Collection $groups, array $explicit): array
@@ -258,7 +436,7 @@ class PartGroupCoverageResolver
         while ($assemblies !== []) {
             $processed = false;
             foreach ($assemblies as $index => $assembly) {
-                ['group' => $group, 'option' => $option, 'qty' => $qty, 'supplied' => $supplied] = $assembly;
+                ['option' => $option, 'qty' => $qty] = $assembly;
                 $head = $option->component_id;
                 // Apply parent supply first, then expand only the still-needed child assemblies.
                 $hasPendingParent = collect($assemblies)->except($index)->contains(fn (array $other): bool =>
@@ -270,11 +448,8 @@ class PartGroupCoverageResolver
                 $covered = $coverage[$head]['covered_qty'] ?? 0;
                 $needed = max(0, $qty - ($covered === PHP_INT_MAX ? 0 : $covered));
                 if ($needed > 0) {
-                    foreach ($supplied as $componentId => $entry) {
-                        $perAssembly = $entry['covered_qty'];
-                        $suppliedQty = $perAssembly === PHP_INT_MAX ? PHP_INT_MAX : $perAssembly * $needed;
-                        $this->addCoverage($coverage, $componentId, $suppliedQty, $entry['reason'], $group, $option);
-                    }
+                    // Allocate actual supply once across all chosen sizes, after parent ASSY deductions.
+                    $assembly['expand']($coverage, $needed);
                 }
                 unset($assemblies[$index]);
                 $processed = true;

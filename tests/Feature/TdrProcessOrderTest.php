@@ -56,6 +56,7 @@ class TdrProcessOrderTest extends TestCase
     public function test_grouped_process_can_be_edited_without_changing_group_or_companion_ec(): void
     {
         [$tdr, $rows] = $this->fixture();
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $admin = $this->createUserWithRole('Admin');
         $this->flushSession();
         $this->actingAs($admin);

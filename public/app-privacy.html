@@ -11,53 +11,158 @@ h1 { font-size:24px; margin-top:0; }
 h2 { font-size:18px; margin-top:1.6em; }
 p, li { line-height:1.6; font-size:15px; }
 .muted { color:#666; font-size:13px; }
+table { width:100%; border-collapse:collapse; table-layout:fixed; margin:1rem 0; font-size:14px; }
+th, td { border:1px solid #d9dfe5; padding:.65rem; text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+th { background:#f1f4f7; }
+th:nth-child(1) { width:40%; }
+th:nth-child(2) { width:36%; }
+th:nth-child(3) { width:24%; }
+a { overflow-wrap:anywhere; }
+@media (max-width:600px) { .wrap { padding:1rem; } th, td { padding:.4rem; font-size:13px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
 <h1>Privacy Policy — Aviatechnik mobile app</h1>
-<p class="muted">Effective date: July 31, 2026</p>
+<p class="muted">Last updated: 03/Nov/2026</p>
 
 <p>The Aviatechnik Android application ("the App") is an internal business tool for employees of
-Aviatechnik Corporation. It is a mobile client for the company's work-order management system and is
-not intended for the general public.</p>
+Aviatechnik Corporation, which is responsible for the data practices described here. It is a mobile
+client for the company's work-order management system and is not intended for the general public.
+This policy covers Android 0.9.0 (9) and 0.9.1 (10), including the recognition differences described below.
+Work accounts are provided outside the App by the company; users cannot create an account in the App.</p>
 
 <h2>Data the App collects and why</h2>
 <ul>
-<li><strong>Account credentials.</strong> Your work email address and password are used solely to sign in
-to the company system. After sign-in the App stores an access token in encrypted storage on the device.</li>
+<li><strong>Account and profile.</strong> Your work email address and password are used to sign in.
+Your account/user identifier associates your session, work actions, and internal messages with your
+work account. Profile information you submit includes your name, phone number, birthday, work stamp,
+team, and an optional avatar photo. These details are used for app functionality and account or workplace
+administration, as set out below.</li>
 <li><strong>Work data.</strong> Work orders, tasks, part records, serial numbers, and related production
 data that you view or enter belong to Aviatechnik Corporation and are transmitted to and stored on the
-company's servers.</li>
-<li><strong>Photos.</strong> The App uses the camera only when you tap a camera button, to document parts
-and work orders. Photos are uploaded to the company's servers and are not shared with third parties.</li>
-<li><strong>Push notification token.</strong> A Firebase Cloud Messaging token is registered so the company
-system can deliver work notifications to your device. Delivery is performed by Google's FCM service.</li>
+company's servers. This includes work notes, comments, process dates/status changes, internal work
+messages, and work documents captured for conversion to PDF. Internal messages are stored as company
+notifications and may also be delivered through Firebase Cloud Messaging. Log Card drafts that you
+synchronize with the company system are also stored on the server.</li>
+<li><strong>Photos and documents.</strong> The App opens the system camera when you choose a camera
+feature. Photos you upload or save are sent to the company system for work records; an avatar is used
+for your profile. Captured work documents may be uploaded for conversion to a PDF stored by the company.
+The separate Read photo recognition action is described below.</li>
+<li><strong>Installation and service data.</strong> Firebase Cloud Messaging uses a push token and
+Firebase installation identifiers to support work notifications. The App may also send device manufacturer
+and model information with a sign-in request to identify the work session. Android 0.9.0 (9) uses ML Kit
+technical usage and diagnostic data when its optional recognition feature is used, as described below.</li>
 </ul>
+
+<p>The following summary explains the data types and purposes covered by this policy. Required data is
+needed to use the App or is generated automatically by its services. Optional means you can use the App without submitting
+that information or using the feature that collects it; choosing to save a profile or work record may
+require fields for that particular operation.</p>
+<table aria-label="Data collection, purposes, and user choice">
+<thead><tr><th scope="col">Data</th><th scope="col">Purpose</th><th scope="col">Collection</th></tr></thead>
+<tbody>
+<tr><td>Name</td><td>App functionality; account management</td><td>Optional</td></tr>
+<tr><td>Email address</td><td>App functionality; account management</td><td>Required</td></tr>
+<tr><td>Account/user identifiers</td><td>App functionality; account management</td><td>Required</td></tr>
+<tr><td>Phone number</td><td>Account management</td><td>Optional</td></tr>
+<tr><td>Other profile information: birthday, work stamp, team</td><td>Account management</td><td>Optional</td></tr>
+<tr><td>Internal work messages</td><td>App functionality</td><td>Optional</td></tr>
+<tr><td>Photos, including an avatar</td><td>App functionality; account management</td><td>Optional</td></tr>
+<tr><td>Work files and documents, including captured PDFs</td><td>App functionality</td><td>Optional</td></tr>
+<tr><td>Other content you enter: descriptions, notes, comments, P/N and S/N, Log Card drafts</td><td>App functionality</td><td>Optional</td></tr>
+<tr><td>Work actions: process dates, start/finish and status changes linked to your account</td><td>App functionality</td><td>Optional</td></tr>
+<tr><td>Device or installation identifiers</td><td>App functionality; technical analytics in 0.9.0 (9)</td><td>Required</td></tr>
+<tr><td>Recognition feature interactions in 0.9.0 (9)</td><td>Technical usage analytics</td><td>Optional</td></tr>
+<tr><td>Recognition diagnostics in 0.9.0 (9)</td><td>Technical usage analytics</td><td>Optional</td></tr>
+</tbody>
+</table>
+
+<h2>Photo recognition and SDK data</h2>
+<p><strong>Android 0.9.0 (9):</strong> Google ML Kit recognizes numbers on the device. The recognition
+image is not sent to Google by that on-device recognition operation. Photo upload and saving to the
+company system remain separate work features. ML Kit may send device/app versions, per-installation
+identifiers, feature events, error codes, configuration information, and performance metrics such as
+latency to Google for technical diagnostics and usage analytics. You can enter numbers manually without
+using photo recognition.</p>
+<p><strong>Android 0.9.1 (10):</strong> tapping Read photo sends the image and expected part-number context
+to the company server before confirmation. When server recognition is configured, the server sends that
+image and context to OpenAI to suggest part and serial numbers. The result is for your review and correction;
+Confirm/save is a separate action that saves the work photo or Log Card data. You can enter numbers manually.
+The on-device ML Kit recognition path described for 0.9.0 (9) is not used by 0.9.1 (10).</p>
+<p>Firebase installation identification can occur automatically. Denying notification permission prevents
+notification display but does not disable Firebase installation identifiers. Collection of these identifiers
+for app services is therefore distinct from the optional ML Kit recognition analytics in 0.9.0 (9).
+See <a href="https://firebase.google.com/docs/android/play-data-disclosure">Firebase's data disclosure</a>
+and <a href="https://developers.google.com/ml-kit/android-data-disclosure">ML Kit's data disclosure</a>.</p>
+
+<h2>Who processes the data</h2>
+<p>Aviatechnik uses the company system and authorized internal personnel to handle accounts, work records,
+and internal messages. Google/Firebase processes notification and installation data, and the ML Kit
+technical data described above. OpenAI processes recognition images and context when that server feature
+is configured and used. These service providers process the described data on Aviatechnik's behalf for
+the stated functions. Service processing is separate from advertising or cross-app tracking.</p>
+<p>If you choose to open a work document in an external viewer, that selected app receives the document
+and handles it under its own privacy practices.</p>
 
 <h2>What the App does NOT do</h2>
 <ul>
 <li>No advertising and no advertising identifiers.</li>
-<li>No analytics or tracking SDKs.</li>
+<li>No Google Analytics, advertising analytics, or cross-app tracking SDKs. Technical SDK diagnostics are described above.</li>
 <li>No collection of contacts, location, call logs, or files outside the App.</li>
-<li>No sale or sharing of personal data with third parties.</li>
+<li>No sale of personal data or sharing for advertising.</li>
 </ul>
 
 <h2>Data storage and security</h2>
-<p>All data is transmitted over HTTPS (TLS) and stored on servers controlled by Aviatechnik Corporation.
-Access tokens on the device are stored in encrypted storage. Signing out deletes the device session and
-its push token on the server.</p>
+<p>Data sent between the App, the company system, and the described service providers is transmitted over
+HTTPS (TLS). Account and work records are stored in the company system; service providers also process
+the service data described above. Persisted access tokens on the device are stored in encrypted storage.</p>
+<p>In 0.9.1 (10), Log Card creation drafts are saved to the company server and restored from there after
+sign-in. A working connection and a successful server response are required. Changes that have not reached
+the server cannot be recovered after the app process ends or the device restarts. Temporary screen state
+can survive screen rotation while the same app process remains available.</p>
+<p>Photos awaiting confirmation, document copies opened for viewing, and other temporary work files use
+private app cache rather than long-term local recovery storage. The App removes them when the operation
+is completed or cancelled, when the relevant screen or session ends, or during cleanup at the next app
+process start. A camera operation may need a temporary file before an upload. Unconfirmed photos are not
+automatically uploaded and cannot be recovered after a new process starts. Server photos and saved work
+records remain in the company system. Image loading does not use a persistent image disk cache.</p>
+<p>If an earlier installed version left local recovery files, the App offers to review or explicitly discard
+them. Reviewing an old photo keeps its original until saving succeeds or you explicitly discard it.
+Old files can remain while that review is unfinished; they are not new server records and are not
+automatically uploaded. Remember me retains an encrypted sign-in token on the device when enabled.</p>
+<p>Signing out clears the local session and attempts to revoke the server session. Server completion requires
+a working connection. Signing out clears current temporary work files, but does not delete server work
+records or old recovery files awaiting the explicit review or discard described above.</p>
 
 <h2>Data retention and deletion</h2>
-<p>Work data is retained according to the company's record-keeping requirements for aviation maintenance
-documentation. To delete your account or session data, contact the company administrator; signing out of
-the App removes the session from your device immediately.</p>
+<p>The company has no single fixed retention period for all data. Retention depends on why the data is
+needed and on applicable aviation maintenance, record-keeping, and other legal requirements. Account,
+profile, session, and service data is kept as needed for company access and the functions described here.
+Work orders, photos, documents, messages, author information, and Log Card records may need to be retained
+where they form part of required maintenance or audit records. Provider-held service records are subject
+to the applicable service-provider retention arrangements. Signing out, ending an account, or requesting
+deletion does not remove work or maintenance records that must still be retained.</p>
+<p>You may request deletion of your account, profile, session data, or other data collected through the App:</p>
+<ol>
+<li>Contact the company administrator or email <a href="mailto:info@aviatechnik.ca">info@aviatechnik.ca</a>
+with the subject <strong>Aviatechnik app — data deletion request</strong>.</li>
+<li>Identify your work account and describe which data you want deleted. Do not send your password.</li>
+<li>The company reviews the request and removes data that is no longer needed and can be deleted under
+the applicable requirements. Where work or maintenance records must be kept, the company explains which
+records are retained and the reason and applicable retention basis or period. Requests are reviewed
+individually in accordance with applicable requirements.</li>
+</ol>
+<p>Android's Clear storage or uninstall removes the App's local data, including its sign-in token,
+temporary files, and any remaining recovery files from an earlier version.
+It does not delete server records or data held by service providers. Use the request process above for
+data held outside the device.</p>
 
 <h2>Children</h2>
 <p>The App is a workplace tool for adult employees and is not directed at children.</p>
 
 <h2>Contact</h2>
-<p>Questions about this policy: <a href="mailto:lipikhin@yahoo.ca">lipikhin@yahoo.ca</a><br>
+<p>Questions about this policy: <a href="mailto:info@aviatechnik.ca">info@aviatechnik.ca</a><br>
 Aviatechnik Corporation — <a href="https://aviatechnik.ca">aviatechnik.ca</a></p>
 </div>
 </body>

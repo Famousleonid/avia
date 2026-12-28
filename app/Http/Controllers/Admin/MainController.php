@@ -22,6 +22,7 @@ use App\Models\WoBushingBatch;
 use App\Models\WoBushingProcess;
 use App\Models\Workorder;
 use App\Services\MachiningWorkorderQueueRelease;
+use App\Services\EcPartProcesses;
 use App\Services\QuantumKitIssues;
 use App\Services\WorkorderPartsList;
 use App\Services\Workorders\FinalInspectionCompletion;
@@ -150,7 +151,9 @@ class MainController extends Controller
         $tdrs = $workorder->tdrs()
             ->whereHas('component', fn ($query) => $query->whereIn('manual_id', $workorder->usedManualIds()))
             ->with(['component', 'tdrProcesses.processName'])->orderBy('id')->get();
-        $matrix = $matrixBuilder->build($lines, $tdrs);
+        $ecEntries = EcRegisterEntry::query()->visible()->forActiveRoutes()->whereBelongsTo($workorder)
+            ->with(['revisions' => fn ($revisions) => $revisions->orderBy('number')])->get();
+        $matrix = $matrixBuilder->build($lines, $tdrs, $ecEntries);
 
         return response()->json([
             'html' => view('admin.mains.partials.quantum-ro-lines', compact('workorder', 'lines', 'matrix'))->render(),
@@ -256,6 +259,27 @@ class MainController extends Controller
         return back()->with('success', 'Record saved.');
     }
 
+    public function scrapProcesses(Workorder $workorder, int $scrap, EcPartProcesses $processes)
+    {
+        // Bind to the active notice, so an old tab cannot open a later scrap of the same part.
+        $record = DB::table('tdr_scraps')->where('id', $scrap)
+            ->whereNull('undone_at')->first();
+        abort_unless($record, 404);
+        $part = $workorder->tdrs()->where('result_status', Tdr::RESULT_SCRAPPED)
+            ->with('component')->findOrFail($record->tdr_id);
+        $part->setRelation('workorder', $workorder);
+        $data = $processes->forPart($part, auth()->user()->can('ec.access'));
+        abort_unless($data['scrap']?->id === $scrap, 404);
+        if ($record->replacement_id && $record->replacement_id === $part->replaced_by_tdr_id) {
+            $order = $workorder->tdrs()->orderNewRows()->find($record->replacement_id);
+            $data['replacementNumber'] = $order?->orderComponentAssembly?->assy_part_number
+                ?: ($order?->orderComponent?->part_number ?? (!$order?->order_component_id ? $order?->component?->part_number : null));
+        }
+
+        return response()->view('admin.ec.register.part-processes', ['problem' => null, 'card' => null] + $data)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function show(Workorder $workorder, Request $request)
     {
         // Если binding уже возвращает Workorder::withDrafts(), то withDrafts() ниже можно убрать.
@@ -291,7 +315,8 @@ class MainController extends Controller
         // Only this WO's UI state is needed before the first paint.
         $woId = (string) $current_workorder->id;
         // Keep the existing tab key so saved choices and QA links still work.
-        $mainTabs = ['overview', 'tasks', 'std', 'parts', 'bushings'];
+        $stdTabAvailable = $current_workorder->isCompleteUnitScope() || $current_workorder->usesStdProcesses();
+        $mainTabs = ['overview', 'tasks', ...($stdTabAvailable ? ['std'] : []), 'parts', 'bushings'];
         if ($user->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader'])) $mainTabs[] = 'ro';
         $settingsKeys = ["activeTab:{$woId}", 'avia_show_all_right', 'notesFormattingOpen'];
         if ($showTasks) $settingsKeys[] = "generalTaskTab:{$woId}";
@@ -395,10 +420,7 @@ class MainController extends Controller
         $photoGroups = array_keys(config('workorder_media.groups', ['photos' => 'Photos']));
         $photoTotalCount = $current_workorder->media()->whereIn('collection_name', $photoGroups)
             ->where('mime_type', 'like', 'image/%')->count();
-        $documentCount = $current_workorder->media()->where('collection_name', 'pdfs')->count();
-        if (!$current_workorder->is_draft && $user->can('workorders.view', $current_workorder)) {
-            $documentCount += $current_workorder->scanDocuments()->count();
-        }
+        $documentCount = app(\App\Services\EcDocumentLibrary::class)->rows($current_workorder)->count();
 
         // Training
         $user_wo = $current_workorder->user_id;
@@ -668,10 +690,12 @@ class MainController extends Controller
         }
 
         $mainEcEntries = EcRegisterEntry::query()->visible()->where('workorder_id', $current_workorder->id)
+            ->withExists('orderNewEvent')
             ->with(['events' => fn ($query) => $query->whereIn('action', ['Created', 'Updated', 'Imported'])->latest('id')])
             ->inEntryOrder()->get();
-        $linkedEc = $mainEcEntries->whereNotNull('tdr_process_id')->keyBy('tdr_process_id');
-        $unlinkedEc = $mainEcEntries->whereNull('tdr_process_id');
+        $routeEntries = $mainEcEntries->where('order_new_event_exists', false);
+        $linkedEc = $routeEntries->whereNotNull('tdr_process_id')->keyBy('tdr_process_id');
+        $unlinkedEc = $routeEntries->whereNull('tdr_process_id');
         $workorderEc = $unlinkedEc->first(fn (EcRegisterEntry $entry) => $entry->events->contains(
             fn ($event) => $event->action === 'Created' && ($event->details['source'] ?? null) === EcRegisterEntry::MACHINING_SOURCE
         ));
@@ -685,7 +709,7 @@ class MainController extends Controller
                     && strcasecmp(trim($entry->affected_part_number), trim((string) $component->part_number)) === 0);
                 $entry = $linkedEc->get($process->id) ?? ($matching->count() === 1 ? $matching->first() : null)
                     ?? $workorderEc;
-                if (!$entry && $mainEcEntries->count() === 1 && blank($unlinkedEc->first()?->affected_part_number)) {
+                if (!$entry && $routeEntries->count() === 1 && blank($unlinkedEc->first()?->affected_part_number)) {
                     $entry = $unlinkedEc->first();
                 }
                 if ($entry) {
@@ -696,7 +720,11 @@ class MainController extends Controller
         $displayedEntries = collect($mainEcByProcess)->pluck('id');
         $mainEcEntries = $mainEcEntries->whereNotIn('id', $displayedEntries);
 
+        $scrapNotes = \App\Services\TdrScrapDetails::workorderNotes($current_workorder);
+        $holdParts = $current_workorder->tdrs()->whereNull('result_status')->with('component')->get()->keyBy('id');
+        $ecHolds = \App\Services\EcRepairHold::forParts($holdParts->keys()->all());
         return view('admin.mains.main', compact(
+            'scrapNotes', 'ecHolds', 'holdParts',
             'userUiSettingsInitial', 'mainUiSettings', 'mainTabs', 'initialMainTab', 'initialGeneralTask', 'showTasks', 'canManageTasks',
             'users',
             'current_workorder',

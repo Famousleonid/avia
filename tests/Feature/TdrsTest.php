@@ -392,6 +392,7 @@ class TdrsTest extends TestCase
             'workorder_id' => $workorder->id,
             'tdr_type' => Tdr::TYPE_COMPONENT_TDR,
         ]);
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $ecName = ProcessName::query()->firstOrCreate(
             ['name' => 'EC'],
             ['process_sheet_name' => 'EC', 'form_number' => 'EC']

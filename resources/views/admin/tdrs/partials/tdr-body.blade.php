@@ -166,15 +166,21 @@
                 </tr>
                 </thead>
                 <tbody>
+                @php
+                    $scrappedIds = collect($tdrs)->filter(fn ($part) => $part->isScrapped())->pluck('id');
+                    $scrapDetails = $scrappedIds->isEmpty() ? collect() : \Illuminate\Support\Facades\DB::table('tdr_scraps')
+                        ->whereIn('tdr_id', $scrappedIds)->whereNull('undone_at')
+                        ->get(['tdr_id', 'basis_label', 'description', 'scrapped_on'])->keyBy('tdr_id');
+                @endphp
                 @foreach($tdrs as $tdr)
                     {{-- Keep archived parts available to historical forms, but omit them from the active TDR table. --}}
-                    @if($tdr->use_tdr == true && $tdr->use_process_forms == true && (!$tdr->component_id || ($tdr->component && !$tdr->component->trashed())))
+                    @if($tdr->use_tdr && ($tdr->use_process_forms || $tdr->isScrapped()) && (!$tdr->component_id || ($tdr->component && !$tdr->component->trashed())))
                         @php
                             $tdrDeleteLockedByProcessRo = auth()->check()
                                 && auth()->user()->roleIs(['Technician', 'Team Leader'])
                                 && ($roLockedTdrIds ?? collect())->contains((int) $tdr->id);
                         @endphp
-                        <tr data-tdr-id="{{ $tdr->id }}" data-tdr-ec="{{ $tdrEcIds->contains((int) $tdr->id) ? '1' : '0' }}">
+                        <tr data-tdr-id="{{ $tdr->id }}" data-tdr-ec="{{ $tdrEcIds->contains((int) $tdr->id) ? '1' : '0' }}" id="tdr-{{ $tdr->id }}">
                             <td class="tdr-drag-cell">
                                 <button type="button"
                                         class="tdr-row-drag-handle"
@@ -197,16 +203,28 @@
                                 @endforeach
                             </td>
                             <td class="text-center">
+                                @if($tdr->isScrapped())
+                                    <span class="badge text-bg-danger" title="{{ $tdr->scrap_reason }}">{{ $tdr->replaced_by_tdr_id ? 'Scrap & Order New' : 'Scrap only' }}</span>
+                                    @if($detail = $scrapDetails->get($tdr->id))
+                                        <div class="small text-break">{{ $detail->basis_label }} · {{ format_project_date($detail->scrapped_on) }}</div>
+                                    @endif
+                                    <div class="small">QTY: {{ max(1, (int) $tdr->qty) }}</div>
+                                @else
                                 @foreach($necessaries as $nec)
                                     @if($nec->id == $tdr->necessaries_id)
                                         {{ $nec->name }}
                                         @if($nec->name === 'Repair')<div class="small tdr-repair-qty">QTY: {{ max(1, (int) $tdr->qty) }}</div>@endif
                                     @endif
                                 @endforeach
+                                @endif
                             </td>
                             <td class="text-center">{{ $tdr->serial_number }}</td>
                             <td class="text-center tdr-part-name-cell">
                                 {{ $tdr->component->name ?? '' }}
+                                @if($tdr->isScrapped())
+                                    <div class="small text-break">{{ $tdr->scrap_reason }}</div>
+                                    <div class="small text-break">{{ $scrapDetails->get($tdr->id)?->description }}</div>
+                                @endif
                                 @if(filled($tdr->description))
                                     <span class="tdr-description-marker" title="{{ $tdr->description }}"></span>
                                 @endif
@@ -226,6 +244,7 @@
                                              alt=""
                                              class="tdr-process-icon">
                                     </button>
+                                    @unless($tdr->isScrapped())
                                         <button type="button" class="btn btn-outline-primary btn-sm me-2" title="{{ __('Edit') }}"
                                                 data-bs-toggle="modal" data-bs-target="#editTdrModal"
                                                 data-tdr-action="edit"
@@ -263,6 +282,7 @@
                                             <i class="bi bi-rulers"></i>
                                         </button>
                                     @endif
+                                    @endunless
                                 </div>
                             </td>
                         </tr>

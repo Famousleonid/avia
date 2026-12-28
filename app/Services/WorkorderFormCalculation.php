@@ -12,7 +12,7 @@ class WorkorderFormCalculation
     private TdrPrintFormController $print;
     private WorkorderStdProcessItemsService $std;
     public PartVariantGrouping $grouping;
-    private ?array $kitQuantities = null;
+    private array $kitQuantities = [];
 
     public function __construct(Workorder $workorder)
     {
@@ -21,15 +21,22 @@ class WorkorderFormCalculation
         $this->grouping = app(PartVariantGrouping::class)->forSnapshot();
         $this->print = app(TdrPrintFormController::class)->forSnapshot($workorder, $coverage, $this->grouping);
         $this->std = app(WorkorderStdProcessItemsService::class)->forSnapshot(
-            $workorder, $coverage, $this->grouping, fn () => $this->kitQuantities()
+            $workorder, $coverage, $this->grouping, fn (bool $forStdExclusions) => $this->kitQuantities($forStdExclusions)
         );
     }
 
-    private function kitQuantities(): array
+    private function kitQuantities(bool $forStdExclusions): array
     {
-        return $this->kitQuantities ??= app(WorkorderPartsList::class)->kitReplacementQuantities(
-            $this->workorder, $this->print->kitRows($this->workorder)
+        return $this->kitQuantities[(int) $forStdExclusions] ??= app(WorkorderPartsList::class)->kitReplacementQuantities(
+            $this->workorder, $this->print->kitRows($this->workorder, forStdExclusions: $forStdExclusions)
         );
+    }
+
+    public function kitCount(): int
+    {
+        return $this->print->kitRows($this->workorder, includeExtraBushings: true)
+            ->reject(fn (array $row): bool => ! empty($row['kit_extra_part']) || ! empty($row['kit_extra_bushing']))
+            ->count();
     }
 
     public function stdRows(string $scope): array
@@ -42,8 +49,8 @@ class WorkorderFormCalculation
         return $this->std->applicablePreviewTypes($this->workorder, $types);
     }
 
-    public function printedPrlRows()
+    public function printedPrlRows(?\Illuminate\Support\Collection $assemblyDeductions = null)
     {
-        return $this->print->prlPrintRows($this->workorder);
+        return $this->print->prlPrintRows($this->workorder, $assemblyDeductions);
     }
 }

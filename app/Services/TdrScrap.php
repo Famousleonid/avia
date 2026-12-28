@@ -1,0 +1,155 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\{Necessary, Tdr, TdrProcess, User, Workorder};
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+final class TdrScrap
+{
+    /** Both dialogs and final validation use the same active, applicable ASSY list. */
+    public static function assemblies(Tdr $part, bool $lockOrders = false): array
+    {
+        if (!$part->component?->np) {
+            return [];
+        }
+        $wo = $part->workorder;
+        $resolver = app(PartGroupCoverageResolver::class)->forSnapshot($wo);
+        $allowed = $resolver->eligibleAssemblyHeads($wo, $part->component_id);
+        if ($allowed->isEmpty()) {
+            return [];
+        }
+        $orders = $wo->tdrs()->orderNewRows()->where('necessaries_id', Necessary::where('name', 'Order New')->value('id'))
+            ->whereNull('result_status')->whereNull('source_rule_id')
+            ->where(fn ($query) => $query->whereNull('source_tdr_id')->orWhere('source_tdr_id', $part->id))
+            ->with(['orderComponentAssembly', 'component', 'orderComponent'])
+            ->orderBy('id')->when($lockOrders, fn ($query) => $query->lockForUpdate())->get();
+        $legacy = $resolver->prlAssemblyOptions($wo, $orders);
+        // One order can supply several serial numbers. Read the current allocations under
+        // the WO lock when saving, even if the EC prompt was built in an earlier snapshot.
+        $used = $wo->tdrs()->whereIn('replaced_by_tdr_id', $orders->modelKeys())
+            ->when($lockOrders, fn ($query) => $query->lockForUpdate())
+            ->get(['replaced_by_tdr_id', 'qty'])->groupBy('replaced_by_tdr_id')
+            ->map(fn ($parts) => $parts->sum(fn ($row) => max(1, (int) $row->qty)));
+        $byHead = $orders->groupBy(fn ($order) => $order->order_component_assembly_id
+            ? ($legacy[$order->order_component_assembly_id]->component_id ?? null) : $order->order_component_id);
+
+        return $allowed
+            ->map(function ($head) use ($byHead, $used, $part) {
+                $orders = $byHead->get($head->id, collect());
+                $free = $orders->map(fn ($order) => [
+                    'id' => $order->id, 'archived' => !$order->orderComponent,
+                    'available' => (int) $order->qty - $used->get($order->id, 0),
+                ])->where('available', '>', 0)->sortBy('archived');
+                $reuse = $free->firstWhere('available', '>=', max(1, (int) $part->qty));
+
+                return [
+                    'id' => $head->id, 'label' => $head->ipl_num.' · '.$head->part_number.' · '.$head->name,
+                    'existing' => $orders->isNotEmpty(), 'reuse' => $reuse,
+                    'partial' => !$reuse && $free->isNotEmpty(),
+                ];
+            })->values()->all();
+    }
+
+    public static function state(TdrProcess $step): string
+    {
+        if ($step->date_finish) {
+            return 'Completed';
+        }
+        if ($step->hasAssignedExternalRo()) {
+            return 'Awaiting return';
+        }
+        if ($step->date_start || $step->machiningWorkSteps->contains(fn ($work) => $work->date_start || $work->date_finish)) {
+            return 'Interrupted';
+        }
+
+        return 'Cancelled';
+    }
+
+    public static function hasStarted(\Illuminate\Support\Collection $steps): bool
+    {
+        return $steps->contains(fn ($step) => self::state($step) !== 'Cancelled');
+    }
+
+    public static function guardOrderNew(Tdr $part): void
+    {
+        $part->assertActiveRoute();
+        $rows = $part->tdrProcesses()->with(['machiningWorkSteps', 'processName'])->lockForUpdate()->get();
+        EcScrap::guardTdr($part, $rows);
+        if (self::hasStarted($rows)) {
+            throw ValidationException::withMessages(['necessaries_id' => 'Work has started. Use Scrap Part in Part Processes to keep the repair history.']);
+        }
+    }
+
+    public static function available(Tdr $part): bool
+    {
+        return $part->isComponentTdr() && !$part->isScrapped() && $part->component && !$part->component->trashed()
+            && !$part->replaced_by_tdr_id && !$part->workorder->done_at && !$part->workorder->is_draft
+            && $part->necessaries?->name !== 'Order New';
+    }
+
+    public function record(Tdr $part, User $actor, array $data, ?array $ecDecision = null): Tdr
+    {
+        return DB::transaction(function () use ($part, $actor, $data, $ecDecision) {
+            $wo = Workorder::lockForUpdate()->findOrFail($part->workorder_id);
+            $part = $wo->tdrs()->lockForUpdate()->findOrFail($part->id);
+            if (!$ecDecision) {
+                $part->assertActiveRoute();
+            }
+            $part->setRelation('workorder', $wo);
+            if (!self::available($part)) {
+                throw ValidationException::withMessages(['part' => 'This part is not available for scrap.']);
+            }
+
+            $steps = $part->tdrProcesses()->with(['machiningWorkSteps', 'processName'])->lockForUpdate()->get();
+            $trigger = $data['process_id'] ?? null;
+            if ($trigger && !$steps->contains('id', $trigger)) {
+                throw ValidationException::withMessages(['process_id' => 'Select an operation on this part.']);
+            }
+            if ($ecDecision) {
+                $basis = ['basis' => 'ec', 'basis_label' => 'Form 120', 'process_id' => $trigger];
+            } else {
+                EcScrap::guardTdr($part, $steps);
+                $basis = TdrScrapDetails::basis($part, $steps, $data);
+            }
+            $states = $steps->mapWithKeys(function ($step) {
+                $state = self::state($step);
+                // EC documents are retained even if the process row itself has no dates.
+                if ($state === 'Cancelled' && $step->processName?->hasIdentity('EC')) {
+                    $state = 'EC history';
+                }
+                return [$step->id => $state];
+            })->all();
+            $states = TdrScrapDetails::withPerformed($states, $steps, $data);
+            $replacement = null;
+            if (($data['decision'] ?? 'scrap_only') === 'order_new') {
+                [$replacement, $origin] = TdrScrapOrder::allocate($wo, $part, $data);
+            }
+
+            // The original owns the route, EC cards, dates, serial number and documents.
+            $previousForms = $part->use_process_forms;
+            $part->update([
+                'result_status' => Tdr::RESULT_SCRAPPED, 'scrap_reason' => $data['scrap_reason'],
+                'use_process_forms' => false, 'replaced_by_tdr_id' => $replacement?->id,
+            ]);
+            $scrapId = DB::table('tdr_scraps')->insertGetId([
+                'previous_use_process_forms' => $previousForms,
+                'replacement_origin' => $origin ?? 'none',
+                'tdr_id' => $part->id, 'description' => $data['description'] ?? null, 'replacement_id' => $replacement?->id,
+                'user_id' => $actor->id, 'scrapped_on' => $data['scrapped_on'] ?? today()->toDateString(),
+                'reason' => $part->scrap_reason, 'process_states' => json_encode($states, JSON_THROW_ON_ERROR),
+            ] + $basis + ($ecDecision ?? []));
+            TdrScrapDetails::logCards($part, $steps, $actor, 'Part scrapped', $basis + [
+                'scrap_id' => $scrapId, 'tdr_id' => $part->id, 'reason' => $part->scrap_reason,
+                'description' => $data['description'] ?? null, 'replacement_id' => $replacement?->id,
+                'scrapped_on' => $data['scrapped_on'] ?? today()->toDateString(),
+            ], $ecDecision['ec_register_entry_id'] ?? null);
+            activity()->performedOn($part)->causedBy($actor)
+                ->withProperties(['scrap_id' => $scrapId, 'scrap_reason' => $part->scrap_reason])
+                ->log('scrapped');
+
+            return $part->setRelation('replacedByTdr', $replacement);
+        }, 3);
+    }
+}

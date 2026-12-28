@@ -119,6 +119,8 @@ class LogCardChildPositionsTest extends TestCase
         $rows = [$header, $left, $missing];
         $this->postJson(route('log_card.store'), $this->payload($wo, $rows))->assertUnprocessable();
         $card = LogCard::create(['workorder_id' => $wo->id, 'component_data' => json_encode($rows)]);
+        // The editor reads the stored JSON. MySQL can reorder its object keys on insert.
+        $card->refresh();
         $this->putJson(route('log_card.update', $card), $this->payload($wo, $rows) + [
             'position_revision' => LogCardChildPositions::revision($card->component_data),
         ])->assertOk();
@@ -135,7 +137,7 @@ class LogCardChildPositionsTest extends TestCase
         $oldWo = $this->createWorkorder(['unit_id' => $wo->unit_id]);
         unset($right['log_card_position']);
         $oldCard = LogCard::create(['workorder_id' => $oldWo->id, 'component_data' => json_encode([$right])]);
-        $original = $oldCard->component_data;
+        $original = $oldCard->refresh()->component_data;
         $this->get(route('log_card.partial', $oldWo))->assertOk()
             ->assertSee('data-lc-position-preview="RH"', false)
             ->assertSeeInOrder(['52350-6', 'Internal parts template', 'PIN-PN'])

@@ -7,6 +7,7 @@ use App\Models\Manual;
 use App\Models\ManualProcess;
 use App\Models\Process;
 use App\Models\ProcessName;
+use App\Models\Tdr;
 use App\Models\Workorder;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\View\Factory;
@@ -262,6 +263,7 @@ class ProcessController extends Controller
 
         $processNameId = $request->query('processNameId');
         $createDecision = null;
+        $processName = null;
         if ($processNameId) {
             $processName = ProcessName::find((int) $processNameId);
             if ($processName) {
@@ -286,9 +288,11 @@ class ProcessController extends Controller
         // Preserve saved AT specifications after an adjacent row was promoted to EC.
         // New catalogue choices still belong to the requested Process Name.
         $savedIds = [];
+        $routeTdr = null;
         if (!$bushingContext && $request->filled('tdrProcessId')) {
             $saved = \App\Models\TdrProcess::with('tdr.workorder', 'tdr.component')->findOrFail((int) $request->query('tdrProcessId'));
             abort_unless($request->user()->can('workorders.view', $saved->tdr->workorder), 403);
+            $routeTdr = $saved->tdr;
             $savedManualIds = [$saved->tdr->component?->manual_id, $saved->tdr->workorder->unit?->manual_id];
             abort_unless(in_array((int) $manualId, array_map('intval', $savedManualIds), true), 422);
             if ((int) $saved->process_names_id === (int) $processNameId
@@ -296,9 +300,15 @@ class ProcessController extends Controller
                     && \App\Services\TdrMachiningSelection::kind(ProcessName::find($processNameId)))) {
                 $savedIds = \App\Models\TdrProcess::normalizeStoredProcessIds($saved->processes);
             }
+        } elseif (!$bushingContext && $request->filled('tdrId')) {
+            $routeTdr = Tdr::with('workorder.unit', 'component')->findOrFail((int) $request->query('tdrId'));
+            abort_unless($request->user()->can('workorders.view', $routeTdr->workorder), 403);
+            $manualIds = [$routeTdr->component?->manual_id, $routeTdr->workorder->unit?->manual_id];
+            abort_unless(in_array((int) $manualId, array_map('intval', $manualIds), true), 422);
         }
+        $specificationNameIds = $processName?->specificationProcessNameIds($routeTdr?->usesStandaloneEc() ?? false) ?? [$processNameId];
         $existingProcesses = Process::where(fn ($q) => $q->whereIn('id', $existingProcessIds)
-            ->where('process_names_id', $processNameId)->orWhereIn('id', $savedIds))
+            ->whereIn('process_names_id', $specificationNameIds)->orWhereIn('id', $savedIds))
             ->orderBy('process')
             ->get();
 

@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Manual, ManualProcess, Process, ProcessName, Tdr, TdrProcess, TravelerProcessTemplate, User};
+use App\Models\{EcRegisterEntry, Manual, ManualProcess, Process, ProcessName, Tdr, TdrProcess, TravelerProcessTemplate, User};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -165,7 +165,12 @@ class TravelerProcessTemplates
 
     public function apply(Tdr $tdr, int $templateId, int $revision, User $user): array
     {
-        return DB::transaction(function () use ($tdr, $templateId, $revision, $user) {
+        $locksEcRegister = $tdr->usesStandaloneEc() && TravelerProcessTemplate::whereKey($templateId)
+            ->where('revision', $revision)
+            ->whereHas('steps.process.process_name', fn ($name) => $name->whereIdentityName('EC'))
+            ->exists();
+
+        $apply = function () use ($tdr, $templateId, $revision, $user, $locksEcRegister) {
             $tdr = Tdr::query()->lockForUpdate()->findOrFail($tdr->id);
             abort_if(self::forTdr($tdr)->count() > 1, 409, 'Multiple templates cover this part. Resolve the conflict in the manual before applying.');
             $template = self::forTdr($tdr)->lockForUpdate()->findOrFail($templateId);
@@ -207,14 +212,17 @@ class TravelerProcessTemplates
             $ids = [];
             $machiningEcSpecs = [];
             $pending = [];
+            $standaloneEc = $tdr->usesStandaloneEc();
+            $machiningReplacements = ProcessName::legacyMachiningReplacements($tdr);
             foreach ($steps as $step) {
                 $manualProcess = $catalog[$step->process_id];
-                $identity = $step->process->process_name->identityName();
+                $processName = $step->process->process_name;
+                $identity = $processName->identityName();
                 $isEc = $identity === 'EC';
-                $isMachiningEc = $identity === 'Machining (EC)';
+                $processNameId = $machiningReplacements[$processName->id] ?? $processName->id;
                 $pending[] = [
                     'tdrs_id' => $tdr->id,
-                    'process_names_id' => $step->process->process_names_id,
+                    'process_names_id' => $processNameId,
                     'processes' => [$step->process_id],
                     'description' => $step->description,
                     'requires_fig' => $manualProcess->requires_fig,
@@ -223,14 +231,17 @@ class TravelerProcessTemplates
                     'in_traveler' => (bool) $step->traveler_group,
                     'traveler_group' => $step->traveler_group ? $templateGroup : null,
                     'user_id' => $user->id,
-                    'ec' => $isEc || $isMachiningEc,
+                    'ec' => $isEc || (!$standaloneEc && $identity === 'Machining (EC)'),
                     'standalone_ec_only' => $isEc,
                 ];
             }
             foreach (TdrMachiningSelection::coalesce($pending) as $attributes) {
                 $row = TdrMachiningSelection::append($attributes);
                 $ids[] = $row->id;
-                if (TdrMachiningSelection::kind($row->processName) === 'EC') {
+                if ($standaloneEc && $row->standalone_ec_only) {
+                    abort_unless($locksEcRegister, 409, 'The template process definitions changed. Reload and review the template before applying.');
+                    app(EcStandaloneRegister::class)->createDraft($row, $tdr, $user);
+                } elseif (!$standaloneEc && TdrMachiningSelection::kind($row->processName) === 'EC') {
                     $machiningEcSpecs = array_merge($machiningEcSpecs, $row->processes);
                 }
             }
@@ -265,6 +276,8 @@ class TravelerProcessTemplates
                 'process_ids' => json_encode($ids), 'created_at' => now(), 'updated_at' => now(),
             ]);
             return $ids;
-        });
+        };
+
+        return $locksEcRegister ? EcRegisterEntry::withFormLineLock($apply) : DB::transaction($apply);
     }
 }

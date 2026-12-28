@@ -20,6 +20,10 @@ class Workorder extends Model implements HasMedia
 {
     use InteractsWithMedia, LogsActivity, SoftDeletes, HasMediaHelpers;
 
+    public const STD_LEGACY = 'legacy';
+    public const STD_DISABLED = 'disabled';
+    public const STD_REVIEW_V1 = 'review_v1';
+
     protected $fillable = ['number', 'draft_number', 'user_id', 'unit_id', 'scope_type', 'scope_component_id', 'scope_part_group_option_id', 'not_used_manual_ids', 'instruction_id', 'external_damage','received_disassembly','nameplate_missing','disassembly_upon_arrival',
         'preliminary_test_false','part_missing','extra_parts','new_parts', 'open_at', 'wo_estimate_date', 'customer_id', 'approve_at', 'description',
         'serial_number', 'place', 'paint_queue_order', 'machining_queue_order', 'amdt', 'rm_report', 'certificate_data', 'customer_po','wo_terms','wo_estimate_amount','shipping_freight_forwarder','shipping_awb_no','shipping_shipment_at','shipping_notes','modified','is_draft','storage_rack','storage_level','storage_column',
@@ -247,10 +251,110 @@ class Workorder extends Model implements HasMedia
         return strcasecmp(trim((string) $this->instruction?->name), 'Overhaul') === 0;
     }
 
+    public function isRepair(): bool
+    {
+        return strcasecmp(trim((string) $this->instruction?->name), 'Repair') === 0;
+    }
+
+    public function usesStdProcesses(): bool
+    {
+        if ($this->is_draft || ! $this->hasStdProcessScope()) {
+            return false;
+        }
+
+        return $this->isOverhaul() || $this->stdWorkflowVersion() === self::STD_REVIEW_V1;
+    }
+
+    public function usesAssemblyOverhaulStd(): bool
+    {
+        return ! $this->is_draft && $this->scope_type === Unit::SCOPE_PART_GROUP_OPTION
+            && $this->isOverhaul()
+            && $this->hasStdProcessScope();
+    }
+
+    public function hasStdProcessScope(): bool
+    {
+        if ($this->isCompleteUnitScope()) {
+            return true;
+        }
+
+        if ($this->scope_type === Unit::SCOPE_COMPONENT && $this->isRepair()) {
+            $part = $this->scopeComponent;
+
+            return $part && ! $part->trashed() && in_array((int) $part->manual_id, $this->usedManualIds(), true);
+        }
+
+        if ($this->scope_type !== Unit::SCOPE_PART_GROUP_OPTION || (! $this->isOverhaul() && ! $this->isRepair())) {
+            return false;
+        }
+
+        $option = $this->modified_scope_part_group_option_id
+            ? $this->modifiedScopePartGroupOption : $this->scopePartGroupOption;
+        $group = $option?->group;
+        return $option !== null && ! $option->trashed() && (bool) $option->component_id
+            && $group?->type === ManualPartGroup::TYPE_ASSY
+            && in_array((int) $group->manual_id, $this->usedManualIds(), true);
+    }
+
+    public function stdWorkflowVersion(): string
+    {
+        if ($this->exists && ! array_key_exists('std_workflow_version', $this->getAttributes())) {
+            $version = static::withoutGlobalScopes()->whereKey($this->getKey())->value('std_workflow_version');
+            $this->setAttribute('std_workflow_version', $version)->syncOriginalAttribute('std_workflow_version');
+        }
+
+        return $this->getAttribute('std_workflow_version') ?? self::STD_LEGACY;
+    }
+
+    public function usesStdReview(): bool
+    {
+        return $this->usesStdProcesses() && ! $this->isOverhaul();
+    }
+
+    public function canEditStdReview(?User $user): bool
+    {
+        return $this->usesStdReview() && $this->hasStdReviewEditAccess($user);
+    }
+
+    public function canApplyStdReview(?User $user): bool
+    {
+        return ! $this->is_draft && ! $this->isOverhaul() && $this->hasStdProcessScope() && ! $this->usesStdReview()
+            && $this->hasStdReviewEditAccess($user) && ($this->isRepair() || $this->instructionAllowsStd());
+    }
+
     public function isCompleteUnitScope(): bool
     {
         // Older workorders represent Complete Unit with a null Work Scope.
         return ($this->scope_type ?? Unit::SCOPE_FULL_UNIT) === Unit::SCOPE_FULL_UNIT;
+    }
+
+    private function hasStdReviewEditAccess(?User $user): bool
+    {
+        return ! $this->isDone()
+            && $user?->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader'])
+            && $user->can('workorders.view', $this);
+    }
+
+    private function instructionAllowsStd(): bool
+    {
+        $instruction = $this->instruction;
+        if ((int) $instruction?->id !== (int) $this->instruction_id
+            || ($instruction?->exists && ! array_key_exists('use_std_processes', $instruction->getAttributes()))) {
+            $instruction = $this->instruction()->first();
+            $this->setRelation('instruction', $instruction);
+        }
+
+        return (bool) $instruction?->use_std_processes;
+    }
+
+    private function assignStdWorkflowVersion(): void
+    {
+        $this->std_workflow_version = match (true) {
+            $this->isOverhaul() => self::STD_LEGACY,
+            ! $this->instructionAllowsStd() => self::STD_DISABLED,
+            $this->hasStdProcessScope() => self::STD_REVIEW_V1,
+            default => self::STD_DISABLED,
+        };
     }
 
     /**
@@ -431,17 +535,27 @@ class Workorder extends Model implements HasMedia
         static::creating(function (self $workorder): void {
             $workorder->not_used_manual_ids ??= [];
             $workorder->scope_type ??= Unit::SCOPE_FULL_UNIT;
+            if (! $workorder->is_draft) {
+                $workorder->assignStdWorkflowVersion();
+            }
         });
 
         static::updating(function (self $workorder): void {
-            if (! $workorder->isDirty('unit_id')) {
-                return;
+            if ($workorder->isDirty('unit_id')) {
+                $workorder->not_used_manual_ids = [];
+                $workorder->scope_type = Unit::SCOPE_FULL_UNIT;
+                $workorder->scope_component_id = null;
+                $workorder->scope_part_group_option_id = null;
             }
 
-            $workorder->not_used_manual_ids = [];
-            $workorder->scope_type = Unit::SCOPE_FULL_UNIT;
-            $workorder->scope_component_id = null;
-            $workorder->scope_part_group_option_id = null;
+            if ($workorder->isDirty('is_draft') && ! $workorder->is_draft && $workorder->std_workflow_version === null) {
+                $workorder->assignStdWorkflowVersion();
+            } elseif (! $workorder->is_draft && $workorder->isDirty('instruction_id')
+                && $workorder->std_workflow_version === self::STD_DISABLED
+                && $workorder->isOverhaul()) {
+                // An explicit change of Instruction to Overhaul uses the standard Overhaul path.
+                $workorder->std_workflow_version = self::STD_LEGACY;
+            }
         });
     }
 

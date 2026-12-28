@@ -293,6 +293,7 @@
 </style>
 
 <div class="processes-modal-body" data-tdr-id="{{ $current_tdr->id }}"
+     data-standalone-ec-workflow="{{ $current_tdr->usesStandaloneEc() ? '1' : '0' }}"
      data-manual-id="{{ $manual_id ?? '' }}"
      data-manual-number="{{ $partReferenceManual?->number ?? '' }}"
      data-manual-lib="{{ $partReferenceManual?->lib ?? '' }}"
@@ -306,11 +307,21 @@
      data-omit-form-header-date="{{ !empty($omitFormHeaderDate) ? '1' : '0' }}"
      data-traveler-group-url="{{ route('tdr-processes.traveler-group', ['tdrId' => $current_tdr->id]) }}"
      data-traveler-ungroup-url="{{ route('tdr-processes.traveler-ungroup', ['tdrId' => $current_tdr->id]) }}">
+    @php
+        $canScrapPart = \App\Services\TdrScrap::available($current_tdr);
+    @endphp
+    @if($canScrapPart)
+        @include('admin.tdr-processes.partials.scrap-dialog')
+    @endif
     <div class="processes-toolbar gap-2">
+        @if($canScrapPart)
+            <button type="button" data-scrap-part class="btn btn-sm btn-outline-danger text-nowrap">Scrap Part</button>
+        @endif
         @include('admin.tdr-processes.partials.traveler-template-picker')
         <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" hidden disabled
                 data-delete-selected-processes="{{ route('tdr-processes.destroy-selected', $current_tdr) }}"
                 data-confirm-message="{{ __('Delete the :count selected process rows?') }}"
+                data-ec-archive-message="{{ __('An empty automatic EC draft is archived along with its process.') }}"
                 data-delete-label="{{ __('Delete') }}"
                 data-blocked-message="{{ __('Clear the selected Traveler rows or use UnGroup before deleting them.') }}"
                 data-error-message="{{ __('Could not delete the selected process rows.') }}">
@@ -338,7 +349,7 @@
                 <col style="width: 20%">{{-- Process --}}
                 <col>{{-- Description receives remaining width --}}
                 <col style="width: 6rem">{{-- Traveler --}}
-                <col style="width: 78px">{{-- Action --}}
+                <col style="width: var(--process-action-width, 78px)">{{-- Action --}}
                 <col style="width: 13rem">{{-- Form --}}
             </colgroup>
             <thead>
@@ -364,7 +375,7 @@
                 @if($tdrProcessRow->tdrs_id == $current_tdr->id)
                     @php
                         $processData = \App\Models\TdrProcess::normalizeStoredProcessIds($tdrProcessRow->processes);
-                        $processName = $tdrProcessRow->processName ? $tdrProcessRow->processName->name : 'N/A';
+                        $processName = $tdrProcessRow->processName?->labelForPart($current_tdr) ?? 'N/A';
                         $isMachining = \App\Models\ProcessName::isMachiningPrintedForm($tdrProcessRow->processName);
                         $isEc = ($ecProcessNameId !== null && (int)$tdrProcessRow->process_names_id === (int)$ecProcessNameId);
                         $hasMachiningOrRil = $tdrProcesses->contains(fn($p) => in_array((int)$p->process_names_id, $ecEligibleProcessNameIds ?? []));
@@ -373,7 +384,8 @@
                             || $tdrProcessRow->standalone_ec_only === 1
                             || $tdrProcessRow->standalone_ec_only === '1'
                         );
-                        $isEcEditable = $isEc && (
+                        $fromMachining = $isEc && $tdrProcessRow->ec_source_machining_id;
+                        $isEcEditable = !$fromMachining && $isEc && (
                             $isStandaloneEc
                             || $tdrProcesses->count() === 1
                             || ! $hasMachiningOrRil
@@ -402,7 +414,8 @@
 
                     @if($isEc)
                         @php $processVisualRowNumber++; @endphp
-                        <tr data-id="{{ $tdrProcessRow->id }}" data-fig-traveler-group="{{ $inTr ? (int) ($tdrProcessRow->traveler_group ?: 1) : 0 }}" class="{{ trim($trClass) }}">
+                        <tr data-id="{{ $tdrProcessRow->id }}" @if($isStandaloneEc) data-standalone-ec-row @endif
+                            data-fig-traveler-group="{{ $inTr ? (int) ($tdrProcessRow->traveler_group ?: 1) : 0 }}" class="{{ trim($trClass) }}">
                             <td class="process-row-number-cell">{{ $processVisualRowNumber }}</td>
                             <td class="text-center">{{ $processName }}</td>
                             <td class="ps-2">
@@ -415,15 +428,35 @@
                                         }
                                     }
                                 @endphp
-                                <span class="process-cell-text">{{ !empty($ecProcessLabels) ? implode(', ', $ecProcessLabels) : 'No processes' }}</span>
+                                @php
+                                    $ecLinks = $fromMachining ? $tdrProcessRow->ecRepairLinks : collect();
+                                    $lettered = $ecLinks->count() > 1 || $ecLinks->first()?->position > 1;
+                                @endphp
+                                @if($ecLinks->isNotEmpty() && ($lettered || !$tdrProcessRow->ec_source_specification_id))
+                                    @foreach($ecLinks as $link)
+                                        <div class="process-cell-text">{{ $lettered ? $link->label().'. ' : '' }}{{ $link->repair_name }}</div>
+                                    @endforeach
+                                @else
+                                    <span class="process-cell-text">{{ !empty($ecProcessLabels) ? implode(', ', $ecProcessLabels) : 'No processes' }}</span>
+                                @endif
                             </td>
-                            <td class="text-center process-description-cell">{{ $tdrProcessRow->description ?? '' }}</td>
+                            <td class="{{ $lettered ? '' : 'text-center ' }}process-description-cell">
+                                @if($lettered && $tdrProcessRow->ec_source_specification_id)
+                                    @foreach($ecLinks as $link)
+                                        <div>{{ $link->label() }}. {{ $link->repair_description ?: '—' }}</div>
+                                    @endforeach
+                                @else
+                                    {{ $tdrProcessRow->description ?? '' }}
+                                @endif
+                            </td>
                             @php $showTravelerCheckbox = empty($travelerCheckboxRendered[$tdrProcessRow->id]); $travelerCheckboxRendered[$tdrProcessRow->id] = true; @endphp
                             @include('admin.tdr-processes.partials.processes-body-traveler-checkbox', ['showTravelerCheckbox' => $showTravelerCheckbox])
                             <td data-process-no-drag class="text-center process-action-cell">
                                 @if($processStructureLocked)
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 disabled" disabled aria-disabled="true" data-process-ro-locked="edit" title="{{ __('Assigned RO: only Admin or Manager can edit this process.') }}"><i class="bi bi-lock-fill"></i></button>
                                     @include('admin.tdr-processes.partials.processes-body-ro-delete-lock')
+                                @elseif($fromMachining)
+                                    <span class="small text-body-secondary">—</span>
                                 @elseif($inTr)
                                     <button type="button" class="btn btn-outline-primary btn-sm me-2 load-edit-process" data-tdr-process-id="{{ $tdrProcessRow->id }}" title="{{ __('Process Edit') }}"><i class="bi bi-pencil-square"></i></button>
                                     <button type="button" class="btn btn-outline-danger btn-sm disabled" disabled title="{{ __('UnGroup Traveler to delete') }}"><i class="bi bi-trash"></i></button>
@@ -472,14 +505,21 @@
                                     }
                                 @endphp
                                 @if($isMachining)
-                                    @forelse($processData as $specificationId)
-                                        <div class="machining-specification-pair" style="display:grid;grid-template-columns:var(--machining-spec-width, 35%) minmax(0,1fr);align-items:stretch">
-                                            <div class="process-cell-text">{{ $proces->firstWhere('id', $specificationId)?->process }}</div>
-                                            <div class="process-description-cell border-start">{{ $tdrProcessRow->descriptionForSpecification((int) $specificationId) }}</div>
-                                        </div>
-                                    @empty
+                                    @if($processData)
+                                        @php
+                                            $ecRepairs = $tdrProcesses->where('ec_source_machining_id', $tdrProcessRow->id)->flatMap(fn ($ec) => $ec->ecRepairIds());
+                                        @endphp
+                                        <ul class="list-unstyled mb-0" role="list">
+                                            @foreach($processData as $specificationId)
+                                                <li class="machining-specification-pair" style="display:grid;grid-template-columns:var(--machining-spec-width, 35%) minmax(0,1fr);align-items:stretch">
+                                                    <div class="process-cell-text"><span class="me-1" aria-hidden="true">•</span> {{ $proces->firstWhere('id', $specificationId)?->process }}@if($ecRepairs->contains($specificationId)) (EC)@endif</div>
+                                                    <div class="process-description-cell border-start">{{ $tdrProcessRow->descriptionForSpecification((int) $specificationId) }}</div>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    @else
                                         <span class="process-cell-text">No processes</span>
-                                    @endforelse
+                                    @endif
                                     @if($tdrProcessRow->ec) ( EC ) @endif
                                 @else
                                     <span class="process-cell-text">{{ !empty($allProcesses) ? implode(' / ', $allProcesses) : 'No processes' }}@if($tdrProcessRow->ec) ( EC ) @endif</span>

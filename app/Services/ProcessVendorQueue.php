@@ -9,7 +9,7 @@ use Illuminate\Support\Collection;
 /** Read-only projection. Shipping checks never set process Sent/Returned dates. */
 class ProcessVendorQueue
 {
-    public const READINESS_VERSION = '2026-11-20-shimmy-early-release';
+    public const READINESS_VERSION = '2026-12-19-optional-repair-std';
     private const EARLY_RELEASE_PROCESS = 'Shimmy Damper O/H';
     private const STD_ORDER = ['stress', 'ndt', 'cad', 'paint'];
     private const BUSHING_ORDER = ['machining', 'stress_relief', 'ndt', 'passivation', 'cad', 'anodizing', 'xylan'];
@@ -25,7 +25,7 @@ class ProcessVendorQueue
                     ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(self::EARLY_RELEASE_PROCESS)])));
     }
 
-    public function rows(?array $workorderIds = null): Collection
+    public function rows(?array $workorderIds = null, ?Workorder $stdPreview = null): Collection
     {
         $this->specifications = Process::query()->pluck('process', 'id')->all();
         $this->processSheets = ProcessName::pluck('process_sheet_name', 'name')->all();
@@ -40,12 +40,15 @@ class ProcessVendorQueue
         $stdNames = ProcessName::whereIdentityNames(array_values(WorkorderStdListProcessesService::NAME_BY_KEY))->get()
             ->keyBy(fn ($name) => $name->identityName());
         foreach ($workorders as $wo) {
+            if ($stdPreview && $wo->is($stdPreview)) {
+                $wo->std_workflow_version = $stdPreview->stdWorkflowVersion();
+            }
             $approval = $wo->approve_at && $wo->approve_at->lte(now());
             $inspection = $wo->main->first(fn ($main) => !$main->ignore_row && $main->date_finish
                 && $main->date_finish->lte(today())
                 && preg_replace('/\s+/', ' ', mb_strtolower(trim($main->task?->name ?? ''))) === 'post disassembly inspection');
-            if (strcasecmp(trim($wo->instruction?->name ?? ''), 'Overhaul') === 0) {
-                $previousComplete = true;
+            if ($wo->usesStdProcesses()) {
+                $optionalStd = $wo->isRepair();
                 foreach (self::STD_ORDER as $type) {
                     $name = $stdNames->get(WorkorderStdListProcessesService::NAME_BY_KEY[$type]);
                     if (!$name) continue;
@@ -58,7 +61,7 @@ class ProcessVendorQueue
                         ->filter(fn ($part) => empty($part['group_crossed_out']) && ($part['qty'] ?? 0) > 0);
                     if ($parts->isEmpty()) continue;
                     $released = $type === 'ndt' ? (bool) $inspection : $approval;
-                    if ($released && $previousComplete && $this->unsent($source)) {
+                    if ($released && $this->unsent($source)) {
                         foreach ($parts->groupBy(fn ($part) => PartVariantGrouping::stdKey($part) ?? 'component:'.$part['component_id']) as $variantKey => $variants) {
                             $part = $variants->first();
                             foreach (['ipl_num', 'part_number', 'description', 'process'] as $field) {
@@ -70,12 +73,14 @@ class ProcessVendorQueue
                             $out->push($this->row($wo, $key, ['stress' => 'Stress relief', 'ndt' => 'NDT', 'cad' => 'CAD', 'paint' => 'Paint'][$type], 'STD '.strtoupper($type), $part,
                                 $type === 'ndt' ? 'Post Disassembly inspection' : 'Approved',
                                 ['approval' => $wo->approve_at?->toISOString(), 'inspection' => $inspection?->date_finish?->toDateString(), 'source' => $source?->id,
-                                    'components' => $variants->pluck('component_id')->all()]));
+                                    'components' => $variants->pluck('component_id')->all()]) + ['std_work_scope' => self::stdWorkScope($wo)]);
                         }
                     }
-                    $previousComplete = $previousComplete && $this->complete($source);
-                    if (!$previousComplete) break;
+                    if (! $optionalStd) break;
                 }
+            }
+            if ($stdPreview) {
+                continue;
             }
             foreach ($wo->tdrs as $tdr) {
                 if (!$tdr->component || $tdr->result_status === 'scrapped' || (int) $tdr->qty < 1) continue;
@@ -131,6 +136,13 @@ class ProcessVendorQueue
             }
         }
         return $this->shippingState($out);
+    }
+
+    public static function stdWorkScope(Workorder $workorder): array
+    {
+        return [$workorder->unit_id, $workorder->scope_type, $workorder->scope_component_id,
+            $workorder->scope_part_group_option_id, $workorder->modified_scope_part_group_option_id,
+            $workorder->notUsedManualIds()];
     }
 
     public static function hiddenByDefault(?string $name, ?string $sheet = null): bool

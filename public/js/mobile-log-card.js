@@ -17,6 +17,7 @@
     const recognizedPartNumber = document.getElementById('recognizedPartNumber');
     const recognizedSerialNumber = document.getElementById('recognizedSerialNumber');
     const applyRecognitionButton = document.querySelector('[data-apply-recognition]');
+    const retakeRecognitionButton = document.querySelector('[data-retake-recognition]');
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
     let cardData = null;
@@ -28,6 +29,8 @@
     let localPreviewUrl = null;
     let recognitionExpectedPartNumber = '';
     let pendingRecognitionFile = null;
+    let pendingRecognitionUploadId = null;
+    let photoSaving = false;
     let photoRequest = 0;
     const draftScope = 'mobile.log-card.draft';
     let draftKey = `wo:${app.dataset.workorderId}`;
@@ -496,12 +499,14 @@
             await loadCard();
         } catch (error) {
             notify(error.message, 'error');
+            await loadCard();
         } finally {
             setBusy(false);
         }
     }
 
     function startPhoto(target, shouldRecognize = true) {
+        if (photoSaving) return;
         photoRequest++;
         recognitionTarget = target;
         photoShouldRecognize = shouldRecognize;
@@ -539,8 +544,10 @@
     }
 
     async function uploadPhoto(original) {
+        if (photoSaving) return;
         const current = ++photoRequest;
         pendingRecognitionFile = null;
+        pendingRecognitionUploadId = null;
         if (photoShouldRecognize) {
             openRecognitionReview(original);
             recognitionMeta.textContent = 'Preparing landscape photo… Photo not saved.';
@@ -643,6 +650,7 @@
         recognitionModal?.hide();
         recognitionTarget = null;
         pendingRecognitionFile = null;
+        pendingRecognitionUploadId = null;
         document.querySelectorAll('.is-photo-target').forEach(element => element.classList.remove('is-photo-target'));
     }
 
@@ -667,6 +675,7 @@
     }
 
     function retakeRecognitionPhoto() {
+        if (photoSaving) return;
         const target = recognitionTarget;
         if (!target) return;
         // Keep review open behind the system camera. A fast return must not race
@@ -688,14 +697,21 @@
 
     async function saveConfirmedRecognitionPhoto() {
         if (!pendingRecognitionFile) return;
+        if (!pendingRecognitionUploadId) {
+            const bytes = new Uint8Array(32);
+            window.crypto.getRandomValues(bytes);
+            pendingRecognitionUploadId = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+        }
 
         const form = new FormData();
         form.append('photo', pendingRecognitionFile);
         form.append('recognize', '0');
+        form.append('upload_id', pendingRecognitionUploadId);
         appendPhotoContext(form);
 
         await request(app.dataset.photoUrl, 'POST', form);
         pendingRecognitionFile = null;
+        pendingRecognitionUploadId = null;
     }
 
     function selectedDraftChoice(card) {
@@ -714,6 +730,7 @@
     }
 
     async function applyRecognition() {
+        if (photoSaving || applyRecognitionButton.disabled) return;
         if (!recognitionTarget) {
             notify('Take the photo from a specific Log Card row to apply the result.', 'warning');
             return;
@@ -725,6 +742,8 @@
             return;
         }
 
+        photoSaving = true;
+        if (retakeRecognitionButton) retakeRecognitionButton.disabled = true;
         setBusy(true);
         applyRecognitionButton.disabled = true;
         try {
@@ -769,6 +788,8 @@
         } catch (error) {
             notify(error.message, 'error');
         } finally {
+            photoSaving = false;
+            if (retakeRecognitionButton) retakeRecognitionButton.disabled = false;
             setBusy(false);
             if (recognitionPanel.classList.contains('show')) applyRecognitionButton.disabled = false;
         }

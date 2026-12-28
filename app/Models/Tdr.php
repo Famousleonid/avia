@@ -43,6 +43,7 @@ class Tdr extends Model
         'workorder_id',
         'component_id',
         'order_component_id',
+        'manual_service_bulletin_id',
         'order_component_assembly_id',
         'serial_number',
         'assy_serial_number',
@@ -64,13 +65,21 @@ class Tdr extends Model
         'last_synced_measurement_id',
     ];
 
+    protected $attributes = ['standalone_ec_workflow' => true];
+
     protected $casts = [
+        'standalone_ec_workflow' => 'boolean',
         'received'           => 'date',
         'use_tdr'            => 'boolean',
         'use_process_forms'  => 'boolean',
         'replaced_by_tdr_id' => 'integer',
         'sort_order'         => 'integer',
     ];
+
+    public function usesStandaloneEc(): bool
+    {
+        return (bool) $this->standalone_ec_workflow;
+    }
 
     protected static function booted(): void
     {
@@ -99,12 +108,13 @@ class Tdr extends Model
         return $query->where('workorder_id', $workorderId);
     }
 
-    public function scopeVisibleInActiveTable($query)
+    public function scopeVisibleInActiveTable($query, bool $includeScrap = false)
     {
         // Match tdr-body: archived components remain readable for historical
         // records, but must not enter the current WO's SP summary.
         return $query->where('use_tdr', true)
-            ->where('use_process_forms', true)
+            ->where(fn ($q) => $q->where('use_process_forms', true)
+                ->when($includeScrap, fn ($q) => $q->orWhere('result_status', self::RESULT_SCRAPPED)))
             ->where(function ($query) {
                 $query->whereNull('component_id')
                     ->orWhereHas('component', fn ($component) => $component->whereNull('components.deleted_at'));
@@ -307,6 +317,11 @@ class Tdr extends Model
         return $this->belongsTo(Component::class, 'order_component_id');
     }
 
+    public function reviewServiceBulletin()
+    {
+        return $this->belongsTo(ManualServiceBulletin::class, 'manual_service_bulletin_id');
+    }
+
     public function orderComponentAssembly()
     {
         return $this->belongsTo(ComponentAssembly::class, 'order_component_assembly_id');
@@ -331,16 +346,55 @@ class Tdr extends Model
         return $this->hasMany(TdrProcess::class, 'tdrs_id')->orderBy('sort_order');
     }
 
-    /** The replacement "Order New" TDR created after this component was scrapped. */
+    /** The existing or new Order New row supplying this replacement. */
     public function replacedByTdr()
     {
         return $this->belongsTo(Tdr::class, 'replaced_by_tdr_id');
     }
 
-    /** The original component TDR that this "Order New" TDR replaces (inverse). */
+    /** A multi-quantity order may supply more than one scrapped serial number. */
+    public function replacedParts()
+    {
+        return $this->hasMany(Tdr::class, 'replaced_by_tdr_id');
+    }
+
+    /** First original, retained for legacy callers. */
     public function replacesScrapTdr()
     {
         return $this->hasOne(Tdr::class, 'replaced_by_tdr_id');
+    }
+
+    // The replacement is a purchase. Only its original consumes a unit of STD capacity.
+    public function scopeOriginalStdParts($query)
+    {
+        return $query->whereNotExists(function ($source) {
+            $source->selectRaw('1')->from('tdrs as original')
+                ->whereColumn('original.replaced_by_tdr_id', 'tdrs.id')
+                ->whereColumn('original.workorder_id', 'tdrs.workorder_id')
+                ->where(fn ($q) => $q->whereColumn('original.component_id', 'tdrs.component_id')
+                    ->orWhere('tdrs.tdr_type', self::TYPE_ORDER_NEW))
+                ->where('original.result_status', self::RESULT_SCRAPPED);
+        })->whereNotExists(function ($kept) {
+            // A retained purchase created for this scrap is not another original part.
+            $kept->selectRaw('1')->from('tdr_scraps')
+                ->join('tdrs as previous_part', 'previous_part.id', '=', 'tdr_scraps.tdr_id')
+                ->whereColumn('previous_part.workorder_id', 'tdrs.workorder_id')
+                ->whereColumn('tdr_scraps.replacement_id', 'tdrs.id')
+                ->where(fn ($origin) => $origin->where('tdr_scraps.replacement_origin', 'created')
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('tdr_scraps.replacement_origin')
+                        ->whereColumn('previous_part.component_id', 'tdrs.component_id')))
+                ->where('tdr_scraps.undo_order_action', 'keep');
+        });
+    }
+
+    public function assertActiveRoute(): void
+    {
+        if ($this->isScrapped()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['part' => 'This part was scrapped. Its repair history is read-only.']);
+        }
+        if ($this->exists) {
+            \App\Services\EcRepairHold::assertReleased($this->id);
+        }
     }
 
     public function isScrapped(): bool

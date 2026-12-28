@@ -44,8 +44,10 @@ class PhotoPreviewSizeTest extends TestCase
                 $path = $response->baseResponse->getFile()->getPathname();
                 $paths[] = $path;
                 $this->assertSame([$size, $size], array_slice(getimagesize($path), 0, 2));
-                $etag = $response->headers->get('ETag');
-                $this->get($url.'?size='.$size, ['If-None-Match' => $etag])->assertStatus(304);
+                $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+                $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
+                // Derivatives are reused on the server, without a browser cache validator.
+                $this->get($url.'?size='.$size, ['If-None-Match' => 'old-public-etag'])->assertOk();
             }
             $this->assertCount(10, array_unique($paths));
             $this->assertSame($originalHash, hash_file('sha256', $media->getPath()));

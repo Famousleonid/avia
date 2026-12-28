@@ -49,6 +49,7 @@ class AccessController extends Controller
 
         return view('admin.access.index', [
             'features' => $features,
+            'showCheckEcInMenu' => ProjectSetting::showsCheckEcInMenu(),
             'featureGroups' => collect($features)->groupBy('group', preserveKeys: true),
             'roles' => Role::query()
                 ->orderBy('name')
@@ -67,6 +68,16 @@ class AccessController extends Controller
                 ->map(fn ($records) => $records->pluck('user_id')->map(fn ($id) => (int) $id)->all())
                 ->all(),
         ]);
+    }
+
+    public function updateEcMenu(Request $request): RedirectResponse
+    {
+        $request->validate(['show' => ['required', 'boolean']]);
+        ProjectSetting::setBoolean(ProjectSetting::EC_SHOW_CHECK_IN_MENU, $request->boolean('show'));
+
+        return redirect()->route('admin.access.index')
+            ->with('active_access_feature', 'ec')
+            ->with('success', 'EC menu visibility saved.');
     }
 
     public function store(Request $request): RedirectResponse

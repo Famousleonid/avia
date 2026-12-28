@@ -16,6 +16,8 @@ class TdrMachiningTransitionTest extends TestCase
         $wo = $this->createWorkorder(['user_id' => $user->id]);
         $part = Component::create(['manual_id' => $wo->unit->manual_id, 'part_number' => 'MACH-SWITCH', 'name' => 'Rod']);
         $tdr = Tdr::create(['workorder_id' => $wo->id, 'component_id' => $part->id]);
+        // AT/EC switching belongs to routes saved before standalone EC.
+        $tdr->forceFill(['standalone_ec_workflow' => false])->save();
         $this->actingAs($user);
         $names = [];
         foreach (['AT', 'EC', 'Bake', 'Companion', 'Outside'] as $kind) {
@@ -37,6 +39,72 @@ class TdrMachiningTransitionTest extends TestCase
         return $this->putJson(route('tdr-processes.update', $row), ['tdrs_id' => $row->tdrs_id,
             'processes' => [['process_names_id' => $name->id, 'process' => $row->processes]],
             'description' => $row->description, 'specification_descriptions' => $row->specification_descriptions ?? []]);
+    }
+
+    public function test_merged_descriptions_survive_editing_without_relaxing_limits_for_other_repairs(): void
+    {
+        [$tdr, $names, $rows] = $this->fixture(['AT']);
+        $row = $rows->first();
+        $id = $row->processes[0];
+        $first = str_repeat('Я', 500);
+        $second = str_repeat('B', 450);
+        $row->update(['description' => $first, 'specification_descriptions' => [$id => $first]]);
+        $merged = \App\Services\TdrMachiningSelection::append([
+            'tdrs_id' => $tdr->id, 'process_names_id' => $names['AT']->id,
+            'processes' => [$id], 'description' => $second, 'specification_descriptions' => [$id => $second],
+        ]);
+        $this->assertSame($row->id, $merged->id);
+        $long = $first."\n".$second;
+        $this->assertSame($long, $merged->description);
+        $this->assertSame($long, $merged->descriptionForSpecification($id));
+        foreach (['tdr-processes.editForm', 'tdr-processes.edit'] as $route) {
+            $this->get(route($route, $row))->assertOk()->assertSee('maxlength="951"', false)
+                ->assertSee('specificationLimits:', false);
+        }
+        $this->change($merged, $names['AT'])->assertSuccessful();
+        $browserText = $first."\r\n".$second;
+        $this->putJson(route('tdr-processes.update', $row), [
+            'tdrs_id' => $tdr->id, 'processes' => [['process_names_id' => $names['AT']->id, 'process' => [$id]]],
+            'description' => $browserText, 'specification_descriptions' => [$id => $browserText],
+        ])->assertSuccessful();
+        $this->assertSame($long, $row->fresh()->description);
+
+        $other = Process::create(['process_names_id' => $names['AT']->id, 'process' => 'Another repair']);
+        ManualProcess::create(['manual_id' => $tdr->component->manual_id, 'processes_id' => $other->id]);
+        $url = route('tdr-processes.update', $row);
+        $payload = ['tdrs_id' => $tdr->id,
+            'processes' => [['process_names_id' => $names['AT']->id, 'process' => [$id, $other->id]]],
+            'specification_descriptions' => [$other->id => $first.'X']];
+        $this->putJson($url, $payload)->assertUnprocessable()
+            ->assertJsonValidationErrors('specification_descriptions.'.$other->id);
+        $this->assertSame([$id], $row->fresh()->processes);
+        $payload['specification_descriptions'][$other->id] = $first;
+        $this->putJson($url, $payload)->assertSuccessful();
+        $row->refresh();
+        $this->assertSame($long, $row->description);
+        $this->assertSame($long, $row->specification_descriptions[$id]);
+        $this->assertSame($first, $row->specification_descriptions[$other->id]);
+    }
+
+    public function test_long_legacy_descriptions_are_not_erased_or_extended_by_an_unrelated_edit(): void
+    {
+        [$tdr, $names, $rows] = $this->fixture(['AT']);
+        $row = $rows->first();
+        $id = $row->processes[0];
+        $legacy = str_repeat('L', 610)."\r\n".str_repeat('K', 200);
+        $row->update(['description' => $legacy, 'specification_descriptions' => [$id => $legacy]]);
+        $url = route('tdr-processes.update', $row);
+        $payload = ['tdrs_id' => $tdr->id, 'notes' => 'Edited',
+            'processes' => [['process_names_id' => $names['AT']->id, 'process' => [$id]]]];
+        $this->putJson($url, $payload)->assertSuccessful();
+        $row->refresh();
+        $this->assertSame('Edited', $row->notes);
+        $this->assertSame($legacy, $row->description);
+        $this->assertSame($legacy, $row->specification_descriptions[$id]);
+        $this->putJson($url, $payload + ['description' => $legacy.'XYZ',
+            'specification_descriptions' => [$id => $legacy.'XYZ']])->assertUnprocessable()
+            ->assertJsonValidationErrors(['description', 'specification_descriptions.'.$id]);
+        $this->assertSame($legacy, $row->fresh()->description);
     }
 
     public function test_editors_can_remove_one_specification_without_deleting_the_process_or_its_history(): void

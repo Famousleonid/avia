@@ -27,6 +27,7 @@ use App\Http\Controllers\Admin\ServiceBulletinLogController;
 use App\Http\Controllers\Admin\ShippingLogBookController;
 use App\Http\Controllers\Admin\StdProcessAuditController;
 use App\Http\Controllers\Admin\TaskController;
+use App\Http\Controllers\Admin\ScrapReasonController;
 use App\Http\Controllers\Admin\TdrController;
 use App\Http\Controllers\Admin\TdrPrintFormController;
 use App\Http\Controllers\Admin\WorkEstimateController;
@@ -371,6 +372,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::resource('/mains', MainController::class)->only(['store', 'update']);
     Route::get('/mains/resolve-workorder-number', [MainController::class, 'resolveWorkorderNumber'])->name('mains.resolve-workorder-number');
     Route::get('/mains/{workorder}', [MainController::class, 'show'])->name('mains.show');
+    Route::get('/mains/{workorder}/scraps/{scrap}/part-processes', [MainController::class, 'scrapProcesses'])
+        ->whereNumber('scrap')->name('mains.scrap-processes');
     Route::get('/mains/{workorder}/archived-tasks', [MainController::class, 'archivedTasks'])->name('mains.archived-tasks');
     Route::get('/mains/{workorder}/task-history/{task}', [MainController::class, 'taskHistory'])
         ->whereNumber('task')->name('mains.task-history');
@@ -466,6 +469,10 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/{workorder_id}/cad-std', [TdrPrintFormController::class, 'cadStd'])->name('tdrs.cadStd');
         Route::get('tdrs/{workorder_id}/paint-std', [TdrPrintFormController::class, 'paintStd'])->name('tdrs.paintStd');
         Route::get('tdrs/{workorder_id}/stress-std', [TdrPrintFormController::class, 'stressStd'])->name('tdrs.stressStd');
+        Route::get('workorders/{workorder}/std-workflow/preview', [\App\Http\Controllers\Admin\WorkorderStdWorkflowController::class, 'preview'])->name('workorders.std-workflow.preview');
+        Route::patch('workorders/{workorder}/std-workflow', [\App\Http\Controllers\Admin\WorkorderStdWorkflowController::class, 'apply'])->name('workorders.std-workflow.apply');
+        Route::get('workorders/{workorder}/std-review/{std}/parts', [\App\Http\Controllers\Admin\WorkorderStdReviewController::class, 'candidates'])->name('workorders.std-review.parts');
+        Route::patch('workorders/{workorder}/std-review/{std}/parts/{component}', [\App\Http\Controllers\Admin\WorkorderStdReviewController::class, 'update'])->name('workorders.std-review.update');
         Route::get('tdrs/{workorder_id}/machining-form', [TdrController::class, 'machiningForm'])->name('tdrs.machiningForm');
         Route::get('tdrs/{workorder_id}/passivation-form', [TdrController::class, 'passivationForm'])->name('tdrs.passivationForm');
         Route::get('tdrs/{workorder_id}/cad-form', [TdrController::class, 'cadForm'])->name('tdrs.cadForm');
@@ -480,6 +487,8 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::get('tdrs/bushingPrlForm/{id}', [TdrPrintFormController::class, 'bushingPrlForm'])->name('tdrs.bushingPrlForm');
         Route::get('tdrs/bushPrlForm/{id}', [TdrPrintFormController::class, 'bushPrlForm'])->name('tdrs.bushPrlForm');
         Route::get('tdrs/kitForm/{id}', [TdrPrintFormController::class, 'kitForm'])->name('tdrs.kitForm');
+        Route::get('tdrs/{workorder}/prl-review', fn ($workorder) => redirect()->route('tdrs.prlForm', ['id' => $workorder]))
+            ->name('tdrs.prl-review');
         Route::patch('workorders/{workorder}/kit-prl-crossouts/{component}', [WorkorderKitPrlCrossoutController::class, 'update'])->name('tdrs.kit-crossouts.update');
         Route::get('workorders/{workorder}/bushing-selection', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'show'])->name('workorders.bushing-selection.show');
         Route::patch('workorders/{workorder}/bushing-selection/{component}', [\App\Http\Controllers\Admin\WorkorderBushingSelectionController::class, 'update'])->name('workorders.bushing-selection.update');
@@ -489,8 +498,14 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
         Route::post('workorders/{workorder}/log-card-transfer', [\App\Http\Controllers\Admin\LogCardTransferController::class, 'store'])->name('workorders.log-card-transfer.store');
         Route::delete('workorders/{workorder}/log-card-transfer', [\App\Http\Controllers\Admin\LogCardTransferController::class, 'destroy'])->name('workorders.log-card-transfer.destroy');
         Route::post('workorders/{workorder}/part-receipt', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'update'])->name('workorders.part-receipt.update');
+        Route::patch('workorders/{workorder}/part-receipt/paint', [\App\Http\Controllers\Admin\WorkorderPartReceiptController::class, 'updatePaint'])->name('workorders.part-receipt.paint');
         Route::post('tdrs/update-part-field/{id}', [TdrController::class, 'updatePartField'])->name('tdrs.updatePartField');
+        Route::get('scrap-reasons', [ScrapReasonController::class, 'index'])->name('scrap-reasons.index');
+        Route::patch('scrap-reasons', [ScrapReasonController::class, 'update'])->name('scrap-reasons.update');
         Route::patch('tdrs/{tdr}/scrap', [TdrController::class, 'scrap'])->name('tdrs.scrap');
+        Route::patch('tdrs/{tdr}/edit-scrap', [TdrController::class, 'editScrap'])->name('tdrs.edit-scrap');
+        Route::patch('tdrs/{tdr}/undo-scrap', [TdrController::class, 'undoScrap'])->name('tdrs.undo-scrap');
+        Route::patch('tdrs/{tdr}/scrap-parts-list', [TdrController::class, 'verifyScrapPartsList'])->name('tdrs.scrap-parts-list');
 
         Route::get('transfers/{workorder}', [TransferController::class, 'show'])->name('transfers.show');
         Route::get('transfers/transferForm/{id}', [TransferController::class, 'transferForm'])->name('transfers.transferForm');
@@ -643,21 +658,56 @@ Route::group(['middleware' => ['auth', 'verified', 'desktop']], function () {
     Route::get('/ec', [EcController::class, 'index'])
         ->middleware('can:ec.access')
         ->name('ec.index');
+    Route::prefix('ec/check')->name('ec.check.')->middleware('can:ec.access')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\EcCheckController::class, 'index'])->name('index');
+        Route::post('/apply', [\App\Http\Controllers\Admin\EcCheckController::class, 'apply'])->name('apply');
+        Route::post('/legacy/{entry}', [\App\Http\Controllers\Admin\EcCheckController::class, 'reviewLegacy'])
+            ->whereNumber('entry')->name('legacy');
+        Route::post('/excel', [\App\Http\Controllers\Admin\EcCheckController::class, 'excel'])->name('excel');
+    });
+    if (app()->environment('local', 'testing')) {
+        Route::get('/library/check-ec', fn () => redirect()->route('ec.check.index', request()->only('source')))
+            ->middleware('can:ec.access');
+    }
     Route::prefix('ec/register')->name('ec.register.')->middleware('can:ec.access')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'index'])->name('index');
         Route::get('/create', [\App\Http\Controllers\Admin\EcRegisterController::class, 'create'])->name('create');
         Route::get('/workorders', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorders'])->name('workorders');
         Route::get('/workorder-preview', [\App\Http\Controllers\Admin\EcRegisterController::class, 'workorderPreview'])->name('workorder-preview');
         Route::get('/column-values', [\App\Http\Controllers\Admin\EcRegisterController::class, 'columnValues'])->name('column-values');
+        Route::patch('/approval-presets', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateApprovalPresets'])->name('approval-presets.update');
         Route::get('/export', [\App\Http\Controllers\Admin\EcRegisterController::class, 'export'])->name('export');
         Route::post('/', [\App\Http\Controllers\Admin\EcRegisterController::class, 'store'])->name('store');
         Route::get('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'edit'])->whereNumber('entry')->name('edit');
+        Route::get('/{entry}/part-processes/{tdr?}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'partProcesses'])
+            ->whereNumber(['entry', 'tdr'])->name('part-processes');
+        Route::get('/{entry}/library', [\App\Http\Controllers\Admin\EcRegisterController::class, 'library'])
+            ->whereNumber('entry')->name('library');
+        Route::get('/{entry}/row', [\App\Http\Controllers\Admin\EcRegisterController::class, 'row'])
+            ->whereNumber('entry')->name('row');
+        Route::post('/{entry}/scrap', [\App\Http\Controllers\Admin\EcRegisterController::class, 'scrap'])->whereNumber('entry')->name('scrap');
+        Route::post('/{entry}/correct-oem', \App\Http\Controllers\Admin\EcOemCorrectionController::class)
+            ->whereNumber('entry')->name('correct-oem');
         Route::patch('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'update'])->whereNumber('entry')->name('update');
         Route::delete('/{entry}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroy'])->whereNumber('entry')->name('destroy');
+        Route::get('/{entry}/revisions', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'index'])
+            ->whereNumber('entry')->name('revisions.index');
+        Route::post('/{entry}/revisions', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'save'])
+            ->whereNumber('entry')->name('revisions.store');
+        Route::patch('/{entry}/revisions/{revision}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'save'])
+            ->whereNumber(['entry', 'revision'])->name('revisions.update');
+        Route::delete('/{entry}/revisions/{revision}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroy'])
+            ->whereNumber(['entry', 'revision'])->name('revisions.destroy');
+        Route::patch('/{entry}/revisions/{revision}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateDocument'])
+            ->whereNumber(['entry', 'revision', 'document'])->name('revisions.documents.update');
+        Route::delete('/{entry}/revisions/{revision}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterRevisionController::class, 'destroyDocument'])
+            ->whereNumber(['entry', 'revision', 'document'])->name('revisions.documents.destroy');
         Route::post('/{entry}/documents', [\App\Http\Controllers\Admin\EcRegisterController::class, 'upload'])
             ->whereNumber('entry')->name('upload');
         Route::patch('/{entry}/documents/{document}/category', [\App\Http\Controllers\Admin\EcRegisterController::class, 'categorizeDocument'])
             ->whereNumber(['entry', 'document'])->name('documents.category');
+        Route::patch('/{entry}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'updateDocument'])
+            ->whereNumber(['entry', 'document'])->name('documents.update');
         Route::delete('/{entry}/documents/{document}', [\App\Http\Controllers\Admin\EcRegisterController::class, 'destroyDocument'])
             ->whereNumber(['entry', 'document'])->name('documents.destroy');
     });
@@ -961,6 +1011,7 @@ Route::middleware(['auth', 'verified', 'desktop'])->prefix('admin')->group(funct
             ->whereUuid('review')->name('admin.scan-reviews.assign');
         Route::get('/access', [AccessController::class, 'index'])->name('admin.access.index');
         Route::post('/access', [AccessController::class, 'store'])->name('admin.access.store');
+        Route::put('/access/ec/menu', [AccessController::class, 'updateEcMenu'])->name('admin.access.ec-menu.update');
         Route::put('/access/{feature}/roles', [AccessController::class, 'updateRoles'])->name('admin.access.roles.update');
         Route::delete('/access/training-flag/{feature}/{user}', [AccessController::class, 'destroyTrainingFlag'])->name('admin.access.training-flag.destroy');
         Route::delete('/access/{access}', [AccessController::class, 'destroy'])->name('admin.access.destroy');

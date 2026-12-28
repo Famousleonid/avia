@@ -10,6 +10,18 @@ use App\Services\WorkorderStdProcessItemsService;
 
 class TdrObserver
 {
+    public function deleting(Tdr $tdr): void
+    {
+        $tdr->assertActiveRoute();
+    }
+
+    public function updating(Tdr $tdr): void
+    {
+        if ($tdr->isDirty(['component_id', 'workorder_id', 'serial_number', 'tdr_type', 'necessaries_id', 'codes_id', 'qty'])) {
+            $tdr->assertActiveRoute();
+        }
+    }
+
     public function saved(Tdr $tdr): void
     {
         $this->rebuildStdItems($tdr);

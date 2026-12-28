@@ -56,6 +56,37 @@ class WorkorderPartScopeResolver
             ->values();
     }
 
+    /** @return array<int, int>|null */
+    public function kitComponentQuantities(Workorder $workorder): ?array
+    {
+        $optionId = (int) ($workorder->modified_scope_part_group_option_id ?: $workorder->scope_part_group_option_id);
+        $partQuantities = [];
+        $manualIds = $workorder->usedManualIds();
+        if (! $workorder->modified_scope_part_group_option_id && $workorder->scope_type === Unit::SCOPE_COMPONENT) {
+            $part = $workorder->scopeComponent;
+            if (! $part || ! in_array((int) $part->manual_id, $manualIds, true)) {
+                return [];
+            }
+
+            $partQuantities[(int) $part->id] = 1;
+            // A named KIT with the same catalog part and IPL is an explicit link to this Part scope.
+            $kits = ManualPartGroupOption::query()->with('group')
+                ->whereHas('group', fn ($group) => $group->where('manual_id', $part->manual_id)->where('type', ManualPartGroup::TYPE_KIT))
+                ->where('part_number', $part->part_number)->where('ipl_num', $part->ipl_num)->get()
+                ->filter(fn (ManualPartGroupOption $kit): bool => filled($kit->ipl_num) && $kit->group->appliesTo(ManualPartGroup::SCOPE_PRL));
+            $optionId = $kits->count() === 1 ? (int) $kits->first()->id : 0;
+        } elseif (! $workorder->modified_scope_part_group_option_id && $workorder->scope_type !== Unit::SCOPE_PART_GROUP_OPTION) {
+            return null;
+        }
+
+        if ($optionId === 0) {
+            return $partQuantities;
+        }
+
+        $selected = app(WorkorderAssyConfiguration::class)->selectedCoverageIds($workorder);
+        return $partQuantities + $this->optionComponentQuantities($optionId, ManualPartGroup::SCOPE_PRL, $selected, $manualIds);
+    }
+
     public function allowsComponent(Workorder $workorder, int $componentId, ?string $formScope = null): bool
     {
         $quantities = $this->componentQuantities($workorder, $formScope);
@@ -197,10 +228,10 @@ class WorkorderPartScopeResolver
     }
 
     /** @return array<int, int> */
-    private function optionComponentQuantities(int $optionId, ?string $formScope, array $configuredMembers): array
+    private function optionComponentQuantities(int $optionId, ?string $formScope, array $configuredMembers, ?array $kitManualIds = null): array
     {
         $result = [];
-        $this->collectOptionComponents($optionId, $formScope, 1, $result, [], $configuredMembers);
+        $this->collectOptionComponents($optionId, $formScope, 1, $result, [], $configuredMembers, $kitManualIds);
 
         return $result;
     }
@@ -215,7 +246,8 @@ class WorkorderPartScopeResolver
         int $multiplier,
         array &$result,
         array $visited,
-        array $configuredMembers
+        array $configuredMembers,
+        ?array $kitManualIds
     ): void {
         if (isset($visited[$optionId])) {
             return;
@@ -226,6 +258,10 @@ class WorkorderPartScopeResolver
             ->with(['group.options', 'coverages'])
             ->find($optionId);
         if (! $option) {
+            return;
+        }
+
+        if ($kitManualIds !== null && (! $option->group || ! in_array((int) $option->group->manual_id, $kitManualIds, true))) {
             return;
         }
 
@@ -245,7 +281,10 @@ class WorkorderPartScopeResolver
             $result[$componentId] = max($result[$componentId] ?? 0, max(1, $multiplier));
         }
 
-        foreach (app(WorkorderAssyConfiguration::class)->members($option, $configuredMembers, $formScope) as $coverage) {
+        $configuration = app(WorkorderAssyConfiguration::class);
+        $members = $kitManualIds === null ? $configuration->members($option, $configuredMembers, $formScope)
+            : $configuration->kitMembers($option, $configuredMembers);
+        foreach ($members as $coverage) {
             $qty = max(1, (int) ($coverage->qty ?? 1)) * max(1, $multiplier);
             if ($coverage->component_id) {
                 $componentId = (int) $coverage->component_id;
@@ -258,7 +297,8 @@ class WorkorderPartScopeResolver
                     $qty,
                     $result,
                     $visited,
-                    $configuredMembers
+                    $configuredMembers,
+                    $kitManualIds
                 );
             }
         }

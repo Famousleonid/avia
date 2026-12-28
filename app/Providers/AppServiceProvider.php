@@ -46,6 +46,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Spatie\MediaLibrary\MediaCollections\Models\Media::deleting(static function ($media) {
+            abort_if(\App\Services\EcDocumentLibrary::inUse($media), 409, 'This PDF is still in use. Detach its links first.');
+        });
         $this->guardDatabaseSafety();
 
         Blade::if('role', function (string $role) {

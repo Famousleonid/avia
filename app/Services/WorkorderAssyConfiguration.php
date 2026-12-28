@@ -34,6 +34,21 @@ class WorkorderAssyConfiguration
         return $parentOptionId.'|'.$slot;
     }
 
+    /** Apply catalog defaults only to KIT membership. Physical ASSY selection stays on the WO. */
+    public function kitMembers(ManualPartGroupOption $option, array $selected): Collection
+    {
+        $defaults = $option->coverages->filter(fn (ManualPartGroupCoverage $member): bool =>
+            filled($member->choice_slot) && $member->is_kit_default && $member->appliesTo(ManualPartGroup::SCOPE_PRL)
+        )->groupBy(fn (ManualPartGroupCoverage $member): string => trim($member->choice_slot));
+
+        foreach ($defaults as $slot => $candidates) {
+            $selected[self::key((int) $option->id, $slot)] = $candidates->count() === 1
+                ? (int) $candidates->first()->id : 0;
+        }
+
+        return $this->members($option, $selected, ManualPartGroup::SCOPE_PRL);
+    }
+
     /**
      * Fail closed on an unselected or stale multi-candidate slot. Old additive
      * coverages have no choice_slot and retain their existing behavior.
@@ -152,6 +167,7 @@ class WorkorderAssyConfiguration
                                 ?? $coverage->component?->part_number ?? ''),
                             'ipl' => (string) ($coverage->coveredOption?->ipl_num
                                 ?? $coverage->component?->ipl_num ?? ''),
+                            'group_name' => (string) ($coverage->coveredOption?->group?->name ?? ''),
                         ])->values()->all(),
                     ];
                 }

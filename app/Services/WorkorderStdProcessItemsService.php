@@ -10,6 +10,7 @@ use App\Models\Necessary;
 use App\Models\StdProcess;
 use App\Models\Tdr;
 use App\Models\Workorder;
+use App\Models\WorkorderStdAdjustment;
 use App\Models\WorkorderStdProcessItem;
 use App\Services\ManualIplBranchRuleResolver;
 use Illuminate\Support\Collection;
@@ -57,7 +58,7 @@ class WorkorderStdProcessItemsService
             $workorder->unsetRelation('instruction');
         }
 
-        $workorder->loadMissing(['unit.manuals', 'instruction:id,name']);
+        $workorder->loadMissing(['unit.manuals', 'instruction']);
         $branchResolver = app(ManualIplBranchRuleResolver::class);
 
         return DB::transaction(function () use ($workorder, $branchResolver, $previewExcluded, $requestedTypes): array {
@@ -78,6 +79,8 @@ class WorkorderStdProcessItemsService
                 ->keyBy(fn (Manual $manual): int => (int) $manual->id);
             [$excludedQtyByComponent, $excludedQtyByBaseIpl] = $this->excludedQuantities($workorder);
             $excludedQtyByAlternative = $this->excludedQtyByAlternative($excludedQtyByComponent, $manualIds);
+            $reviewPaint = $workorder->usesStdReview() && in_array(StdProcess::STD_PAINT, $requestedTypes, true);
+            $paintOrders = $reviewPaint ? $this->purchaseExclusions($workorder, $manualIds) : [];
             $now = now();
             $insertRows = [];
             $sortOrderByStd = array_fill_keys(StdProcess::validStdValues(), 1);
@@ -99,6 +102,8 @@ class WorkorderStdProcessItemsService
                 }
 
                 foreach ($requestedTypes as $std) {
+                    [$byComponent, $byIpl, $byAlternative] = $reviewPaint && $std === StdProcess::STD_PAINT
+                        ? $paintOrders : [$excludedQtyByComponent, $excludedQtyByBaseIpl, $excludedQtyByAlternative];
                     $scopeQuantities = $scopeResolver->componentQuantities($workorder, $std);
                     $scopeComponentIds = $scopeQuantities !== null ? array_keys($scopeQuantities) : null;
                     $manualRows = $this->manualStdRowsForManualStd($manualId, $std);
@@ -158,13 +163,7 @@ class WorkorderStdProcessItemsService
                         $baseQty = $scopeQuantities !== null
                             ? max(1, (int) ($scopeQuantities[(int) $component->id] ?? 1))
                             : $this->baseQty($component, $manualRow);
-                        $excludedSourceQty = (int) ($excludedQtyByComponent[$component->id] ?? 0);
-                        $excludedSourceQty = max($excludedSourceQty, $excludedQtyByAlternative[$std][$component->id] ?? 0);
-
-                        foreach ($this->baseIplKeys((string) ($component->ipl_num ?? '')) as $baseKey) {
-                            $manualBaseKey = $this->manualBaseIplKey($manualId, $baseKey);
-                            $excludedSourceQty = max($excludedSourceQty, (int) ($excludedQtyByBaseIpl[$manualBaseKey] ?? 0));
-                        }
+                        $excludedSourceQty = $this->excludedPartQuantity($component, $manualId, $std, $byComponent, $byIpl, $byAlternative);
 
                         $excludedQty = min($baseQty, $excludedSourceQty);
                         $remainingQty = $baseQty - $excludedQty;
@@ -259,11 +258,11 @@ class WorkorderStdProcessItemsService
             ->orderBy('id')
             ->get();
         $exclusionReasons = $includeExcluded ? $this->tdrExclusionReasons($workorder, $std, $items) : [];
-        $kitQuantities = in_array($std, self::KIT_TYPES, true) && $items->isNotEmpty()
-            ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
-            : [];
+        [$kitQuantities, $mandatoryKitQuantities] = in_array($std, self::KIT_TYPES, true) && $items->isNotEmpty()
+            ? $this->kitQuantities($workorder)
+            : [[], []];
         $rows = $items
-            ->map(function (WorkorderStdProcessItem $item) use ($coverage, $exclusionReasons, $kitQuantities): array {
+            ->map(function (WorkorderStdProcessItem $item) use ($coverage, $exclusionReasons, $kitQuantities, $mandatoryKitQuantities): array {
                 $row = $item->toSnapshotRow();
                 $covered = $coverage[(int) $item->component_id] ?? null;
                 $assyPartNumber = trim((string) ($covered['assy_part_number'] ?? ''));
@@ -278,7 +277,8 @@ class WorkorderStdProcessItemsService
                     return $row;
                 }
                 $kitQty = min((int) $item->base_qty, $kitQuantities[(int) $item->component_id] ?? 0);
-                if ($kitQty > 0 && $kitQty >= (int) $item->base_qty) {
+                $mandatoryKitQty = $mandatoryKitQuantities[(int) $item->component_id] ?? 0;
+                if ($mandatoryKitQty > 0 && $mandatoryKitQty >= (int) $item->base_qty) {
                     $row['group_required_qty'] = (int) $item->base_qty;
                     $row['group_crossed_out'] = true;
                     $row['kit_excluded'] = true;
@@ -318,10 +318,17 @@ class WorkorderStdProcessItemsService
                 $row['qty'] = $row['group_crossed_out'] ? 0 : $row['group_remaining_qty'];
 
                 return $row;
-            })
+            });
+        if ($workorder->usesStdReview()) {
+            $rows = $std === StdProcess::STD_PAINT
+                ? $this->appendReceivedPaint($workorder, $rows)
+                : $this->applyReviewAdjustments($workorder, $std, $rows, $coverage);
+        }
+        $rows = $rows
             // Process sheets contain work to perform, not rejected alternatives.
             // Filter before grouping/pagination; KIT keeps its own crossout display.
             ->reject(fn (array $row): bool => ! empty($row['group_crossed_out'])
+                && empty($row['manual_crossed_out'])
                 && (! $includeExcluded || (empty($row['tdr_excluded']) && empty($row['side_excluded']) && empty($row['kit_excluded']) && empty($row['assy_excluded']))))
             ->values()
             ->all();
@@ -332,6 +339,12 @@ class WorkorderStdProcessItemsService
     /** Fresh read-only applicability. Labels, display grouping and sorting cannot change whether work remains. */
     public function applicablePreviewTypes(Workorder $workorder, array $types): array
     {
+        if ($workorder->usesStdReview()) {
+            return array_values(array_filter($types, fn (string $type): bool => collect(
+                $this->snapshotRowsForWorkorder($workorder, $type, true)
+            )->contains(fn (array $row): bool => empty($row['group_crossed_out']) && (int) $row['qty'] > 0)));
+        }
+
         $candidates = collect($this->rebuild($workorder, true, $types))
             ->filter(fn (array $row) => $row['remaining_qty'] > 0)
             ->groupBy('std_type');
@@ -339,21 +352,43 @@ class WorkorderStdProcessItemsService
 
         $isSnapshot = $this->snapshotWorkorder === $workorder;
         $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
-        $kit = $candidates->keys()->intersect(self::KIT_TYPES)->isNotEmpty()
-            ? ($isSnapshot ? ($this->snapshotKitQuantities)() : app(WorkorderPartsList::class)->kitReplacementQuantities($workorder))
-            : [];
+        [$kit, $mandatoryKit] = $candidates->keys()->intersect(self::KIT_TYPES)->isNotEmpty()
+            ? $this->kitQuantities($workorder)
+            : [[], []];
 
-        return $candidates->filter(function (Collection $rows, string $type) use ($workorder, $resolver, $kit) {
+        return $candidates->filter(function (Collection $rows, string $type) use ($workorder, $resolver, $kit, $mandatoryKit) {
             $coverage = $resolver->coverageForWorkorder($workorder, $type);
-            $kit = in_array($type, self::KIT_TYPES, true) ? $kit : [];
+            $usesKit = in_array($type, self::KIT_TYPES, true);
 
-            return $rows->contains(function (array $row) use ($coverage, $kit) {
+            return $rows->contains(function (array $row) use ($coverage, $kit, $mandatoryKit, $usesKit) {
                 $id = (int) $row['component_id'];
-                $qty = $this->quantityAfterKit($row['remaining_qty'], $row['base_qty'], $kit[$id] ?? 0);
+                $qty = $this->quantityAfterKit($row['remaining_qty'], $row['base_qty'], $usesKit ? ($kit[$id] ?? 0) : 0);
 
-                return $qty > ($coverage[$id]['covered_qty'] ?? 0);
+                return $qty > ($coverage[$id]['covered_qty'] ?? 0)
+                    && (! $usesKit || ($mandatoryKit[$id] ?? 0) < $row['base_qty']);
             });
         })->keys()->all();
+    }
+
+    private function kitQuantities(Workorder $workorder): array
+    {
+        if (! $workorder->isOverhaul() || (! $workorder->isCompleteUnitScope() && ! $workorder->usesAssemblyOverhaulStd())) {
+            return [[], []];
+        }
+
+        $isSnapshot = $this->snapshotWorkorder === $workorder;
+        $parts = app(WorkorderPartsList::class);
+        $active = $isSnapshot ? ($this->snapshotKitQuantities)(false) : $parts->kitReplacementQuantities($workorder);
+        $resolver = $isSnapshot ? $this->snapshotCoverage : app(PartGroupCoverageResolver::class)->forSnapshot($workorder);
+        if ($resolver->coverageForKit($workorder) === $resolver->coverageForKit($workorder, forStdExclusions: true)) {
+            return [$active, $active];
+        }
+
+        // Keep partial quantities based on actual supply so the same parts are not deducted twice.
+        $mandatory = $isSnapshot ? ($this->snapshotKitQuantities)(true)
+            : $parts->kitReplacementQuantities($workorder, forStdExclusions: true);
+
+        return [$active, $mandatory];
     }
 
     private function quantityAfterKit(int $remainingQty, int $baseQty, int $kitQty): int
@@ -361,25 +396,127 @@ class WorkorderStdProcessItemsService
         return min($remainingQty, $baseQty - min($baseQty, $kitQty));
     }
 
+    public function reviewCapacities(Workorder $workorder, string $std, Collection $components, ?array $coverage = null): Collection
+    {
+        $manualIds = $workorder->usedManualIds();
+        $scope = app(WorkorderPartScopeResolver::class);
+        $scopeQty = $scope->componentQuantities($workorder, $std);
+        $coverage ??= app(PartGroupCoverageResolver::class)->coverageForWorkorder($workorder, $std);
+        $branch = app(ManualIplBranchRuleResolver::class);
+        [$byComponent, $byIpl, $byAlternative] = $this->purchaseExclusions($workorder, $manualIds);
+
+        return $components->filter(fn (Component $part): bool => in_array((int) $part->manual_id, $manualIds, true)
+            && trim((string) $part->ipl_num) !== ''
+            && (! $part->is_bush || $std === StdProcess::STD_STRESS)
+            && ($scopeQty === null || isset($scopeQty[$part->id]))
+            && StdProcess::stdRowEffMatchesUnit($part->eff_code, (string) $workorder->unit?->eff_code)
+            && $branch->allowsComponentForUnit($workorder->unit, (string) $part->ipl_num, (int) $part->manual_id))
+            ->mapWithKeys(function (Component $part) use ($std, $scopeQty, $coverage, $byComponent, $byIpl, $byAlternative): array {
+                $base = $scopeQty === null ? $this->baseQty($part, null) : (int) $scopeQty[$part->id];
+                $ordered = $this->excludedPartQuantity($part, (int) $part->manual_id, $std, $byComponent, $byIpl, $byAlternative);
+
+                return [$part->id => max(0, $base - max($ordered, $coverage[$part->id]['covered_qty'] ?? 0))];
+            });
+    }
+
+    private function applyReviewAdjustments(Workorder $workorder, string $std, Collection $rows, array $coverage): Collection
+    {
+        $adjustments = WorkorderStdAdjustment::where('workorder_id', $workorder->id)->where('std_type', $std)->get();
+        if ($adjustments->isEmpty()) return $rows;
+
+        $added = $adjustments->whereNotNull('added_qty');
+        $parts = Component::with('manual:id,number')->whereKey($added->pluck('component_id'))->get()->keyBy('id');
+        $capacities = $parts->isEmpty() ? collect() : $this->reviewCapacities($workorder, $std, $parts, $coverage);
+        $rows = $rows->keyBy(fn (array $row): string => $row['manual_id'].':'.$row['component_id']);
+
+        foreach ($adjustments as $adjustment) {
+            $key = $adjustment->manual_id.':'.$adjustment->component_id;
+            $row = $rows->get($key);
+            $part = $parts->get($adjustment->component_id);
+            if ($adjustment->added_qty !== null && $part && (int) $part->manual_id === (int) $adjustment->manual_id
+                && $capacities->has($part->id) && empty($row['side_excluded'])) {
+                $qty = min($adjustment->added_qty, (int) $capacities[$part->id]);
+                $row = $this->reviewPartRow($workorder, $std, $part, (string) $adjustment->process, $adjustment->added_qty, $qty);
+                $row['review_added'] = true;
+                if ($qty === 0) {
+                    $row['group_crossed_out'] = true;
+                    $row['group_crossout_reason'] = 'No quantity available';
+                    $row['tdr_excluded'] = true;
+                }
+            }
+            if (! $row) continue;
+            if ($adjustment->crossed_out && (empty($row['group_crossed_out']) || ! empty($row['review_added']))) {
+                $row['manual_crossed_out'] = true;
+                $row['group_crossed_out'] = true;
+                $row['group_required_qty'] = max((int) $row['qty'], (int) ($row['base_qty'] ?? 0));
+                $row['group_crossout_reason'] = 'Manually crossed out';
+                $row['qty'] = 0;
+            }
+            $rows->put($key, $row);
+        }
+
+        return $rows->values();
+    }
+
+    private function appendReceivedPaint(Workorder $workorder, Collection $rows): Collection
+    {
+        if (! DB::table('workorder_part_receipts')->where('workorder_id', $workorder->id)->where('paint_required_qty', '>', 0)->exists()) {
+            return $rows;
+        }
+        $receipts = app(WorkorderPartsList::class)->rows($workorder)->filter(fn ($part) => $part->paint_required_qty > 0);
+        $parts = Component::with('manual:id,number')->whereKey($receipts->pluck('paint_component_id')->unique())->get()->keyBy('id');
+        foreach ($receipts as $receipt) {
+            $part = $parts->get($receipt->paint_component_id);
+            if (! $part) continue;
+            $existing = $rows->search(fn (array $row): bool => (int) $row['component_id'] === (int) $part->id
+                && empty($row['group_crossed_out']) && $row['process'] === $receipt->paint_process);
+            if ($existing !== false) {
+                $row = $rows->get($existing);
+                $row['qty'] += $receipt->paint_required_qty;
+                $row['received_for_paint'] = true;
+                $rows->put($existing, $row);
+            } else {
+                $row = $this->reviewPartRow($workorder, StdProcess::STD_PAINT, $part, $receipt->paint_process,
+                    $receipt->paint_required_qty, $receipt->paint_required_qty);
+                $row['received_for_paint'] = true;
+                $row['separate_receipt_paint'] = true;
+                $rows->push($row);
+            }
+        }
+
+        return $rows;
+    }
+
+    private function reviewPartRow(Workorder $workorder, string $std, Component $part, string $process, int $base, int $qty): array
+    {
+        return (new WorkorderStdProcessItem())->forceFill([
+            'workorder_id' => $workorder->id, 'manual_id' => $part->manual_id, 'component_id' => $part->id,
+            'std_type' => $std, 'ipl_num' => $part->ipl_num, 'part_number' => $part->part_number,
+            'description' => $part->name, 'process' => $process, 'base_qty' => $base,
+            'excluded_qty' => $base - $qty, 'remaining_qty' => $qty, 'manual' => $part->manual?->number,
+            'eff_code' => $part->eff_code,
+        ])->toSnapshotRow() + ['base_qty' => $base];
+    }
+
     /** Defect labels for preview only; does not change exclusion quantities or stored snapshots. */
     private function tdrExclusionReasons(Workorder $workorder, string $std, Collection $items): array
     {
         $byComponent = [];
         $byIpl = [];
-        $tdrs = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+        $tdrs = Tdr::originalStdParts()->where('workorder_id', $workorder->id)->whereNotNull('component_id')
             ->whereHas('component', fn ($query) => $query->whereNull('components.deleted_at'))
             ->with(['component:id,manual_id,ipl_num', 'necessaries:id,name', 'codes:id,name'])
-            ->get(['component_id', 'necessaries_id', 'codes_id']);
+            ->get(['component_id', 'necessaries_id', 'codes_id', 'result_status']);
         foreach ($tdrs as $tdr) {
             $necessary = strtolower((string) $tdr->necessaries?->name);
             $code = trim((string) $tdr->codes?->name);
-            if (! in_array($necessary, ['repair', 'missing', 'order new'], true)
+            if (!$tdr->isScrapped() && ! in_array($necessary, ['repair', 'missing', 'order new'], true)
                 && ! in_array(strtolower($code), ['repair', 'missing'], true)) {
                 continue;
             }
             // Missing can also be recorded in Necessary without a defect code.
-            $reason = $code !== '' ? $this->shortDefectLabel($code)
-                : ($necessary === 'missing' ? 'Missing' : 'Excluded');
+            $reason = $tdr->isScrapped() ? 'Scrap' : ($code !== '' ? $this->shortDefectLabel($code)
+                : ($necessary === 'missing' ? 'Missing' : 'Excluded'));
             $byComponent[(int) $tdr->component_id][$reason] = true;
             if ($tdr->component) {
                 foreach ($this->baseIplKeys((string) $tdr->component->ipl_num) as $key) {
@@ -504,20 +641,53 @@ class WorkorderStdProcessItemsService
         return $result;
     }
 
-    private function excludedQuantities(Workorder $workorder): array
+    private function purchaseExclusions(Workorder $workorder, array $manualIds): array
+    {
+        [$byComponent, $byIpl] = $this->excludedQuantities($workorder, purchasesOnly: true);
+
+        return [$byComponent, $byIpl, $this->excludedQtyByAlternative($byComponent, $manualIds)];
+    }
+
+    private function excludedPartQuantity(Component $component, int $manualId, string $std, array $byComponent, array $byIpl, array $byAlternative): int
+    {
+        $qty = max($byComponent[$component->id] ?? 0, $byAlternative[$std][$component->id] ?? 0);
+        foreach ($this->baseIplKeys((string) $component->ipl_num) as $key) {
+            $qty = max($qty, $byIpl[$this->manualBaseIplKey($manualId, $key)] ?? 0);
+        }
+
+        return $qty;
+    }
+
+    private function excludedQuantities(Workorder $workorder, bool $purchasesOnly = false): array
     {
         $necessaryIds = Necessary::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing', 'order new'])->pluck('id');
         $codeIds = Code::whereIn(DB::raw('LOWER(name)'), ['repair', 'missing'])->pluck('id');
-        if ($necessaryIds->isEmpty() && $codeIds->isEmpty()) return [[], []];
 
         $byComponent = [];
         $byIpl = [];
-        $rows = Tdr::where('workorder_id', $workorder->id)->whereNotNull('component_id')
+        $rows = Tdr::originalStdParts()->whereNotNull('component_id')
             // Historical TDR relations include archived parts. They must not
             // subtract work from a current component sharing the same IPL.
             // Keep active Missing/Order New even when hidden from the repair table.
             ->whereHas('component', fn ($query) => $query->whereNull('components.deleted_at'))
-            ->where(fn ($query) => $query->whereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds))
+            ->when($purchasesOnly,
+                function ($query) use ($workorder): void {
+                    $orderNew = (int) Necessary::where('name', 'Order New')->value('id');
+                    $missingCode = Code::missing()?->id;
+                    $missingAction = Necessary::where('name', 'Missing')->value('id');
+                    $query->where('workorder_id', $workorder->id)
+                        ->where(fn ($orders) => $orders
+                            ->where('result_status', Tdr::RESULT_SCRAPPED)
+                            // Older Order New rows may only have component_id or lack a defect code.
+                            // They still consume one original, even if no PRL row can be printed.
+                            ->orWhere(fn ($prl) => $prl->withActivePrlComponent()
+                                ->where(fn ($q) => $q->where('necessaries_id', $orderNew)
+                                    ->when($missingCode, fn ($q) => $q->orWhere('codes_id', $missingCode))))
+                            ->when($missingAction, fn ($missing) => $missing->orWhere('necessaries_id', $missingAction)));
+                },
+                fn ($query) => $query->where('workorder_id', $workorder->id)
+                    ->where(fn ($q) => $q->where('result_status', Tdr::RESULT_SCRAPPED)
+                        ->orWhereIn('necessaries_id', $necessaryIds)->orWhereIn('codes_id', $codeIds)))
             ->with('component:id,manual_id,ipl_num')->get(['component_id', 'qty']);
         foreach ($rows as $tdr) {
             $componentId = (int) $tdr->component_id;

@@ -915,7 +915,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         deleteBtn?.addEventListener('click', async function () {
             if (deleteBtn.disabled) return;
-            var rows = selectedTravelerRows().map(box => ({
+            var selectedRows = selectedTravelerRows();
+            var rows = selectedRows.map(box => ({
                 tdr_process_id: Number(box.value),
                 specification_id: box.dataset.specificationId ? Number(box.dataset.specificationId) : null,
             }));
@@ -927,9 +928,13 @@ document.addEventListener('DOMContentLoaded', function() {
             deletePending = true;
             syncDeleteSelection();
             try {
+                var message = deleteBtn.dataset.confirmMessage.replace(':count', rows.length);
+                if (selectedRows.some(box => box.closest('[data-standalone-ec-row]'))) {
+                    message += ' ' + deleteBtn.dataset.ecArchiveMessage;
+                }
                 var confirmed = await window.confirmDialog({
                     title: deleteBtn.textContent.trim(),
-                    message: deleteBtn.dataset.confirmMessage.replace(':count', rows.length),
+                    message,
                     okText: deleteBtn.dataset.deleteLabel,
                     danger: true,
                 });
@@ -1466,6 +1471,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (itemManualNumber) itemManualNumber.textContent = wrapper.dataset.manualNumber || '—';
                         if (itemManualLib) itemManualLib.textContent = wrapper.dataset.manualLib || '—';
                     }
+                    if (wrapper?.querySelector('[data-scrap-history], [data-ec-hold]')) {
+                        if (isTabTarget) {
+                            document.querySelector('[data-process-header-toolbar]')?.replaceChildren();
+                            if (addProcessBtn) addProcessBtn.disabled = true;
+                        }
+                        return null;
+                    }
                     if (typeof Sortable !== 'undefined' && typeof SortableHandler !== 'undefined') {
                         SortableHandler.init(updateOrderUrl, null, target.querySelector('#sortable-tbody'),
                             () => loadProcessesAndBind(tdrId, target, {preserveContent: true}));
@@ -1477,6 +1489,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (isTabTarget && wrapper) {
                         var headerToolbar = document.querySelector('[data-process-header-toolbar]');
                         if (toolbar && headerToolbar) {
+                            toolbar.processOwner = wrapper;
                             headerToolbar.replaceChildren(toolbar);
                             wrapper.dataset.headerToolbar = '1';
                         }
@@ -1928,6 +1941,9 @@ document.addEventListener('DOMContentLoaded', function() {
             var url = new URL(processOptionsUrl, window.location.origin);
             url.searchParams.set('processNameId', processNameId);
             url.searchParams.set('manualId', manualId);
+            if (wrapper.dataset.standaloneEcWorkflow === '1') {
+                url.searchParams.set('tdrId', wrapper.dataset.tdrId);
+            }
 
             fetch(url.toString(), {
                 headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
@@ -2306,6 +2322,105 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         });
     }
+
+    document.addEventListener('click', function(event) {
+        const button = event.target.closest('[data-scrap-part], [data-edit-scrap], [data-undo-scrap]');
+        if (!button) return;
+        const undo = button.hasAttribute('data-undo-scrap');
+        const owner = button.closest('.processes-modal-body') || button.closest('.processes-toolbar')?.processOwner;
+        const dialog = owner?.querySelector(undo ? '[data-undo-dialog]' : '[data-scrap-dialog]');
+        if (!dialog?.isConnected) return;
+        const form = dialog.querySelector('form');
+        const error = form.querySelector('[role=alert]');
+        const submit = form.querySelector('[type=submit]');
+        const cancel = form.querySelector('[data-scrap-cancel], [data-undo-cancel]');
+        form.reset();
+        error.textContent = '';
+        if (!undo) {
+            const machiningRows = form.querySelectorAll('details[data-performed-row]');
+            const travelers = form.querySelectorAll('details[data-traveler-group]');
+            const reviewed = new Set();
+            let basisChanged = false;
+            form.onchange = (event) => {
+                const { basis, basis_detail, process_id } = form.elements;
+                if (basis) {
+                    if (event?.target === basis) basisChanged = true;
+                    basis_detail.disabled = form.querySelector('[data-other-basis]').hidden = basis.value !== 'other';
+                    process_id.value = basis.selectedOptions[0]?.dataset.step || '';
+                    process_id.disabled = !process_id.value;
+                }
+                for (const row of machiningRows) {
+                    if (!event || event.target === basis) {
+                        row.open = row.dataset.performedRow === process_id?.value;
+                    }
+                    const total = row.querySelectorAll('input[type="checkbox"]').length;
+                    const count = row.querySelectorAll('input[type="checkbox"]:checked').length;
+                    const label = row.querySelector('[data-performed-count]');
+                    const complete = count === total;
+                    label.textContent = (complete ? '✓ Completed' : 'Performed') + ' (' + count + '/' + total + ')';
+                    label.classList.toggle('text-success-emphasis', complete);
+                }
+                for (const row of travelers) {
+                    const boxes = Array.from(row.querySelectorAll('[data-operation]'));
+                    const selected = boxes.findIndex(box => box.dataset.operation === process_id?.value);
+                    if (boxes.includes(event?.target)) reviewed.add(row);
+                    const recorded = row.hasAttribute('data-recorded') || reviewed.has(row);
+                    // Editing the text of an older scrap must not infer work from its original basis.
+                    const suggest = selected >= 0 && (basisChanged || !form.elements.scrap_id);
+                    if (!event || event.target === basis) {
+                        row.open = selected >= 0;
+                        // Suggest the route through the finding, without overwriting manual or saved choices.
+                        if (!recorded) boxes.forEach((box, index) => { box.checked = suggest && index <= selected; });
+                    }
+                    const active = recorded || suggest;
+                    row.querySelectorAll('input[type="hidden"]').forEach(input => { input.disabled = !active; });
+                    const count = boxes.filter(box => box.checked).length;
+                    row.querySelector('[data-performed-count]').textContent = active
+                        ? 'Performed (' + count + '/' + boxes.length + ')' : 'Performed';
+                }
+                if (form.elements.assembly_id) window.updateScrapAssembly(form);
+                const note = form.querySelector('[data-scrap-order-note]');
+                if (note) note.hidden = form.elements.decision.value !== 'order_new';
+                const confirm = form.querySelector('[data-scrap-order-confirm]');
+                if (confirm) {
+                    const input = confirm.querySelector('input');
+                    input.disabled = confirm.hidden = form.elements.decision.value !== 'scrap_only';
+                    if (input.disabled) input.checked = false;
+                }
+            };
+            form.onchange();
+        }
+        cancel.onclick = () => dialog.close();
+        dialog.oncancel = e => { if (submit.disabled) e.preventDefault(); };
+        form.onsubmit = async function(e) {
+            e.preventDefault();
+            if (submit.disabled) return;
+            submit.disabled = cancel.disabled = true;
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST', body: new FormData(form),
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    if (data.errors?.performed) {
+                        form.querySelectorAll('details[data-performed-row]').forEach(row => { row.open = true; });
+                    }
+                    if (data.errors?.traveler_performed) {
+                        form.querySelectorAll('details[data-traveler-group]').forEach(row => { row.open = true; });
+                    }
+                    throw new Error(Object.values(data.errors || {}).flat()[0] || data.message || 'Unable to save this change.');
+                }
+                dialog.close();
+                // Refresh TDR, Order New, Parts List and all four STD counters together.
+                window.location.reload();
+            } catch (err) {
+                error.textContent = err.message;
+                submit.disabled = cancel.disabled = false;
+            }
+        };
+        dialog.showModal();
+    });
 
     var tdrProcessTable = document.getElementById('tdr_process_Table');
     if (tdrProcessTable) {

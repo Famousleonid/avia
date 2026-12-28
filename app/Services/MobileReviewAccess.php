@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Component;
+use App\Models\MachiningWorkStep;
+use App\Models\Paint;
 use App\Models\User;
 use App\Models\Workorder;
 use Illuminate\Database\Eloquent\Builder;
@@ -76,6 +78,35 @@ class MobileReviewAccess
                     ->orWhereHas('tdrs', fn (Builder $tdrs) => $tdrs->where('component_id', $component->id));
             })
             ->exists();
+    }
+
+    public function canAccessPaint(?User $user, Paint $paint): bool
+    {
+        return ! $this->isReviewUser($user) || (int) $paint->user_id === (int) $user->id;
+    }
+
+    public function canMessageUser(User $user, User $recipient): bool
+    {
+        return ! $this->isReviewUser($user)
+            || ($this->isReviewUser($recipient)
+                && array_intersect($this->workorderNumbersFor($user), $this->workorderNumbersFor($recipient)) !== []);
+    }
+
+    public function canAccessMachiningStep(?User $user, MachiningWorkStep $step): bool
+    {
+        if (! $this->isReviewUser($user)) {
+            return true;
+        }
+
+        $workorders = collect([
+            $step->tdrProcess?->tdr?->workorder,
+            $step->woBushingBatch?->workorder,
+            $step->woBushingProcess?->batch?->workorder,
+            $step->woBushingProcess?->line?->workorder,
+        ])->filter()->unique('id');
+
+        return $workorders->isNotEmpty()
+            && $workorders->every(fn (Workorder $wo): bool => $this->canAccessWorkorder($user, $wo));
     }
 
     /** @return array<string, array{workorder_numbers: array}> */

@@ -83,7 +83,7 @@ class SharedBushingSelectionTest extends TestCase
     public function test_qty_change_keeps_started_route_and_split_process_quantities_protected(): void
     {
         [$wo, $part, $line] = $this->draftProcessFixture();
-        $step = $line->processes()->firstOrFail();
+        $step = $line->processes()->whereHas('batch', fn ($query) => $query->where('process_column_key', 'anodizing'))->firstOrFail();
         foreach (['repair_order' => 'RO-STARTED', 'date_start' => '2026-10-26', 'date_finish' => '2026-10-26'] as $field => $value) {
             $step->batch->update([$field => $value]);
             $this->save($wo, $part, [$part->id => ['selected' => true, 'qty' => 2]])->assertUnprocessable();
@@ -219,8 +219,26 @@ class SharedBushingSelectionTest extends TestCase
         $this->save($wo, $original, [$original->id => ['selected' => true, 'qty' => 2]])->assertOk();
         $this->assertSame($line->id, WoBushingLine::where('workorder_id', $wo->id)->first()->id);
         $this->assertSame(1, $wo->woBushingProcesses()->count());
-        $row->update(['repair_order' => 'R-TEST']);
+        $row->update(['repair_order' => 'R-TEST', 'date_start' => '2026-10-26']);
         $this->save($wo, $original, [$original->id => ['selected' => false, 'qty' => 2]])->assertUnprocessable();
+        $row->update(['date_start' => null]);
+        $this->save($wo, $original, [$original->id => ['selected' => false, 'qty' => 2]])->assertOk();
+        $this->assertSame('R-TEST', $row->fresh()->repair_order);
+    }
+
+    public function test_machining_quantity_is_locked_by_start_date_even_if_ro_is_already_assigned(): void
+    {
+        [$wo, $part, $line] = $this->draftProcessFixture();
+        $step = $line->processes()->whereHas('batch', fn ($query) => $query->where('process_column_key', 'machining'))->firstOrFail();
+        $selection = [$part->id => ['selected' => true, 'qty' => 2]];
+        foreach ([$step->batch, $step] as $record) {
+            $record->update(['repair_order' => 'AT-TEST', 'date_start' => '2026-10-26']);
+            $this->save($wo, $part, $selection)->assertUnprocessable();
+            $this->assertSame(1, $line->fresh()->qty);
+            $record->update(['date_start' => null]);
+        }
+        $this->save($wo, $part, $selection)->assertOk();
+        $this->assertSame(2, $line->fresh()->qty);
     }
 
     public function test_ordered_assembly_is_locked_on_both_endpoints_and_other_wo_is_rejected(): void

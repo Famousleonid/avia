@@ -130,6 +130,10 @@ class PartVariantGrouping
 
     public static function stdKey(array $row): string
     {
+        if (! empty($row['separate_receipt_paint'])) {
+            return 'receipt-paint|'.$row['component_id'].'|'.$row['process'];
+        }
+
         $manual = (int) ($row['manual_id'] ?? 0) > 0
             ? 'id:'.$row['manual_id'] : 'number:'.trim((string) ($row['manual'] ?? ''));
         $identity = trim((string) ($row['variant_group_key'] ?? ''));

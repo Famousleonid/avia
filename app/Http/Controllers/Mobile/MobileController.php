@@ -362,16 +362,15 @@ class MobileController extends Controller
             return $wo;
         }
 
-        $pdfs = $wo->getMedia('pdfs')
+        $pdfs = app(\App\Services\EcDocumentLibrary::class)->pdfs($wo)
             ->reject(fn ($media) => $media->getCustomProperty('source') === 'process_document')
             ->map(function ($media) use ($wo) {
-            $documentName = $media->getCustomProperty('document_name') ?: ($media->name ?? null);
-            $label = $documentName ?: $media->file_name;
+            $label = \App\Services\EcDocumentLibrary::woName($media);
 
             return [
                 'id' => $media->id,
                 'label' => $label,
-                'file_name' => $media->file_name,
+                'file_name' => \App\Services\EcDocumentLibrary::woFilename($media),
                 'size' => $media->size,
                 'created_at' => $media->created_at?->format('Y-m-d H:i'),
                 'show_url' => route('workorders.pdf.show', [
@@ -495,6 +494,7 @@ class MobileController extends Controller
 
     public function destroyMachiningWorkorderMedia(Workorder $workorder, Media $media): RedirectResponse
     {
+        abort_if(\App\Services\EcDocumentLibrary::isEc($media), 403);
         $wo = $this->getMobileMachiningMediaWorkorder($workorder);
         if ($wo instanceof RedirectResponse) {
             return $wo;
@@ -536,6 +536,8 @@ class MobileController extends Controller
 
     private function workorderMediaCount(Workorder $workorder, string $collection, ?string $mimePrefix = null): int
     {
+        if ($collection === 'pdfs') return app(\App\Services\EcDocumentLibrary::class)->pdfs($workorder)
+            ->reject(fn ($media) => $media->getCustomProperty('source') === 'process_document')->count();
         $query = $workorder->media()->where('collection_name', $collection);
 
         if ($mimePrefix !== null) {

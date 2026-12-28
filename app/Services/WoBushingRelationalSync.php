@@ -294,7 +294,7 @@ class WoBushingRelationalSync
                 $ids = $family->pluck('id');
                 if ($existingLines->whereIn('component_id', $ids)->isNotEmpty() || $ids->intersect($selectedIds)->isNotEmpty()) {
                     $selection->decide($workorder, $key);
-                    \App\Models\WorkorderKitPrlCrossout::where('workorder_id', $workorderId)->whereIn('component_id', $ids)->delete();
+                    \App\Models\WorkorderKitPrlCrossout::where('workorder_id', $workorderId)->where('form_type', 'kit')->whereIn('component_id', $ids)->delete();
                 }
             }
         });

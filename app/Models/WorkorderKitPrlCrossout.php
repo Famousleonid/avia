@@ -10,6 +10,7 @@ class WorkorderKitPrlCrossout extends Model
     protected $fillable = [
         'workorder_id',
         'component_id',
+        'form_type',
         'created_by_user_id',
     ];
 

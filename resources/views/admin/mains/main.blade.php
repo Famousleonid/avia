@@ -35,6 +35,11 @@
             @endforeach
         @endif
         html[data-main-show-all="0"] [data-main-tabs] tr[data-closed="1"]:not([data-std-row="1"]) { display: none; }
+        [data-scrap-history][hidden] { display: none !important; }
+        tr:has([data-scrap-toggle][aria-expanded="false"]) + tr { display: none; }
+        [data-scrap-toggle] .scrap-chevron { font-size: .7em; }
+        [data-scrap-toggle][aria-expanded="true"] .scrap-chevron { transform: rotate(90deg); }
+        .wo-scrap-details [data-part-processes] { font: inherit; text-decoration: underline; text-underline-offset: .15em; }
     </style>
 
     @include('admin.mains.partials.styles')
@@ -545,7 +550,9 @@
                     <div class="main-tabs-nav" role="tablist" aria-label="Main workorder sections">
                         <button type="button" class="main-tab-btn" data-main-tab="overview" role="tab">All</button>
                         <button type="button" class="main-tab-btn" data-main-tab="tasks" role="tab">{{ $showTasks ? 'Tasks / Notes' : 'Notes' }}</button>
-                        <button type="button" class="main-tab-btn" data-main-tab="std" role="tab">STD Processes</button>
+                        @if(in_array('std', $mainTabs, true))
+                            <button type="button" class="main-tab-btn" data-main-tab="std" role="tab">STD Processes</button>
+                        @endif
                         <button type="button" class="main-tab-btn" data-main-tab="parts" role="tab">Parts / Processes</button>
                         <button type="button" class="main-tab-btn" data-main-tab="bushings" role="tab">Bushing / Processes</button>
                         @if(auth()->user()?->roleIs(['Admin', 'Manager', 'Technician', 'Team Leader']))
@@ -825,6 +832,16 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
 
                                                 {{-- Body --}}
                                                 <div class="wo-notes-body p-2 pt-1">
+                                                    @foreach($ecHolds as $partId => $hold)
+                                                        <div class="border-start border-danger border-3 ps-2 mb-1">
+                                                            <strong class="badge text-bg-danger">{{ $hold['label'] }}</strong>
+                                                            {{ $holdParts[$partId]->component?->part_number }} · S/N {{ $holdParts[$partId]->serial_number ?: '—' }}
+                                                            @include('admin.tdr-processes.partials.ec-hold-message')
+                                                        </div>
+                                                    @endforeach
+                                                    @if($scrapNotes->isNotEmpty())
+                                                        @include('admin.mains.partials.scrap-notes')
+                                                    @endif
                                                     <form method="POST"
                                                           action="{{ route('workorders.notes.update', $current_workorder) }}"
                                                           class="js-ajax"
@@ -1302,26 +1319,48 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                             <col class="main-col-date">
                                                         </colgroup>
                                                         <thead>
+                                                        @if($tdr->isScrapped())
+                                                            <tr>
+                                                                <th colspan="5" class="text-start">
+                                                                    <button type="button" class="main-traveler-toggle flex-wrap w-100" data-scrap-toggle
+                                                                            aria-expanded="false" aria-controls="scrap-history-{{ $tdr->id }}">
+                                                                        <span class="scrap-chevron" aria-hidden="true">▶</span>
+                                                                        <strong>{{ $cmp->name ?? ('#'.$cmp->id) }}</strong>
+                                                                        <span class="badge text-bg-danger" title="{{ $tdr->scrap_reason }}">{{ $tdr->replaced_by_tdr_id ? 'Scrap & Order New' : 'Scrap only' }}</span>
+                                                                        @if(filled($tdr->serial_number))<span>S/N {{ $tdr->serial_number }}</span>@endif
+                                                                        <span class="text-muted small">({{ $cmp->ipl_num ?? '—' }}) · P/N {{ $cmp->part_number ?? '—' }}</span>
+                                                                        @if($prs->contains(fn ($p) => $p->date_start && !$p->date_finish && $p->isExternalDispatch()))
+                                                                            <span class="badge text-bg-warning">Awaiting return</span>
+                                                                        @endif
+                                                                    </button>
+                                                                </th>
+                                                            </tr>
+                                                        @endif
                                                         <tr>
-                                                            <th class="fw-normal text-muted text-center">Technik
-                                                            </th>
+                                                            <th class="fw-normal text-muted text-center">Technik</th>
                                                             <th>
-                                                                <div class=" text-info">
-                                                                    {{ $cmp->name ?? ('#'.$cmp->id) }}&nbsp;&nbsp;
-                                                                    <span class="text-muted" style="font-size: 12px;">
-                                                                        ({{ $cmp->ipl_num ?? '—' }}) &nbsp;&nbsp; p/n: {{ $cmp->part_number ?? '—' }}
+                                                                @if($tdr->isScrapped())
+                                                                    Process
+                                                                @else
+                                                                    <div class="text-info">
+                                                                        {{ $cmp->name ?? ('#'.$cmp->id) }}&nbsp;&nbsp;
+                                                                        @if(isset($ecHolds[$tdr->id]))
+                                                                            <span class="badge text-bg-danger" title="{{ $ecHolds[$tdr->id]['reference'] }} · {{ $ecHolds[$tdr->id]['reason'] }}">{{ $ecHolds[$tdr->id]['label'] }}</span>
+                                                                            {{ $tdr->serial_number }}
+                                                                        @endif
+                                                                        <span class="text-muted" style="font-size: 12px;">
+                                                                            ({{ $cmp->ipl_num ?? '—' }}) &nbsp;&nbsp; p/n: {{ $cmp->part_number ?? '—' }}
                                                                         </span>
-                                                                </div>
+                                                                    </div>
+                                                                @endif
                                                             </th>
-                                                            <th class="fw-normal text-muted text-center">RO
-                                                            </th>
-                                                            <th class="fw-normal text-muted text-center main-date-cell">Sent
-                                                            </th>
-                                                            <th class="fw-normal text-muted text-center main-date-cell">Returned
-                                                            </th>
+                                                            <th class="fw-normal text-muted text-center">RO</th>
+                                                            <th class="fw-normal text-muted text-center main-date-cell">Sent</th>
+                                                            <th class="fw-normal text-muted text-center main-date-cell">Returned</th>
                                                         </tr>
                                                         </thead>
-                                                        <tbody>
+                                                        {{-- Show all filters active work only. A reopened scrap history always includes completed rows. --}}
+                                                        <tbody @if($tdr->isScrapped()) id="scrap-history-{{ $tdr->id }}" data-scrap-history hidden @endif>
                                                         @foreach($mainProcessRows as $mainProcessRow)
                                                             @if($mainProcessRow['type'] === 'traveler')
                                                                 @php
@@ -1349,7 +1388,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     $trStartDisplay = $mainReadonlyDate($dateLeader?->date_start);
                                                                     $trFinishDisplay = $mainReadonlyDate($dateLeader?->date_finish);
                                                                 @endphp
-                                                            <tr data-closed="{{ $trClosed ? 1 : 0 }}"
+                                                            <tr @unless($tdr->isScrapped()) data-closed="{{ $trClosed ? 1 : 0 }}" @endunless
                                                                 data-traveler-row="1"
                                                                 data-main-traveler-id="main-traveler-{{ (int) $tdr->id }}-{{ (int) $travelerGroup }}"
                                                                 data-qa-process-id="{{ (int) ($travelerLeader->id ?? 0) }}">
@@ -1438,7 +1477,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                     $processRoDisplay = $mainReadonlyText($pr->repair_order ?? '');
                                                                     $processStartDisplay = $mainReadonlyDate($pr->date_start);
                                                                     $processFinishDisplay = $mainReadonlyDate($pr->date_finish);
-                                                                    $processCanEditDates = (bool) ($pr->processName?->allowsManualDateEditing() ?? false);
+                                                                    $processCanEditDates = !$tdr->isScrapped() && !isset($ecHolds[$tdr->id]) && (bool) ($pr->processName?->allowsManualDateEditing() ?? false);
                                                                     $processCanEditFinishDate = $processCanEditDates
                                                                         && (
                                                                             \App\Models\ProcessName::normalizedNameKey($pr->processName?->identityName()) !== 'paint'
@@ -1446,7 +1485,7 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
                                                                         );
                                                                 @endphp
 
-                                                            <tr data-closed="{{ $isClosed ? 1 : 0 }}"
+                                                            <tr @unless($tdr->isScrapped()) data-closed="{{ $isClosed ? 1 : 0 }}" @endunless
                                                                 data-qa-process-id="{{ (int) $pr->id }}">
                                                                 <td class="text-center small text-info js-last-user"
                                                                     data-tippy-content="
@@ -1596,6 +1635,9 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     @include('admin.tdrs.partials.show-modals', ['pdfLibraryOnly' => true])
     @endunless
 
+    @if($scrapNotes->isNotEmpty())
+        @include('admin.ec.register.part-processes-dialog')
+    @endif
 @endsection
 
 @section('scripts')
@@ -2170,6 +2212,13 @@ $showStartCol = $canManageTasks && $gtTasks->contains(fn($t) => (bool) $t->task_
     </script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('[data-scrap-toggle]').forEach(toggle => {
+                toggle.addEventListener('click', () => {
+                    const history = document.getElementById(toggle.getAttribute('aria-controls'));
+                    history.hidden = !history.hidden;
+                    toggle.setAttribute('aria-expanded', String(!history.hidden));
+                });
+            });
             document.querySelectorAll('[data-main-traveler-details]').forEach((detailsRow) => {
                 detailsRow.hidden = true;
             });

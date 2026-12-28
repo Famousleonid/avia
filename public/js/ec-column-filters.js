@@ -16,6 +16,12 @@
     const clear = picker.querySelector('[data-ec-column-clear]');
     const customer = register.querySelector('[data-ec-customer]');
     const customerClear = register.querySelector('[data-ec-customer-clear]');
+    const sortButtons = register.querySelectorAll('[data-ec-sort]');
+    const sortOptions = {
+        '': { next: 'asc', arrow: '↕', state: 'none' },
+        asc: { next: 'desc', arrow: '↑', state: 'ascending' },
+        desc: { next: '', arrow: '↓', state: 'descending' },
+    };
     const customerPicker = window.jQuery?.fn.select2
         ? window.jQuery(customer).select2({ width: '100%', minimumResultsForSearch: 0 })
         : null;
@@ -42,6 +48,8 @@
     let saveCorrespondence = false;
     let settingsWrite = Promise.resolve();
     let appliedCustomer = customer.value;
+    let appliedSort = new URLSearchParams(register.dataset.ecFilterQuery).get('sort') ?? '';
+    let desiredSort = appliedSort;
     const maxValues = 60;
     let trigger;
     let mode;
@@ -160,11 +168,15 @@
         const queries = searchValues();
         const correspondence = correspondenceValues();
         const selectedCustomer = customer.value;
+        const sort = desiredSort;
         const current = ++revision;
         const destination = new URL(register.dataset.ecRegisterUrl);
         destination.search = window.location.search;
         destination.searchParams.delete('after_created_at');
         destination.searchParams.delete('after_entry');
+        destination.searchParams.delete('wo_sort');
+        if (sort) destination.searchParams.set('sort', sort);
+        else destination.searchParams.delete('sort');
         if (selectedCustomer && selectedCustomer !== 'legacy') destination.searchParams.set('customer', selectedCustomer);
         else destination.searchParams.delete('customer');
         searchInputs.forEach(({ parameter }, index) => {
@@ -203,11 +215,13 @@
                 saveCorrespondenceSettings(correspondence);
             }
             appliedCustomer = selectedCustomer;
+            appliedSort = sort;
             syncControls();
         } catch (error) {
             if (current !== revision) return;
             saveCorrespondence = false;
             desired = { ...applied };
+            desiredSort = appliedSort;
             if (customer.value === selectedCustomer) {
                 customer.value = appliedCustomer;
                 customerPicker?.trigger('change.select2');
@@ -248,6 +262,17 @@
     }
 
     function syncControls() {
+        const [column, direction] = appliedSort.split(':');
+        for (const button of sortButtons) {
+            const active = button.dataset.ecSort === column;
+            const option = sortOptions[active ? direction : ''];
+            const label = option.next ? `Sort ${button.dataset.ecSortLabel} ${sortOptions[option.next].state}` : 'Restore original row order';
+            register.querySelector(`[data-ec-sort-heading="${button.dataset.ecSort}"]`).setAttribute('aria-sort', option.state);
+            button.querySelector('[data-ec-sort-arrow]').textContent = option.arrow;
+            button.setAttribute('aria-label', label);
+            button.title = label;
+            button.classList.toggle('ec-column-trigger-active', active);
+        }
         customer.classList.toggle('ec-column-trigger-active', Boolean(appliedCustomer));
         if (!applied.customer) customer.querySelector('option[value=legacy]')?.remove();
         for (const button of register.querySelectorAll('[data-ec-column]')) {
@@ -368,6 +393,14 @@
             if (input.dataset.ecTextColumn) delete desired[input.dataset.ecTextColumn];
             clearTimeout(worksheetSearchTimer);
             worksheetSearchTimer = setTimeout(applyFilters, 80);
+        });
+    }
+    for (const button of sortButtons) {
+        button.addEventListener('click', () => {
+            const [column, direction] = desiredSort.split(':');
+            const next = sortOptions[button.dataset.ecSort === column ? direction : ''].next;
+            desiredSort = next ? `${button.dataset.ecSort}:${next}` : '';
+            applyFilters();
         });
     }
     for (const input of correspondenceFilters) {

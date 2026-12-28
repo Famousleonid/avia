@@ -78,6 +78,40 @@
         text-decoration-thickness: 1.5px;
     }
 
+    .std-review-options {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .std-review-options > :is(button, span) {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0 6px;
+    }
+
+    .std-review-crossout {
+        appearance: none;
+        border: 0;
+        border-radius: 2px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: inherit;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+    }
+
+    .std-review-crossout[aria-pressed="true"] {
+        text-decoration: line-through;
+    }
+
+    .std-review-crossout:is(:hover, :focus-visible):not(:disabled) {
+        background: rgba(13, 110, 253, .12);
+        outline: 1px dashed rgba(13, 110, 253, .45);
+        outline-offset: -1px;
+    }
+
     .std-group-crossout-reason {
         display: block;
         font-size: 12px;
@@ -371,6 +405,12 @@
         border-left: 1px solid var(--std-line-color);
     }
 
+    @media screen {
+        .std-grid-row > .std-cell:has(> .std-review-options) {
+            padding-inline: 0;
+        }
+    }
+
     .std-grid-row--header > .std-cell {
         min-height: var(--std-header-row-height);
         border-top: 1px solid var(--std-line-color);
@@ -510,7 +550,8 @@
             background: #fff;
         }
 
-        .no-print {
+        .no-print,
+        .std-manual-crossed-out {
             display: none !important;
         }
 

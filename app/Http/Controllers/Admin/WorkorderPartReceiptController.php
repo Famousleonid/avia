@@ -3,10 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\{Workorder, Tdr};
+use App\Models\{Component, StdProcess, Workorder, Tdr};
 use App\Services\WorkorderPartsList;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class WorkorderPartReceiptController extends Controller
 {
@@ -37,6 +38,9 @@ class WorkorderPartReceiptController extends Controller
             $fresh = app(WorkorderPartsList::class)->rows($workorder)->firstWhere('id', $row->id);
             abort_unless($fresh && !$fresh->crossed_out, 422);
             if ($data['field'] === 'received_qty') abort_if($value !== null && $value > (int) $fresh->qty, 422);
+            if ($data['field'] === 'received_qty' && $fresh->paint_required_qty > 0) {
+                abort_if((int) $value < $fresh->paint_required_qty, 422, 'Reduce Needs Paint qty before reducing received qty.');
+            }
             \App\Services\PartReceiptAudit::record($workorder, $row->id,
                 [$data['field'] => $fresh->{$data['field']}], [$data['field'] => $value]);
             if ($row->tdr_id && $data['field'] !== 'received_qty') {
@@ -56,6 +60,41 @@ class WorkorderPartReceiptController extends Controller
             }
             $query->update([$data['field'] => $value, 'updated_at' => now()]);
         });
+        return response()->json(['success' => true]);
+    }
+
+    public function updatePaint(Request $request, Workorder $workorder, WorkorderPartsList $parts)
+    {
+        \App\Services\PartReceiptAudit::authorize();
+        abort_unless($request->user()->can('workorders.view', $workorder), 403);
+        $data = $request->validate([
+            'row_key' => ['required', 'string', 'max:100'],
+            'component_id' => ['required', 'integer'],
+            'qty' => ['required', 'integer', 'min:0'],
+            'process' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        DB::transaction(function () use ($request, $workorder, $parts, $data): void {
+            $wo = Workorder::whereKey($workorder->id)->lockForUpdate()->firstOrFail();
+            abort_unless($wo->usesStdReview() && ! $wo->isDone(), 403);
+            $row = $parts->rows($wo)->firstWhere('id', $data['row_key']);
+            abort_unless($row && ! $row->crossed_out && $row->paint_candidate_id === (int) $data['component_id'], 422,
+                'This receipt no longer points to the selected P/N. Reload the list.');
+            $qty = (int) $data['qty'];
+            abort_if($qty > min((int) $row->received_qty, (int) $row->qty), 422, 'Needs Paint qty cannot exceed received qty.');
+            if ($qty) {
+                $component = Component::findOrFail($data['component_id']);
+                $request->validate(['process' => ['required', Rule::in(
+                    StdProcess::processPicklistValuesForManual((int) $component->manual_id, StdProcess::STD_PAINT)
+                )]]);
+            }
+            $values = ['paint_required_qty' => $qty, 'paint_component_id' => $qty ? $data['component_id'] : null,
+                'paint_process' => $qty ? $data['process'] : null];
+            \App\Services\PartReceiptAudit::record($wo, $row->id, (array) $row, $values);
+            DB::table('workorder_part_receipts')->where('workorder_id', $wo->id)
+                ->where('row_key', $row->id)->update($values + ['updated_at' => now()]);
+        });
+
         return response()->json(['success' => true]);
     }
 }

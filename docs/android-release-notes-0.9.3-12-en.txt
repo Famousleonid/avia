@@ -1,0 +1,7 @@
+<en-US>
+Fixed Log Card opening when a saved draft cannot be loaded.
+Available parts remain visible in read-only mode, with a retry option.
+Existing cards and inspection-locked templates no longer depend on draft loading.
+Updated seven-language help for the read-only preview.
+Added Retry for temporary startup connection errors without signing in again.
+</en-US>

@@ -1009,7 +1009,12 @@
                                 <h6>{{ $poDisplay }}</h6>
                             </div>
                     <div class="col-1 prl-col-notes border-l-b-r text-center pt-1 align-content-center">
-                                <h6>{{ $groupCrossoutReason !== '' ? $groupCrossoutReason : ($isArray ? ($tdr['notes'] ?? '') : ($tdr->notes ?? '')) }}</h6>
+                                @php
+                                    $rowNotes = $isArray ? ($tdr['notes'] ?? '') : ($tdr->notes ?? '');
+                                @endphp
+                                <h6>{{ $current_wo->usesStdReview()
+                                    ? collect([$groupCrossoutReason, $rowNotes])->filter()->unique()->implode('; ')
+                                    : ($groupCrossoutReason ?: $rowNotes) }}</h6>
                                 @if($bushingKitNote)
                                     <small class="prl-kit-included-note">Included in KIT</small>
                                 @endif

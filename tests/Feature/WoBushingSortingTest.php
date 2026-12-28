@@ -20,6 +20,11 @@ class WoBushingSortingTest extends TestCase
     use BuildsDomainData;
     use DatabaseTransactions;
 
+    private function replacementCodeId(): int
+    {
+        return \App\Models\Code::firstOrCreate(['code' => 'R'], ['name' => 'Replacement test'])->id;
+    }
+
     public function test_linked_manual_bushings_are_visible_saveable_and_side_filtered(): void
     {
         $admin = $this->createUserWithRole('Admin');
@@ -75,7 +80,7 @@ class WoBushingSortingTest extends TestCase
         $this->assertCount(2, Component::whereKey([$original->id, $oversize->id])->bushingCandidates()->get());
         $bushing = WoBushing::create(['workorder_id' => $wo->id]);
         $payload = fn ($qty) => ['group_bushings' => [$key => ['items' => [
-            $oversize->id => ['selected' => '1', 'qty' => $qty, 'need_processes' => '0'],
+            $oversize->id => ['selected' => '1', 'codes_id' => $this->replacementCodeId(), 'qty' => $qty, 'need_processes' => '0'],
         ]]]];
         $this->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
             ->putJson(route('wo_bushings.update', $bushing), $payload(2))->assertOk();
@@ -165,6 +170,7 @@ class WoBushingSortingTest extends TestCase
                         'items' => [
                             $component->id => [
                                 'selected' => '1',
+                                'codes_id' => $this->replacementCodeId(),
                                 'qty' => '2',
                                 'need_processes' => '0',
                             ],
@@ -223,6 +229,7 @@ class WoBushingSortingTest extends TestCase
                     'items' => [
                         $component->id => [
                             'selected' => '1',
+                            'codes_id' => $this->replacementCodeId(),
                             'qty' => (string) $qty,
                             'need_processes' => '0',
                         ],
@@ -279,19 +286,33 @@ class WoBushingSortingTest extends TestCase
         ]);
         $headers = ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'];
         $form = $this->actingAs($admin)->get(route('wo_bushings.edit', $woBushing))->assertOk();
-        $this->assertMatchesRegularExpression('/name="group_bushings\[8-250\]\[items\]\['.$oversize->id.'\]\[qty\]"[^>]*value="2"/s', $form->getContent());
-        $this->withHeaders($headers)->put(route('wo_bushings.update', $woBushing), [
-            'group_bushings' => ['8-250' => ['items' => [
-                $oversize->id => ['selected' => '1', 'qty' => '2', 'need_processes' => '0'],
-            ]]],
-        ])->assertOk();
-        $this->assertSame(2, (int) WoBushingLine::where('wo_bushing_id', $woBushing->id)->where('component_id', $oversize->id)->value('qty'));
+        $html = new \DOMDocument();
+        $html->loadHTML($form->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($html);
+        foreach ([$original, $oversize] as $variant) {
+            $name = "group_bushings[8-250][items][{$variant->id}][qty]";
+            $input = $xpath->query("//input[@name='$name']")->item(0);
+            $this->assertNotNull($input);
+            $this->assertTrue($input->hasAttribute('disabled'));
+            $this->assertSame('', $input->getAttribute('value'));
+            $this->assertSame('2', $input->getAttribute('max'));
+            $this->assertSame('2', $input->getAttribute('data-part-qty'));
+            $this->withHeaders($headers)->put(route('wo_bushings.update', $woBushing), [
+                'group_bushings' => ['8-250' => ['items' => [
+                    $variant->id => ['selected' => '1', 'qty' => '2', 'need_processes' => '0',
+                        'codes_id' => $this->replacementCodeId()],
+                ]]],
+            ])->assertOk();
+            $line = WoBushingLine::where('wo_bushing_id', $woBushing->id)->sole();
+            $this->assertSame($variant->id, (int) $line->component_id);
+            $this->assertSame(2, (int) $line->qty);
+        }
         $payload = fn (int $originalQty, int $oversizeQty): array => [
             'group_bushings' => [
                 '8-250' => [
                     'items' => [
-                        $original->id => ['selected' => '1', 'qty' => (string) $originalQty, 'need_processes' => '0'],
-                        $oversize->id => ['selected' => '1', 'qty' => (string) $oversizeQty, 'need_processes' => '0'],
+                        $original->id => ['selected' => '1', 'codes_id' => $this->replacementCodeId(), 'qty' => (string) $originalQty, 'need_processes' => '0'],
+                        $oversize->id => ['selected' => '1', 'codes_id' => $this->replacementCodeId(), 'qty' => (string) $oversizeQty, 'need_processes' => '0'],
                     ],
                 ],
             ],
@@ -318,6 +339,10 @@ class WoBushingSortingTest extends TestCase
 
         $this->assertSame(2, WoBushingLine::query()->where('wo_bushing_id', $woBushing->id)->count());
         $this->assertSame(2, (int) WoBushingLine::query()->where('wo_bushing_id', $woBushing->id)->sum('qty'));
+        foreach ([$original, $oversize] as $variant) {
+            $this->assertSame(1, (int) WoBushingLine::where('wo_bushing_id', $woBushing->id)
+                ->where('component_id', $variant->id)->sole()->qty);
+        }
     }
 
     public function test_do_not_order_bushing_keeps_process_assignment_and_edit_state(): void
@@ -346,6 +371,7 @@ class WoBushingSortingTest extends TestCase
                         'items' => [
                             $component->id => [
                                 'selected' => '1',
+                                'codes_id' => $this->replacementCodeId(),
                                 'do_not_order' => '1',
                                 'qty' => '1',
                                 'need_processes' => '1',
@@ -407,6 +433,7 @@ class WoBushingSortingTest extends TestCase
                         'items' => [
                             $component->id => [
                                 'selected' => '1',
+                                'codes_id' => $this->replacementCodeId(),
                                 'qty' => '2',
                                 'need_processes' => '0',
                             ],
@@ -534,7 +561,7 @@ class WoBushingSortingTest extends TestCase
     }
 
     /** @dataProvider machiningNames */
-    public function test_technician_needs_cmm_permission_to_create_bushing_specification_then_logs_creation(string $machiningName): void
+    public function test_technician_can_create_unlocked_bushing_specification_without_cmm_edit_access_and_creation_is_logged(string $machiningName): void
     {
         $technician = $this->createUserWithRole('Technician');
         $workorder = $this->createWorkorder(['user_id' => $technician->id]);
@@ -578,6 +605,9 @@ class WoBushingSortingTest extends TestCase
             ->assertSee('name="workorder_id" value="'.$workorder->id.'"', false)
             ->assertDontSee('Manage CMMs');
 
+        $lock = \App\Models\ManualProcessNameLock::create([
+            'manual_id' => $manual->id, 'process_name_id' => $processName->id, 'locked_by_user_id' => $technician->id,
+        ]);
         $this->actingAs($technician)->getJson(route('processes.getProcesses', [
             'manualId' => $manual->id, 'processNameId' => $processName->id,
             'context' => 'bushing', 'workorder_id' => $workorder->id,
@@ -586,9 +616,9 @@ class WoBushingSortingTest extends TestCase
             'manual_id' => $manual->id, 'process_names_id' => $processName->id,
             'process' => 'Forbidden bushing specification', 'context' => 'bushing',
             'workorder_id' => $workorder->id,
-        ])->assertForbidden()->assertJsonPath('reason', 'manual_access_denied');
+        ])->assertForbidden()->assertJsonPath('reason', 'process_name_locked');
         $this->assertDatabaseMissing('processes', ['process' => 'Forbidden bushing specification']);
-        $manual->permittedUsers()->attach($technician->id);
+        $lock->delete();
 
         $this->actingAs($technician)
             ->getJson(route('processes.getProcesses', [
@@ -750,8 +780,11 @@ class WoBushingSortingTest extends TestCase
         $showForm = $this->actingAs($admin)->get(route('tdrs.show', $workorder->id));
 
         $showForm->assertOk();
-        $showForm->assertSee("typeof window.safeHideSpinner === 'function'", false);
-        $showForm->assertSee("bushingTabBody.addEventListener('invalid'", false);
+        $showForm->assertSee('js/tdrs/show/tabs.js', false);
+        $tabs = file_get_contents(public_path('js/tdrs/show/tabs.js'));
+        $this->assertStringContainsString("bushingTabBody.addEventListener('invalid'", $tabs);
+        $this->assertStringContainsString("typeof window.safeHideSpinner === 'function'", $tabs);
+        $this->assertStringContainsString('window.safeHideSpinner();', $tabs);
         $showForm->assertSee('Please enter Qty for selected bushings.', false);
         $showForm->assertDontSee('Please enter Qty and NDT for selected bushings with processes.', false);
         $showForm->assertDontSee('ndt.options.length > 1 && !ndt.value', false);
@@ -764,6 +797,7 @@ class WoBushingSortingTest extends TestCase
                         'items' => [
                             $component->id => [
                                 'selected' => '1',
+                                'codes_id' => $this->replacementCodeId(),
                                 'qty' => '1',
                                 'need_processes' => '1',
                                 'machining' => (string) $machining->id,
@@ -844,8 +878,8 @@ class WoBushingSortingTest extends TestCase
             'wo_bushing_id' => $woBushing->id,
             'workorder_id' => $workorder->id,
             'component_id' => $batchedComponent->id,
-            'qty' => 2,
-            'qty_remaining' => 2,
+            'qty' => 9,
+            'qty_remaining' => 9,
             'group_key' => '8-230',
             'sort_order' => 1,
         ]);
@@ -910,6 +944,7 @@ class WoBushingSortingTest extends TestCase
         $processFormWithoutSelection->assertOk();
         $processFormWithoutSelection->assertDontSee('BATCH-PN', false);
         $processFormWithoutSelection->assertDontSee('LOOSE-PN', false);
+        $processFormWithoutSelection->assertDontSee('Total QTY:');
 
         $processForm = $this->actingAs($admin)->get(route('wo_bushings.processesForm', [
             'id' => $woBushing->id,
@@ -921,6 +956,9 @@ class WoBushingSortingTest extends TestCase
         $processForm->assertSee('BATCH-PN', false);
         $processForm->assertDontSee('LOOSE-PN', false);
         $processForm->assertDontSee('BATCH2-PN', false);
+        $processForm->assertSee('Total QTY: <strong>2</strong>', false)
+            ->assertDontSee('MPI:')->assertDontSee('FPI:')->assertViewHas('bushing_batch_total_qty', 2);
+        $this->assertSame([2], array_column($processForm->viewData('table_data'), 'qty'));
 
         $processFormWithTwoBatches = $this->actingAs($admin)->get(route('wo_bushings.processesForm', [
             'id' => $woBushing->id,
@@ -1313,6 +1351,7 @@ class WoBushingSortingTest extends TestCase
         $manualId = $wo->unit->manual_id;
         $specs = collect(['Selected ASTM E 1417', 'Selected DCMP-161', 'Other batch specification'])
             ->map(fn ($text) => $this->attachProcessToManual($manualId, 'NDT-4', $text));
+        $ndt1 = $this->attachProcessToManual($manualId, 'NDT-1', 'Selected magnetic particle specification');
         $this->attachProcessToManual($manualId, 'NDT-4', 'Unselected catalog specification');
         $bushing = WoBushing::create(['workorder_id' => $wo->id]);
         $batch = WoBushingBatch::create(['workorder_id' => $wo->id, 'process_id' => $specs[0]->id, 'process_column_key' => 'ndt']);
@@ -1321,19 +1360,31 @@ class WoBushingSortingTest extends TestCase
         foreach ($specs as $index => $spec) {
             $component = Component::create(['manual_id' => $manualId, 'ipl_num' => '1-'.($index + 1), 'part_number' => 'SPEC-PART-'.$index, 'name' => 'Bushing', 'is_bush' => true]);
             $components[] = $component;
-            $line = WoBushingLine::create(['wo_bushing_id' => $bushing->id, 'workorder_id' => $wo->id, 'component_id' => $component->id, 'qty' => 2, 'qty_remaining' => 2, 'group_key' => $component->ipl_num, 'sort_order' => $index]);
+            $line = WoBushingLine::create(['wo_bushing_id' => $bushing->id, 'workorder_id' => $wo->id, 'component_id' => $component->id, 'qty' => 9, 'qty_remaining' => 9, 'group_key' => $component->ipl_num, 'sort_order' => $index]);
             WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $spec->id, 'batch_id' => $index === 2 ? $otherBatch->id : $batch->id, 'qty' => 2]);
+            if ($index === 0) {
+                WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $ndt1->id, 'batch_id' => $batch->id, 'qty' => 1]);
+                WoBushingProcess::create(['wo_bushing_line_id' => $line->id, 'process_id' => $specs[2]->id, 'batch_id' => $otherBatch->id, 'qty' => 5]);
+            }
         }
         $url = route('wo_bushings.processesForm', ['id' => $bushing->id, 'processNameId' => $specs[0]->process_names_id]);
         $response = $this->actingAs($admin)->get($url.'?'.http_build_query(['bushing_batch_ids' => [$batch->id]]))->assertOk();
         $response->assertSee('Selected ASTM E 1417')->assertSee('Selected DCMP-161')
             ->assertDontSee('Other batch specification')->assertDontSee('Unselected catalog specification');
+        $response->assertSee('Selected magnetic particle specification')
+            ->assertSee('Total QTY: <strong>4</strong>', false)
+            ->assertSee('( MPI: <strong>1</strong> ; FPI: <strong>4</strong> )', false)
+            ->assertViewHas('bushing_ndt_quantities', ['mpi' => 1, 'fpi' => 4]);
         $rows = $response->viewData('table_data');
         $this->assertCount(2, $rows);
+        $this->assertSame([2, 2], array_column($rows, 'qty'));
+        $this->assertSame('1 / 4', $rows[0]['combined_ndt_number']);
         $this->assertSame('4: Selected ASTM E 1417', $rows[0]['ndt_specification_text']);
         $this->assertSame('4: Selected DCMP-161', $rows[1]['ndt_specification_text']);
         $filtered = $this->get($url.'?'.http_build_query(['bushing_batch_ids' => [$batch->id], 'bushing_component_ids' => [$components[0]->id]]))->assertOk();
         $filtered->assertSee('Selected ASTM E 1417')->assertDontSee('Selected DCMP-161');
+        $filtered->assertViewHas('bushing_batch_total_qty', 2);
+        $filtered->assertViewHas('bushing_ndt_quantities', ['mpi' => 1, 'fpi' => 2]);
         $this->assertSame('', $filtered->viewData('table_data')[0]['ndt_specification_text']);
         $this->get($url)->assertOk()->assertDontSee('Selected ASTM E 1417')->assertDontSee('Selected DCMP-161');
     }
